@@ -1,0 +1,635 @@
+import * as XLSX from 'xlsx';
+import { todayIsoDate } from './format';
+import { BLUEPRINT_LIMITS } from './validation';
+import type {
+  EarnestMoney,
+  FirmDocument,
+  InventoryItem,
+  LabourPayment,
+  Loan,
+  ProjectExpense,
+  PurchaseOrder,
+  SecurityDeposit,
+  VendorBalanceSummary,
+  VendorTransaction,
+  WorkOrder,
+  WorkspaceProfile,
+} from '../types/domain';
+
+function saveWorkbook(sheets: { name: string; rows: (string | number)[][] }[], filename: string): void {
+  const wb = XLSX.utils.book_new();
+  for (const s of sheets) {
+    const ws = XLSX.utils.aoa_to_sheet(s.rows);
+    const colWidths = (s.rows[0] ?? []).map((_, colIdx) => {
+      const maxLen = s.rows.reduce((max, row) => {
+        const val = row[colIdx];
+        const len = val === undefined || val === null ? 0 : String(val).length;
+        return Math.max(max, len);
+      }, 10);
+      return { wch: Math.min(42, maxLen + 4) };
+    });
+    ws['!cols'] = colWidths;
+    XLSX.utils.book_append_sheet(wb, ws, s.name.slice(0, 31));
+  }
+  XLSX.writeFile(wb, filename);
+}
+
+export function exportSecurityDepositsExcel(
+  workspace: WorkspaceProfile | null,
+  entries: SecurityDeposit[],
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const totalDep = entries.reduce((s, e) => s + e.depositedAmount, 0);
+  const totalWth = entries.reduce((s, e) => s + e.withdrawnAmount, 0);
+  const totalHeld = totalDep - totalWth;
+
+  const rows: (string | number)[][] = [
+    [
+      'Work Order No',
+      'P.O. Number',
+      'Instrument / Ref No',
+      'Deposit Type',
+      'Deposit Date',
+      `Deposited Amount (${currency})`,
+      'Date of Withdrawn',
+      `Withdrawn Amount (${currency})`,
+      `Remaining Held (${currency})`,
+      'Maturity / DLP Date',
+      'Status',
+      'Remarks',
+    ],
+    ...entries.map((e) => [
+      e.workOrderNo || '-',
+      e.poNumber || '-',
+      e.instrumentNo,
+      e.depositType,
+      e.depositDate,
+      e.depositedAmount,
+      e.withdrawalDate || '-',
+      e.withdrawnAmount,
+      e.depositedAmount - e.withdrawnAmount,
+      e.maturityDate || '-',
+      e.status,
+      e.remarks || '',
+    ]),
+    ['TOTAL', '', `${entries.length} Entries`, '', '', totalDep, '', totalWth, totalHeld, '', '', ''],
+  ];
+
+  saveWorkbook(
+    [{ name: 'Security Money Deposit', rows }],
+    `security-money-deposit-${todayIsoDate()}.xlsx`,
+  );
+}
+
+export function exportWorkOrdersAndPosExcel(
+  workspace: WorkspaceProfile | null,
+  workOrders: WorkOrder[],
+  purchaseOrders: PurchaseOrder[],
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const woRows: (string | number)[][] = [
+    [
+      'Work Order No',
+      'Work Order Date',
+      'P.O. No',
+      'P.O. Date',
+      'Title',
+      'Client',
+      'Start Date',
+      'Target Date',
+      'Status',
+      `Contract Value (${currency})`,
+      'Notes',
+    ],
+    ...workOrders.map((w) => [
+      w.workOrderNo,
+      w.workOrderDate || w.startDate,
+      w.poNumber || '-',
+      w.poDate || '-',
+      w.title,
+      w.clientName,
+      w.startDate,
+      w.targetDate,
+      w.status,
+      w.contractValue,
+      w.notes,
+    ]),
+  ];
+
+  const sheets: { name: string; rows: (string | number)[][] }[] = [
+    { name: 'Work Orders', rows: woRows },
+  ];
+
+  if (purchaseOrders.length > 0) {
+    const poRows: (string | number)[][] = [
+      ['P.O. Number', 'P.O. Date', 'Work Order No', 'Description', 'Status', `P.O. Amount (${currency})`],
+      ...purchaseOrders.map((p) => [
+        p.poNumber,
+        p.poDate,
+        p.workOrderNo,
+        p.description,
+        p.status,
+        p.poAmount,
+      ]),
+    ];
+    sheets.push({ name: 'Purchase Orders', rows: poRows });
+  }
+
+  saveWorkbook(sheets, `work-orders-${todayIsoDate()}.xlsx`);
+}
+
+export function exportEarnestMoneyExcel(
+  workspace: WorkspaceProfile | null,
+  entries: EarnestMoney[],
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const rows: (string | number)[][] = [
+    [
+      'Work Order No',
+      'Instrument No',
+      'Deposit Date',
+      `Deposited (${currency})`,
+      'Withdrawal Date',
+      `Withdrawn (${currency})`,
+      `Remaining Held (${currency})`,
+      'Status',
+      'Remarks',
+    ],
+    ...entries.map((e) => [
+      e.workOrderNo,
+      e.instrumentNo,
+      e.depositDate,
+      e.depositedAmount,
+      e.withdrawalDate || '-',
+      e.withdrawnAmount,
+      e.depositedAmount - e.withdrawnAmount,
+      e.status,
+      e.remarks,
+    ]),
+  ];
+  saveWorkbook([{ name: 'Earnest Money (EMD)', rows }], `earnest-money-${todayIsoDate()}.xlsx`);
+}
+
+export function exportInventoryExcel(
+  workspace: WorkspaceProfile | null,
+  items: InventoryItem[],
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const rows: (string | number)[][] = [
+    [
+      'SKU',
+      'Material Name',
+      'Category',
+      'Work Order No',
+      'Quantity',
+      'Unit',
+      'Min Threshold',
+      'Condition',
+      `Unit Cost (${currency})`,
+      `Total Value (${currency})`,
+      'Last Updated',
+    ],
+    ...items.map((i) => [
+      i.sku,
+      i.name,
+      i.category,
+      i.workOrderNo || 'General',
+      i.quantity,
+      i.unit,
+      i.minThreshold,
+      i.quantity <= 0 ? 'Out of Stock' : i.quantity <= i.minThreshold ? 'Low Stock' : 'Nominal',
+      i.unitCost,
+      i.quantity * i.unitCost,
+      i.lastUpdatedDate,
+    ]),
+  ];
+  saveWorkbook([{ name: 'Inventory', rows }], `inventory-${todayIsoDate()}.xlsx`);
+}
+
+export function exportLabourPaymentsExcel(
+  workspace: WorkspaceProfile | null,
+  payments: LabourPayment[],
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const totalAmt = payments.reduce((s, p) => s + p.totalAmount, 0);
+  const totalInit = payments.reduce((s, p) => s + p.initialPaid, 0);
+  const totalBalPaid = payments.reduce((s, p) => s + p.balancePaidAmount, 0);
+  const totalAmount = payments.reduce((s, p) => s + p.netPaid, 0);
+  const totalBal = payments.reduce((s, p) => s + p.balanceAmount, 0);
+  const rows: (string | number)[][] = [
+    [
+      'Work Order No',
+      'Worker / Gang',
+      'Trade',
+      `Total Amount (${currency})`,
+      '1st Payment Date',
+      '1st Voucher No',
+      `1st Amount Paid (${currency})`,
+      'Balance Payment Dates',
+      'Balance Voucher Nos',
+      'Balance Installments Breakdown',
+      `Total Balance Paid (${currency})`,
+      `Total Paid (${currency})`,
+      `Remaining Balance (${currency})`,
+      'Payment Mode',
+    ],
+    ...payments.map((p) => [
+      p.workOrderNo,
+      p.workerName,
+      p.trade,
+      p.totalAmount,
+      p.paymentDate,
+      p.voucherNo || '-',
+      p.initialPaid,
+      p.balancePayments.length > 0
+        ? p.balancePayments.map((bp) => bp.paymentDate || '-').join(', ')
+        : '-',
+      p.balancePayments.length > 0
+        ? p.balancePayments.map((bp) => bp.voucherNo || '-').join(', ')
+        : '-',
+      p.balancePayments.length > 0
+        ? p.balancePayments
+            .map((bp) => `${bp.paymentDate || '-'} (${bp.voucherNo || '-'}): ${bp.amount}`)
+            .join('; ')
+        : '-',
+      p.balancePaidAmount,
+      p.netPaid,
+      p.balanceAmount,
+      p.paymentMode,
+    ]),
+    [
+      'TOTAL',
+      `${payments.length} Entries`,
+      '',
+      totalAmt,
+      '',
+      '',
+      totalInit,
+      '',
+      '',
+      '',
+      totalBalPaid,
+      totalAmount,
+      totalBal,
+      '',
+    ],
+  ];
+  saveWorkbook([{ name: 'Labour Payments', rows }], `labour-payments-${todayIsoDate()}.xlsx`);
+}
+
+export function exportVendorLedgerExcel(
+  workspace: WorkspaceProfile | null,
+  summaries: VendorBalanceSummary[],
+  transactions: VendorTransaction[],
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const sumRows: (string | number)[][] = [
+    [
+      'Vendor Name',
+      'Category',
+      'Contact Person',
+      'GST / Tax ID',
+      `Opening Balance (${currency})`,
+      `Total Purchases (${currency})`,
+      `Payments Done (${currency})`,
+      `Remaining Balance (${currency})`,
+    ],
+    ...summaries.map((s) => [
+      s.vendor.vendorName,
+      s.vendor.category,
+      s.vendor.contactPerson,
+      s.vendor.gstOrTaxId,
+      s.vendor.openingBalance,
+      s.totalPurchased,
+      s.totalPaid,
+      s.remainingBalance,
+    ]),
+  ];
+
+  const txRows: (string | number)[][] = [
+    [
+      'Date',
+      'Vendor Name',
+      'Entry Type',
+      'Bill / Ref No',
+      'Work Order No',
+      'Mode',
+      `Purchase Amount (${currency})`,
+      `Payment Amount (${currency})`,
+      'Description',
+    ],
+    ...transactions.map((t) => [
+      t.txDate,
+      t.vendorName,
+      t.txType,
+      t.referenceNo,
+      t.workOrderNo || '-',
+      t.paymentMode,
+      t.txType === 'Purchase' ? t.amount : 0,
+      t.txType === 'Payment' ? t.amount : 0,
+      t.description,
+    ]),
+  ];
+
+  saveWorkbook(
+    [
+      { name: 'Vendor Balances', rows: sumRows },
+      { name: 'Vendor Transactions', rows: txRows },
+    ],
+    `vendor-ledger-${todayIsoDate()}.xlsx`,
+  );
+}
+
+export function exportProjectExpensesExcel(
+  workspace: WorkspaceProfile | null,
+  expenses: ProjectExpense[],
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const total = expenses.reduce((s, e) => s + e.amount, 0);
+  const rows: (string | number)[][] = [
+    [
+      'Expense Date',
+      'Work Order No',
+      'Category',
+      'Title / Particulars',
+      'Paid To',
+      `Amount (${currency})`,
+      'Payment Mode',
+      'Voucher No',
+      'Remarks',
+    ],
+    ...expenses.map((e) => [
+      e.expenseDate,
+      e.workOrderNo || 'General',
+      e.category,
+      e.title,
+      e.paidTo || '-',
+      e.amount,
+      e.paymentMode,
+      e.voucherNo || '-',
+      e.remarks || '',
+    ]),
+    ['TOTAL', `${expenses.length} Entries`, '', '', '', total, '', '', ''],
+  ];
+  saveWorkbook([{ name: 'Project Expenses', rows }], `project-expenses-${todayIsoDate()}.xlsx`);
+}
+
+export function exportLoansExcel(
+  workspace: WorkspaceProfile | null,
+  loans: Loan[],
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const totalLoan = loans.reduce((s, l) => s + l.loanAmount, 0);
+  const totalPaid = loans.reduce((s, l) => s + l.paidAmount, 0);
+  const totalRemaining = totalLoan - totalPaid;
+
+  const rows: (string | number)[][] = [
+    [
+      'Loan Date',
+      'Name of Borrower',
+      'Custom Field Label',
+      'Custom Field Value',
+      `Loan Amount (${currency})`,
+      'Repayment Dates',
+      'Payment Modes',
+      'Repayments Breakdown',
+      `Total Paid Back (${currency})`,
+      `Remaining Balance (${currency})`,
+      'Payment Details',
+      'Status',
+    ],
+    ...loans.map((l) => [
+      l.loanDate,
+      l.borrowerName,
+      l.customFieldLabel || '-',
+      l.customFieldValue || '-',
+      l.loanAmount,
+      l.repayments.length > 0 ? l.repayments.map((r) => r.paidDate).join(', ') : '-',
+      l.repayments.length > 0 ? l.repayments.map((r) => r.paymentMode).join(', ') : '-',
+      l.repayments.length > 0
+        ? l.repayments.map((r) => `${r.paidDate} (${r.paymentMode}): ${r.amount}`).join('; ')
+        : '-',
+      l.paidAmount,
+      l.loanAmount - l.paidAmount,
+      l.paymentDetails || '',
+      l.status,
+    ]),
+    ['TOTAL', `${loans.length} Loans`, '', '', totalLoan, '', '', '', totalPaid, totalRemaining, '', ''],
+  ];
+  saveWorkbook([{ name: 'Loans Register', rows }], `loans-register-${todayIsoDate()}.xlsx`);
+}
+
+export function exportFirmDocumentsExcel(
+  _workspace: WorkspaceProfile | null,
+  docs: FirmDocument[],
+): void {
+  const rows: (string | number)[][] = [
+    [
+      'Document Type',
+      'Holder / Title',
+      'Document / Certificate No.',
+      'Issuing Authority',
+      'Issue Date',
+      'Expiry Date',
+      'File Name',
+      'File Type',
+      'Remarks',
+    ],
+    ...docs.map((d) => [
+      d.documentType,
+      d.documentTitle || '-',
+      d.documentNumber,
+      d.issuingAuthority || '-',
+      d.issueDate || '-',
+      (BLUEPRINT_LIMITS.FirmDocument.noExpiryTypes as readonly string[]).includes(d.documentType) ||
+      !d.expiryDate
+        ? 'No Expiry'
+        : d.expiryDate,
+      d.fileName,
+      d.fileType,
+      d.remarks || '',
+    ]),
+  ];
+  saveWorkbook([{ name: 'Official Documents', rows }], `firm-official-documents-${todayIsoDate()}.xlsx`);
+}
+
+export function exportExecutiveFinancialExcel(params: {
+  workspace: WorkspaceProfile | null;
+  workOrders: WorkOrder[];
+  purchaseOrders: PurchaseOrder[];
+  earnestMoney: EarnestMoney[];
+  securityDeposits: SecurityDeposit[];
+  inventoryItems: InventoryItem[];
+  labourPayments: LabourPayment[];
+  vendorSummaries: VendorBalanceSummary[];
+  vendorTransactions: VendorTransaction[];
+  projectExpenses?: ProjectExpense[];
+  loans?: Loan[];
+}): void {
+  const currency = params.workspace?.currencyCode ?? 'INR';
+  const projectExpenses = params.projectExpenses ?? [];
+  const loans = params.loans ?? [];
+  const summaryRows: (string | number)[][] = [
+    ['Company', params.workspace?.companyName || 'Shiv Enterprise ERP'],
+    ['Generated Date', todayIsoDate()],
+    ['Currency', currency],
+    [],
+    ['Metric', 'Count', `Value (${currency})`],
+    ['Work Orders Contract Value', params.workOrders.length, params.workOrders.reduce((s, w) => s + w.contractValue, 0)],
+    ['Purchase Orders Issued', params.purchaseOrders.length, params.purchaseOrders.reduce((s, p) => s + p.poAmount, 0)],
+    ['Earnest Money Held', params.earnestMoney.length, params.earnestMoney.reduce((s, e) => s + (e.depositedAmount - e.withdrawnAmount), 0)],
+    ['Security Money Deposit Held', params.securityDeposits.length, params.securityDeposits.reduce((s, e) => s + (e.depositedAmount - e.withdrawnAmount), 0)],
+    ['Inventory Valuation', params.inventoryItems.length, params.inventoryItems.reduce((s, i) => s + i.quantity * i.unitCost, 0)],
+    ['Total Labour Paid', params.labourPayments.length, params.labourPayments.reduce((s, l) => s + l.netPaid, 0)],
+    ['Project Expenses', projectExpenses.length, projectExpenses.reduce((s, e) => s + e.amount, 0)],
+    ['Loans Outstanding', loans.length, loans.reduce((s, l) => s + (l.loanAmount - l.paidAmount), 0)],
+    ['Vendor Remaining Payable', params.vendorSummaries.length, params.vendorSummaries.reduce((s, v) => s + v.remainingBalance, 0)],
+  ];
+
+  saveWorkbook(
+    [
+      { name: 'Executive Summary', rows: summaryRows },
+      {
+        name: 'Work Orders',
+        rows: [
+          ['Work Order No', 'Work Order Date', 'P.O. No', 'P.O. Date', 'Title', 'Client', 'Start', 'Target', 'Status', `Contract Value (${currency})`],
+          ...params.workOrders.map((w) => [
+            w.workOrderNo,
+            w.workOrderDate || w.startDate,
+            w.poNumber || '-',
+            w.poDate || '-',
+            w.title,
+            w.clientName,
+            w.startDate,
+            w.targetDate,
+            w.status,
+            w.contractValue,
+          ]),
+        ],
+      },
+      {
+        name: 'Purchase Orders',
+        rows: [
+          ['P.O. Number', 'P.O. Date', 'Work Order No', 'Status', `Amount (${currency})`, 'Description'],
+          ...params.purchaseOrders.map((p) => [p.poNumber, p.poDate, p.workOrderNo, p.status, p.poAmount, p.description]),
+        ],
+      },
+      {
+        name: 'Earnest Money',
+        rows: [
+          ['Work Order No', 'Instrument', 'Deposit Date', 'Deposited', 'Withdrawal Date', 'Withdrawn', 'Held', 'Status'],
+          ...params.earnestMoney.map((e) => [e.workOrderNo, e.instrumentNo, e.depositDate, e.depositedAmount, e.withdrawalDate || '-', e.withdrawnAmount, e.depositedAmount - e.withdrawnAmount, e.status]),
+        ],
+      },
+      {
+        name: 'Security Money Deposit',
+        rows: [
+          ['Work Order No', 'P.O. Number', 'Instrument', 'Type', 'Deposit Date', 'Deposited', 'Date of Withdrawn', 'Withdrawn', 'Held', 'Status'],
+          ...params.securityDeposits.map((s) => [s.workOrderNo || '-', s.poNumber || '-', s.instrumentNo, s.depositType, s.depositDate, s.depositedAmount, s.withdrawalDate || '-', s.withdrawnAmount, s.depositedAmount - s.withdrawnAmount, s.status]),
+        ],
+      },
+      {
+        name: 'Inventory',
+        rows: [
+          ['SKU', 'Name', 'Category', 'WO Ref', 'Qty', 'Unit', 'Min', 'Unit Cost', 'Value'],
+          ...params.inventoryItems.map((i) => [i.sku, i.name, i.category, i.workOrderNo || '-', i.quantity, i.unit, i.minThreshold, i.unitCost, i.quantity * i.unitCost]),
+        ],
+      },
+      {
+        name: 'Labour Payments',
+        rows: [
+          [
+            'WO No',
+            'Worker',
+            'Trade',
+            `Total Amount (${currency})`,
+            '1st Payment Date',
+            '1st Voucher No',
+            `1st Amount Paid (${currency})`,
+            'Balance Payment Dates',
+            'Balance Voucher Nos',
+            'Balance Installments Breakdown',
+            `Balance Paid Amount (${currency})`,
+            `Total Paid (${currency})`,
+            `Balance (${currency})`,
+            'Mode',
+          ],
+          ...params.labourPayments.map((l) => [
+            l.workOrderNo,
+            l.workerName,
+            l.trade,
+            l.totalAmount,
+            l.paymentDate,
+            l.voucherNo || '-',
+            l.initialPaid,
+            l.balancePayments.length > 0
+              ? l.balancePayments.map((bp) => bp.paymentDate || '-').join(', ')
+              : '-',
+            l.balancePayments.length > 0
+              ? l.balancePayments.map((bp) => bp.voucherNo || '-').join(', ')
+              : '-',
+            l.balancePayments.length > 0
+              ? l.balancePayments
+                  .map((bp) => `${bp.paymentDate || '-'} (${bp.voucherNo || '-'}): ${bp.amount}`)
+                  .join('; ')
+              : '-',
+            l.balancePaidAmount,
+            l.netPaid,
+            l.balanceAmount,
+            l.paymentMode,
+          ]),
+        ],
+      },
+      {
+        name: 'Project Expenses',
+        rows: [
+          ['Expense Date', 'Work Order No', 'Category', 'Title', 'Paid To', `Amount (${currency})`, 'Payment Mode', 'Voucher No', 'Remarks'],
+          ...projectExpenses.map((e) => [e.expenseDate, e.workOrderNo || 'General', e.category, e.title, e.paidTo || '-', e.amount, e.paymentMode, e.voucherNo || '-', e.remarks || '']),
+        ],
+      },
+      {
+        name: 'Loans Register',
+        rows: [
+          [
+            'Loan Date',
+            'Name of Borrower',
+            'Custom Field Label',
+            'Custom Field Value',
+            `Loan Amount (${currency})`,
+            'Repayment Dates',
+            'Payment Modes',
+            'Repayments Breakdown',
+            `Paid Amount (${currency})`,
+            `Remaining (${currency})`,
+            'Payment Details',
+            'Status',
+          ],
+          ...loans.map((l) => [
+            l.loanDate,
+            l.borrowerName,
+            l.customFieldLabel || '-',
+            l.customFieldValue || '-',
+            l.loanAmount,
+            l.repayments.length > 0 ? l.repayments.map((r) => r.paidDate).join(', ') : '-',
+            l.repayments.length > 0 ? l.repayments.map((r) => r.paymentMode).join(', ') : '-',
+            l.repayments.length > 0
+              ? l.repayments.map((r) => `${r.paidDate} (${r.paymentMode}): ${r.amount}`).join('; ')
+              : '-',
+            l.paidAmount,
+            l.loanAmount - l.paidAmount,
+            l.paymentDetails || '',
+            l.status,
+          ]),
+        ],
+      },
+      {
+        name: 'Vendor Balances',
+        rows: [
+          ['Vendor', 'Opening', 'Purchases', 'Payments', 'Remaining'],
+          ...params.vendorSummaries.map((v) => [v.vendor.vendorName, v.vendor.openingBalance, v.totalPurchased, v.totalPaid, v.remainingBalance]),
+        ],
+      },
+    ],
+    `executive-financial-audit-${todayIsoDate()}.xlsx`,
+  );
+}

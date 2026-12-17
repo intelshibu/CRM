@@ -1,0 +1,764 @@
+import React, { useMemo, useState } from 'react';
+import { FileDown, FileSpreadsheet, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  createLabourPayment,
+  deleteLabourPayment,
+  updateLabourPayment,
+} from '../lib/firestoreService';
+import { exportLabourPaymentsExcel } from '../lib/excelExport';
+import { formatCurrency, todayIsoDate } from '../lib/format';
+import { exportLabourPaymentsPdf } from '../lib/pdfExport';
+import { BLUEPRINT_LIMITS } from '../lib/validation';
+import type {
+  BalancePaymentEntry,
+  CurrencyCode,
+  LabourPayment,
+  PaymentMode,
+  WorkOrder,
+  WorkspaceProfile,
+} from '../types/domain';
+import { Modal } from './Modal';
+
+interface LabourPaymentsViewProps {
+  uid: string;
+  workspace: WorkspaceProfile | null;
+  workOrders: WorkOrder[];
+  labourPayments: LabourPayment[];
+}
+
+interface BalancePaymentDraft {
+  amount: string;
+  paymentDate: string;
+  voucherNo: string;
+}
+
+export function LabourPaymentsView({
+  uid,
+  workspace,
+  workOrders,
+  labourPayments,
+}: LabourPaymentsViewProps) {
+  const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
+  const [search, setSearch] = useState('');
+  const [woFilter, setWoFilter] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<LabourPayment | null>(null);
+  const [form, setForm] = useState({
+    workOrderId: '',
+    workerName: '',
+    trade: 'Mason',
+    paymentDate: todayIsoDate(),
+    totalAmount: '',
+    initialPaid: '',
+    balancePayments: [] as BalancePaymentDraft[],
+    paymentMode: 'Bank Transfer' as PaymentMode,
+    voucherNo: '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const { totalBalancePaid, totalPaid, remainingBalance } = useMemo(() => {
+    const tot = Number(form.totalAmount || 0);
+    const init = Number(form.initialPaid || 0);
+    const balSum = form.balancePayments.reduce((s, bp) => s + Number(bp.amount || 0), 0);
+    const balRounded = Math.round(balSum * 100) / 100;
+    const paid = Math.round((init + balRounded) * 100) / 100;
+    const rem = Math.max(0, Math.round((tot - paid) * 100) / 100);
+    return { totalBalancePaid: balRounded, totalPaid: paid, remainingBalance: rem };
+  }, [form.totalAmount, form.initialPaid, form.balancePayments]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return labourPayments
+      .filter((p) => {
+        if (woFilter !== 'ALL' && p.workOrderNo !== woFilter) return false;
+        if (fromDate && p.paymentDate < fromDate) return false;
+        if (toDate && p.paymentDate > toDate) return false;
+        if (!q) return true;
+        return (
+          p.workerName.toLowerCase().includes(q) ||
+          p.trade.toLowerCase().includes(q) ||
+          p.workOrderNo.toLowerCase().includes(q) ||
+          p.voucherNo.toLowerCase().includes(q) ||
+          p.balanceVoucherNo.toLowerCase().includes(q) ||
+          p.balancePayments.some(
+            (bp) => bp.voucherNo.toLowerCase().includes(q) || bp.paymentDate.includes(q),
+          )
+        );
+      })
+      .sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
+  }, [labourPayments, search, woFilter, fromDate, toDate]);
+
+  const totals = useMemo(() => {
+    return {
+      totalAmount: filtered.reduce((s, p) => s + p.totalAmount, 0),
+      netPaid: filtered.reduce((s, p) => s + p.netPaid, 0),
+      balanceAmount: filtered.reduce((s, p) => s + p.balanceAmount, 0),
+    };
+  }, [filtered]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({
+      workOrderId: workOrders[0]?.id ?? '',
+      workerName: '',
+      trade: 'Mason',
+      paymentDate: todayIsoDate(),
+      totalAmount: '',
+      initialPaid: '',
+      balancePayments: [],
+      paymentMode: 'Bank Transfer',
+      voucherNo: `LAB-${String(labourPayments.length + 101)}`,
+    });
+    setError(null);
+    setModalOpen(true);
+  };
+
+  const openEdit = (p: LabourPayment) => {
+    setEditing(p);
+    setForm({
+      workOrderId: p.workOrderId,
+      workerName: p.workerName,
+      trade: p.trade,
+      paymentDate: p.paymentDate,
+      totalAmount: String(p.totalAmount),
+      initialPaid: String(p.initialPaid),
+      balancePayments: p.balancePayments.map((bp) => ({
+        amount: String(bp.amount),
+        paymentDate: bp.paymentDate,
+        voucherNo: bp.voucherNo,
+      })),
+      paymentMode: p.paymentMode,
+      voucherNo: p.voucherNo,
+    });
+    setError(null);
+    setModalOpen(true);
+  };
+
+  const addBalancePaymentRow = () => {
+    if (form.balancePayments.length >= BLUEPRINT_LIMITS.LabourPayment.maxBalancePayments) {
+      return;
+    }
+    const nextIdx = form.balancePayments.length + 1;
+    const baseVoucher = form.voucherNo.trim() || `LAB-${String(labourPayments.length + 101)}`;
+    setForm((prev) => ({
+      ...prev,
+      balancePayments: [
+        ...prev.balancePayments,
+        {
+          amount: remainingBalance > 0 ? String(remainingBalance) : '',
+          paymentDate: todayIsoDate(),
+          voucherNo: `${baseVoucher}-B${nextIdx}`,
+        },
+      ],
+    }));
+  };
+
+  const updateBalancePaymentRow = (
+    index: number,
+    patch: Partial<BalancePaymentDraft>,
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      balancePayments: prev.balancePayments.map((row, idx) =>
+        idx === index ? { ...row, ...patch } : row,
+      ),
+    }));
+  };
+
+  const removeBalancePaymentRow = (index: number) => {
+    setForm((prev) => ({
+      ...prev,
+      balancePayments: prev.balancePayments.filter((_, idx) => idx !== index),
+    }));
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const wo = workOrders.find((w) => w.id === form.workOrderId);
+    if (!wo && !editing) {
+      setError('Please create or select a Work Order first.');
+      return;
+    }
+    if (!form.workerName.trim() || !form.paymentDate) {
+      setError('Worker / Gang Name and Payment Date are required.');
+      return;
+    }
+
+    const totalAmount = Number(form.totalAmount || 0);
+    const initialPaid = Number(form.initialPaid || 0);
+    if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+      setError('Total Amount must be greater than zero.');
+      return;
+    }
+    if (!Number.isFinite(initialPaid) || initialPaid < 0) {
+      setError('Amount Paid cannot be negative.');
+      return;
+    }
+
+    const parsedBalancePayments: BalancePaymentEntry[] = [];
+    for (let i = 0; i < form.balancePayments.length; i += 1) {
+      const row = form.balancePayments[i];
+      const amt = Number(row.amount || 0);
+      if (!Number.isFinite(amt) || amt <= 0) {
+        setError(`Balance Payment #${i + 1}: Amount must be greater than zero.`);
+        return;
+      }
+      if (!row.paymentDate) {
+        setError(`Balance Payment #${i + 1}: Payment Date is required.`);
+        return;
+      }
+      parsedBalancePayments.push({
+        amount: Math.round(amt * 100) / 100,
+        paymentDate: row.paymentDate,
+        voucherNo: row.voucherNo.trim(),
+      });
+    }
+
+    const balancePaidSum = Math.round(
+      parsedBalancePayments.reduce((s, bp) => s + bp.amount, 0) * 100,
+    ) / 100;
+    if (initialPaid + balancePaidSum > totalAmount + 0.001) {
+      setError('Total Amount Paid (Initial + Balance Payments) cannot exceed Total Amount.');
+      return;
+    }
+
+    const balancePaymentDate =
+      parsedBalancePayments.length > 0
+        ? parsedBalancePayments[parsedBalancePayments.length - 1].paymentDate
+        : '';
+    const balanceVoucherNo = parsedBalancePayments
+      .map((bp) => bp.voucherNo)
+      .filter(Boolean)
+      .join(', ')
+      .slice(0, BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength);
+
+    setSaving(true);
+    try {
+      if (editing) {
+        await updateLabourPayment(editing.id, {
+          workerName: form.workerName,
+          trade: form.trade,
+          paymentDate: form.paymentDate,
+          daysWorked: 0,
+          dailyRate: 0,
+          deductions: 0,
+          totalAmount,
+          initialPaid,
+          balancePaidAmount: balancePaidSum,
+          balancePaymentDate,
+          balanceVoucherNo,
+          balancePayments: parsedBalancePayments,
+          netPaid: totalPaid,
+          balanceAmount: remainingBalance,
+          paymentMode: form.paymentMode,
+          voucherNo: form.voucherNo,
+        });
+      } else if (wo) {
+        await createLabourPayment(uid, {
+          workOrderId: wo.id,
+          workOrderNo: wo.workOrderNo,
+          workerName: form.workerName,
+          trade: form.trade,
+          paymentDate: form.paymentDate,
+          daysWorked: 0,
+          dailyRate: 0,
+          deductions: 0,
+          totalAmount,
+          initialPaid,
+          balancePaidAmount: balancePaidSum,
+          balancePaymentDate,
+          balanceVoucherNo,
+          balancePayments: parsedBalancePayments,
+          netPaid: totalPaid,
+          balanceAmount: remainingBalance,
+          paymentMode: form.paymentMode,
+          voucherNo: form.voucherNo,
+        });
+      }
+      setModalOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save labour payment.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">Total Labour Amount</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+            {formatCurrency(totals.totalAmount, currency)}
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">Total Amount Paid</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
+            {formatCurrency(totals.netPaid, currency)}
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">Remaining Balance Amount</div>
+          <div
+            className={`text-xl font-bold font-mono tabular-nums mt-1 ${
+              totals.balanceAmount > 0 ? 'text-red-700' : 'text-blue-700'
+            }`}
+          >
+            {formatCurrency(totals.balanceAmount, currency)}
+          </div>
+        </div>
+      </div>
+
+      {/* Toolbar */}
+      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search worker, trade, voucher..."
+              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-56"
+            />
+          </div>
+          <select
+            value={woFilter}
+            onChange={(e) => setWoFilter(e.target.value)}
+            aria-label="Filter by Work Order"
+            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+          >
+            <option value="ALL">All Work Orders</option>
+            {workOrders.map((w) => (
+              <option key={w.id} value={w.workOrderNo}>
+                {w.workOrderNo}
+              </option>
+            ))}
+          </select>
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <span>From</span>
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="px-2 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
+            />
+            <span>To</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="px-2 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => exportLabourPaymentsExcel(workspace, filtered)}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Export Excel</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => exportLabourPaymentsPdf(workspace, filtered)}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            <span>Export PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={openCreate}
+            disabled={workOrders.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Record Labour Payment</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                <th className="py-3 px-4 whitespace-nowrap">Work Order</th>
+                <th className="py-3 px-4">Worker / Gang & Trade</th>
+                <th className="py-3 px-4 whitespace-nowrap">1st Payment (Date / Voucher)</th>
+                <th className="py-3 px-4 whitespace-nowrap">Balance Payments (Date / Voucher)</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Total Amount</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Total Paid</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Balance Amount</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-12 px-4 text-center text-slate-500">
+                    No labour payment entries match this filter.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((p) => (
+                  <tr key={p.id} className="hover:bg-slate-50/70 transition-colors align-top">
+                    <td className="py-3 px-4 font-mono text-xs font-semibold text-blue-700 whitespace-nowrap">
+                      {p.workOrderNo}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="font-medium text-slate-900">{p.workerName}</div>
+                      <div className="text-xs text-slate-500">
+                        {p.trade} · {p.paymentMode}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                        {formatCurrency(p.initialPaid, currency)}
+                      </div>
+                      <div className="font-mono text-xs text-slate-500 tabular-nums">
+                        {p.paymentDate}
+                        {p.voucherNo ? ` · ${p.voucherNo}` : ''}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      {p.balancePayments.length > 0 ? (
+                        <div className="space-y-1.5">
+                          {p.balancePayments.map((bp, idx) => (
+                            <div key={`${p.id}-bp-${idx}`}>
+                              <div className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
+                                {formatCurrency(bp.amount, currency)}
+                              </div>
+                              <div className="font-mono text-xs text-slate-500 tabular-nums">
+                                {bp.paymentDate || '—'}
+                                {bp.voucherNo ? ` · ${bp.voucherNo}` : ''}
+                              </div>
+                            </div>
+                          ))}
+                          {p.balancePayments.length > 1 && (
+                            <div className="pt-1 border-t border-slate-200 font-mono text-[11px] font-semibold text-slate-700 tabular-nums">
+                              Bal. Paid: {formatCurrency(p.balancePaidAmount, currency)}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                      {formatCurrency(p.totalAmount, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700 whitespace-nowrap">
+                      {formatCurrency(p.netPaid, currency)}
+                    </td>
+                    <td
+                      className={`py-3 px-4 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
+                        p.balanceAmount > 0 ? 'text-red-700' : 'text-slate-600'
+                      }`}
+                    >
+                      {formatCurrency(p.balanceAmount, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(p)}
+                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                          title="Edit / add balance payment"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteLabourPayment(p.id)}
+                          className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                          title="Delete payment"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add / Edit Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? 'Edit Labour Payment' : 'Record Labour Payment'}
+      >
+        <form onSubmit={handleSave} className="space-y-4">
+          {error && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+              {error}
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Work Order *</label>
+              <select
+                required
+                disabled={Boolean(editing)}
+                value={form.workOrderId}
+                onChange={(e) => setForm({ ...form, workOrderId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100"
+              >
+                {workOrders.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.workOrderNo} — {w.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Payment Date *</label>
+              <input
+                type="date"
+                required
+                value={form.paymentDate}
+                onChange={(e) => setForm({ ...form, paymentDate: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Worker / Gang Name *</label>
+              <input
+                type="text"
+                required
+                maxLength={BLUEPRINT_LIMITS.LabourPayment.workerName.maxLength}
+                value={form.workerName}
+                onChange={(e) => setForm({ ...form, workerName: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Trade / Role *</label>
+              <input
+                type="text"
+                required
+                maxLength={BLUEPRINT_LIMITS.LabourPayment.trade.maxLength}
+                value={form.trade}
+                onChange={(e) => setForm({ ...form, trade: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Total Amount *
+              </label>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                value={form.totalAmount}
+                onChange={(e) => setForm({ ...form, totalAmount: e.target.value })}
+                placeholder="0.00"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Amount Paid *
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                required
+                value={form.initialPaid}
+                onChange={(e) => setForm({ ...form, initialPaid: e.target.value })}
+                placeholder="0.00"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Balance Amount
+              </label>
+              <input
+                type="text"
+                readOnly
+                value={formatCurrency(remainingBalance, currency)}
+                className={`w-full px-3 py-2 text-sm font-mono font-semibold bg-slate-50 border border-slate-300 rounded-md ${
+                  remainingBalance > 0 ? 'text-red-700' : 'text-slate-900'
+                }`}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Payment Mode</label>
+              <select
+                value={form.paymentMode}
+                onChange={(e) => setForm({ ...form, paymentMode: e.target.value as PaymentMode })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                {BLUEPRINT_LIMITS.LabourPayment.paymentModes.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Voucher No (Initial)</label>
+              <input
+                type="text"
+                maxLength={BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength}
+                value={form.voucherNo}
+                onChange={(e) => setForm({ ...form, voucherNo: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-md p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-800">
+                  Balance Payment Details (Optional)
+                </div>
+                <div className="text-[11px] font-mono text-slate-600 tabular-nums mt-0.5">
+                  Balance Paid: <span className="font-semibold text-emerald-700">{formatCurrency(totalBalancePaid, currency)}</span>
+                  {' · '}
+                  Total Paid: <span className="font-semibold text-slate-900">{formatCurrency(totalPaid, currency)}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={addBalancePaymentRow}
+                disabled={form.balancePayments.length >= BLUEPRINT_LIMITS.LabourPayment.maxBalancePayments}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-300 text-slate-800 text-xs font-medium rounded-md cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Balance Payment</span>
+              </button>
+            </div>
+
+            {form.balancePayments.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No balance payments recorded. Click "Add Balance Payment" to log one or more balance installments with separate dates and voucher numbers.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {form.balancePayments.map((bp, idx) => (
+                  <div
+                    key={`bp-row-${idx}`}
+                    className="bg-white border border-slate-200 rounded-md p-2.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        Balance Installment #{idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeBalancePaymentRow(idx)}
+                        className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-red-700 cursor-pointer"
+                        title="Remove installment"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Amount *
+                        </label>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          required
+                          value={bp.amount}
+                          onChange={(e) =>
+                            updateBalancePaymentRow(idx, { amount: e.target.value })
+                          }
+                          placeholder="0.00"
+                          className="w-full px-2.5 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Paid Date *
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={bp.paymentDate}
+                          onChange={(e) =>
+                            updateBalancePaymentRow(idx, { paymentDate: e.target.value })
+                          }
+                          className="w-full px-2.5 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Voucher No
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength}
+                          value={bp.voucherNo}
+                          onChange={(e) =>
+                            updateBalancePaymentRow(idx, { voucherNo: e.target.value })
+                          }
+                          placeholder="e.g. LAB-BAL-101"
+                          className="w-full px-2.5 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+            >
+              {saving ? 'Saving...' : 'Save Labour Payment'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

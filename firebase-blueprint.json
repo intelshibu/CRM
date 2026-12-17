@@ -1,0 +1,1037 @@
+{
+  "entities": {
+    "WorkspaceProfile": {
+      "title": "WorkspaceProfile",
+      "description": "Organization profile and report branding preferences for a user workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "companyAddress": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "currencyCode": {
+          "type": "string",
+          "enum": ["INR", "USD", "EUR", "GBP"]
+        },
+        "seeded": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "companyName",
+        "companyAddress",
+        "currencyCode",
+        "seeded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkOrder": {
+      "title": "WorkOrder",
+      "description": "A contracted work order record with contract value, timeline, and lifecycle status.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "workOrderDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "poNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "poDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "contractValue": {
+          "type": "number"
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "targetDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "On Hold", "Completed", "Cancelled"]
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderNo",
+        "workOrderDate",
+        "poNumber",
+        "poDate",
+        "title",
+        "clientName",
+        "contractValue",
+        "startDate",
+        "targetDate",
+        "status",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Purchase order number entry with issue date and value linked to a work order.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "poNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "poDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "poAmount": {
+          "type": "number"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Issued", "In Progress", "Fulfilled", "Cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderId",
+        "workOrderNo",
+        "poNumber",
+        "poDate",
+        "poAmount",
+        "description",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EarnestMoney": {
+      "title": "EarnestMoney",
+      "description": "Earnest money deposit and withdrawal tracking against a work order number with dates.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "instrumentNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "depositedAmount": {
+          "type": "number"
+        },
+        "depositDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "withdrawnAmount": {
+          "type": "number"
+        },
+        "withdrawalDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Held", "Partially Withdrawn", "Withdrawn", "Forfeited"]
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderId",
+        "workOrderNo",
+        "instrumentNo",
+        "depositedAmount",
+        "depositDate",
+        "withdrawnAmount",
+        "withdrawalDate",
+        "status",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Tracked site material and inventory item with reorder thresholds and unit cost.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sku": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "minThreshold": {
+          "type": "number"
+        },
+        "unitCost": {
+          "type": "number"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "lastUpdatedDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "sku",
+        "name",
+        "category",
+        "unit",
+        "quantity",
+        "minThreshold",
+        "unitCost",
+        "workOrderNo",
+        "lastUpdatedDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LabourPayment": {
+      "title": "LabourPayment",
+      "description": "Labour wage disbursement entry with total amount, initial payment, balance payment date/voucher, and remaining balance.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "workerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "trade": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "paymentDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "daysWorked": {
+          "type": "number"
+        },
+        "dailyRate": {
+          "type": "number"
+        },
+        "deductions": {
+          "type": "number"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "initialPaid": {
+          "type": "number"
+        },
+        "balancePaidAmount": {
+          "type": "number"
+        },
+        "balancePaymentDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "balanceVoucherNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "balancePayments": {
+          "type": "array",
+          "description": "Bounded list (max 10) of balance settlement installments with amount, paymentDate, and voucherNo."
+        },
+        "netPaid": {
+          "type": "number"
+        },
+        "balanceAmount": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque"]
+        },
+        "voucherNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderId",
+        "workOrderNo",
+        "workerName",
+        "trade",
+        "paymentDate",
+        "daysWorked",
+        "dailyRate",
+        "deductions",
+        "totalAmount",
+        "initialPaid",
+        "balancePaidAmount",
+        "balancePaymentDate",
+        "balanceVoucherNo",
+        "balancePayments",
+        "netPaid",
+        "balanceAmount",
+        "paymentMode",
+        "voucherNo",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Vendor": {
+      "title": "Vendor",
+      "description": "Supplier account with contact details and opening balance for ledger reconciliation.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vendorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "contactPerson": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "gstOrTaxId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 48
+        },
+        "openingBalance": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "vendorName",
+        "contactPerson",
+        "phone",
+        "category",
+        "gstOrTaxId",
+        "openingBalance",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VendorTransaction": {
+      "title": "VendorTransaction",
+      "description": "Purchase entry from vendor or payment done to vendor with date, amount, and reference.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vendorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vendorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "txType": {
+          "type": "string",
+          "enum": ["Purchase", "Payment"]
+        },
+        "txDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "referenceNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "paymentMode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "vendorId",
+        "vendorName",
+        "workOrderNo",
+        "txType",
+        "txDate",
+        "amount",
+        "referenceNo",
+        "paymentMode",
+        "description",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SecurityDeposit": {
+      "title": "SecurityDeposit",
+      "description": "Security deposit money tracking linked to Work Order and/or P.O. Number with deposit and withdrawal dates.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "poId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "poNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "instrumentNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "depositType": {
+          "type": "string",
+          "enum": ["Bank Guarantee", "FDR", "Demand Draft", "Bill Retention", "Cash / NEFT"]
+        },
+        "depositedAmount": {
+          "type": "number"
+        },
+        "depositDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "withdrawnAmount": {
+          "type": "number"
+        },
+        "withdrawalDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "maturityDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Held", "Partially Withdrawn", "Withdrawn", "Forfeited"]
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderId",
+        "workOrderNo",
+        "poId",
+        "poNumber",
+        "instrumentNo",
+        "depositType",
+        "depositedAmount",
+        "depositDate",
+        "withdrawnAmount",
+        "withdrawalDate",
+        "maturityDate",
+        "status",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProjectExpense": {
+      "title": "ProjectExpense",
+      "description": "Project operational and site expense entries linked optionally to a work order.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "expenseDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "paidTo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque"]
+        },
+        "voucherNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderId",
+        "workOrderNo",
+        "expenseDate",
+        "category",
+        "title",
+        "paidTo",
+        "amount",
+        "paymentMode",
+        "voucherNo",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Loan": {
+      "title": "Loan",
+      "description": "Loan tracking with borrower name, amount, date, custom field, and multiple repayment entries.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "borrowerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "loanAmount": {
+          "type": "number"
+        },
+        "loanDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "customFieldLabel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "customFieldValue": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "paidAmount": {
+          "type": "number"
+        },
+        "paidDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque"]
+        },
+        "repayments": {
+          "type": "array",
+          "description": "Bounded list (max 12) of loan repayment entries with amount, paidDate, and paymentMode."
+        },
+        "paymentDetails": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Partially Paid", "Paid"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "borrowerName",
+        "loanAmount",
+        "loanDate",
+        "customFieldLabel",
+        "customFieldValue",
+        "paidAmount",
+        "paidDate",
+        "paymentMode",
+        "repayments",
+        "paymentDetails",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FirmDocument": {
+      "title": "FirmDocument",
+      "description": "Official firm certificates, licenses, and registration document metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "documentType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "documentTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "documentNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "issuingAuthority": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "issueDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "expiryDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "fileType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "fileSize": {
+          "type": "number"
+        },
+        "hasLocalFile": {
+          "type": "boolean"
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "documentType",
+        "documentTitle",
+        "documentNumber",
+        "issuingAuthority",
+        "issueDate",
+        "expiryDate",
+        "fileName",
+        "fileType",
+        "fileSize",
+        "hasLocalFile",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{userId}": {
+      "schema": { "$ref": "#/entities/WorkspaceProfile" },
+      "description": "Per-user workspace settings and report header configuration."
+    },
+    "/workOrders/{workOrderId}": {
+      "schema": { "$ref": "#/entities/WorkOrder" },
+      "description": "Contracted work order records owned by the authenticated user."
+    },
+    "/purchaseOrders/{poId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "Purchase order records linked to work orders."
+    },
+    "/earnestMoney/{emdId}": {
+      "schema": { "$ref": "#/entities/EarnestMoney" },
+      "description": "Earnest money deposit and withdrawal entries linked to work orders."
+    },
+    "/inventoryItems/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Site inventory stock records."
+    },
+    "/labourPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/LabourPayment" },
+      "description": "Labour wage payment records linked to work orders."
+    },
+    "/vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/Vendor" },
+      "description": "Vendor accounts for purchase and payment ledger tracking."
+    },
+    "/vendorTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/VendorTransaction" },
+      "description": "Vendor purchase and payment entries used to compute remaining vendor balances."
+    },
+    "/securityDeposits/{sdId}": {
+      "schema": { "$ref": "#/entities/SecurityDeposit" },
+      "description": "Security deposit money entries linked to Work Orders and Purchase Orders with withdrawal dates."
+    },
+    "/projectExpenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ProjectExpense" },
+      "description": "Project operational expense records owned by the authenticated user."
+    },
+    "/loans/{loanId}": {
+      "schema": { "$ref": "#/entities/Loan" },
+      "description": "Loan records with borrower details, custom fields, and loan repayment dates."
+    },
+    "/firmDocuments/{docId}": {
+      "schema": { "$ref": "#/entities/FirmDocument" },
+      "description": "Official firm certificates, licenses, and registration document metadata."
+    }
+  }
+}

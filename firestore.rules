@@ -1,0 +1,657 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalId(id) {
+      return id is string && id.size() <= 128 && id.matches('^([a-zA-Z0-9_\\-]+)?$');
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidOptionalDateString(val) {
+      return val is string && val.size() <= 10 && val.matches('^(\\d{4}-\\d{2}-\\d{2})?$');
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isPosNumber(val) {
+      return (val is int || val is float) && val > 0;
+    }
+
+    function isValidCreateTimestamps(data) {
+      return data.createdAt == request.time && data.updatedAt == request.time;
+    }
+
+    function isValidUpdateTimestamps(data) {
+      return data.createdAt == existing().createdAt && data.updatedAt == request.time;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Verbatim sync with firebase-blueprint.json)
+    // -------------------------------------------------------------------------
+    function isValidWorkspaceProfile(data) {
+      return data.keys().hasAll([
+          'ownerId', 'companyName', 'companyAddress', 'currencyCode', 'seeded', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'companyName', 'companyAddress', 'currencyCode', 'seeded', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120
+        && data.companyAddress is string && data.companyAddress.size() <= 240
+        && data.currencyCode in ['INR', 'USD', 'EUR', 'GBP']
+        && data.seeded is bool;
+    }
+
+    function isValidWorkOrder(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderNo', 'workOrderDate', 'poNumber', 'poDate',
+          'title', 'clientName', 'contractValue',
+          'startDate', 'targetDate', 'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderNo', 'workOrderDate', 'poNumber', 'poDate',
+          'title', 'clientName', 'contractValue',
+          'startDate', 'targetDate', 'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.workOrderNo is string && data.workOrderNo.size() >= 1 && data.workOrderNo.size() <= 64
+        && isValidDateString(data.workOrderDate)
+        && data.poNumber is string && data.poNumber.size() <= 64
+        && isValidOptionalDateString(data.poDate)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120
+        && isNonNegNumber(data.contractValue)
+        && isValidDateString(data.startDate)
+        && isValidDateString(data.targetDate)
+        && data.status in ['Active', 'On Hold', 'Completed', 'Cancelled']
+        && data.notes is string && data.notes.size() <= 500;
+    }
+
+    function isValidPurchaseOrder(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderId', 'workOrderNo', 'poNumber', 'poDate',
+          'poAmount', 'description', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderId', 'workOrderNo', 'poNumber', 'poDate',
+          'poAmount', 'description', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workOrderId)
+        && data.workOrderNo is string && data.workOrderNo.size() >= 1 && data.workOrderNo.size() <= 64
+        && data.poNumber is string && data.poNumber.size() >= 1 && data.poNumber.size() <= 64
+        && isValidDateString(data.poDate)
+        && isNonNegNumber(data.poAmount)
+        && data.description is string && data.description.size() <= 300
+        && data.status in ['Issued', 'In Progress', 'Fulfilled', 'Cancelled'];
+    }
+
+    function isValidEarnestMoney(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderId', 'workOrderNo', 'instrumentNo', 'depositedAmount',
+          'depositDate', 'withdrawnAmount', 'withdrawalDate', 'status', 'remarks',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderId', 'workOrderNo', 'instrumentNo', 'depositedAmount',
+          'depositDate', 'withdrawnAmount', 'withdrawalDate', 'status', 'remarks',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workOrderId)
+        && data.workOrderNo is string && data.workOrderNo.size() >= 1 && data.workOrderNo.size() <= 64
+        && data.instrumentNo is string && data.instrumentNo.size() >= 1 && data.instrumentNo.size() <= 64
+        && isNonNegNumber(data.depositedAmount)
+        && isValidDateString(data.depositDate)
+        && isNonNegNumber(data.withdrawnAmount)
+        && data.withdrawnAmount <= data.depositedAmount
+        && isValidOptionalDateString(data.withdrawalDate)
+        && data.status in ['Held', 'Partially Withdrawn', 'Withdrawn', 'Forfeited']
+        && data.remarks is string && data.remarks.size() <= 300;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll([
+          'ownerId', 'sku', 'name', 'category', 'unit', 'quantity',
+          'minThreshold', 'unitCost', 'workOrderNo', 'lastUpdatedDate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'sku', 'name', 'category', 'unit', 'quantity',
+          'minThreshold', 'unitCost', 'workOrderNo', 'lastUpdatedDate',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 48
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24
+        && isNonNegNumber(data.quantity)
+        && isNonNegNumber(data.minThreshold)
+        && isNonNegNumber(data.unitCost)
+        && data.workOrderNo is string && data.workOrderNo.size() <= 64
+        && isValidDateString(data.lastUpdatedDate);
+    }
+
+    function isValidBalancePaymentEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['amount', 'paymentDate', 'voucherNo'])
+        && entry.keys().hasOnly(['amount', 'paymentDate', 'voucherNo'])
+        && isPosNumber(entry.amount)
+        && isValidDateString(entry.paymentDate)
+        && entry.voucherNo is string && entry.voucherNo.size() <= 64;
+    }
+
+    function isValidLabourPayment(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderId', 'workOrderNo', 'workerName', 'trade',
+          'paymentDate', 'daysWorked', 'dailyRate', 'deductions', 'totalAmount',
+          'initialPaid', 'balancePaidAmount', 'balancePaymentDate', 'balanceVoucherNo',
+          'balancePayments', 'netPaid', 'balanceAmount', 'paymentMode', 'voucherNo',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderId', 'workOrderNo', 'workerName', 'trade',
+          'paymentDate', 'daysWorked', 'dailyRate', 'deductions', 'totalAmount',
+          'initialPaid', 'balancePaidAmount', 'balancePaymentDate', 'balanceVoucherNo',
+          'balancePayments', 'netPaid', 'balanceAmount', 'paymentMode', 'voucherNo',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workOrderId)
+        && data.workOrderNo is string && data.workOrderNo.size() >= 1 && data.workOrderNo.size() <= 64
+        && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 120
+        && data.trade is string && data.trade.size() >= 1 && data.trade.size() <= 64
+        && isValidDateString(data.paymentDate)
+        && isNonNegNumber(data.daysWorked)
+        && isNonNegNumber(data.dailyRate)
+        && isNonNegNumber(data.deductions)
+        && isNonNegNumber(data.totalAmount)
+        && isNonNegNumber(data.initialPaid)
+        && isNonNegNumber(data.balancePaidAmount)
+        && isValidOptionalDateString(data.balancePaymentDate)
+        && data.balanceVoucherNo is string && data.balanceVoucherNo.size() <= 64
+        && data.balancePayments is list
+        && data.balancePayments.size() <= 10
+        && (data.balancePayments.size() == 0 || isValidBalancePaymentEntry(data.balancePayments[0]))
+        && isNonNegNumber(data.netPaid)
+        && data.netPaid <= data.totalAmount
+        && isNonNegNumber(data.balanceAmount)
+        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque']
+        && data.voucherNo is string && data.voucherNo.size() <= 64;
+    }
+
+    function isValidVendor(data) {
+      return data.keys().hasAll([
+          'ownerId', 'vendorName', 'contactPerson', 'phone', 'category',
+          'gstOrTaxId', 'openingBalance', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'vendorName', 'contactPerson', 'phone', 'category',
+          'gstOrTaxId', 'openingBalance', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 120
+        && data.contactPerson is string && data.contactPerson.size() <= 100
+        && data.phone is string && data.phone.size() <= 32
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && data.gstOrTaxId is string && data.gstOrTaxId.size() <= 48
+        && isNonNegNumber(data.openingBalance);
+    }
+
+    function isValidVendorTransaction(data) {
+      return data.keys().hasAll([
+          'ownerId', 'vendorId', 'vendorName', 'workOrderNo', 'txType',
+          'txDate', 'amount', 'referenceNo', 'paymentMode', 'description',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'vendorId', 'vendorName', 'workOrderNo', 'txType',
+          'txDate', 'amount', 'referenceNo', 'paymentMode', 'description',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.vendorId)
+        && data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 120
+        && data.workOrderNo is string && data.workOrderNo.size() <= 64
+        && data.txType in ['Purchase', 'Payment']
+        && isValidDateString(data.txDate)
+        && isPosNumber(data.amount)
+        && data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 64
+        && data.paymentMode is string && data.paymentMode.size() >= 1 && data.paymentMode.size() <= 32
+        && data.description is string && data.description.size() <= 300;
+    }
+
+    function isValidSecurityDeposit(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderId', 'workOrderNo', 'poId', 'poNumber', 'instrumentNo',
+          'depositType', 'depositedAmount', 'depositDate', 'withdrawnAmount', 'withdrawalDate',
+          'maturityDate', 'status', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderId', 'workOrderNo', 'poId', 'poNumber', 'instrumentNo',
+          'depositType', 'depositedAmount', 'depositDate', 'withdrawnAmount', 'withdrawalDate',
+          'maturityDate', 'status', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidOptionalId(data.workOrderId)
+        && data.workOrderNo is string && data.workOrderNo.size() <= 64
+        && isValidOptionalId(data.poId)
+        && data.poNumber is string && data.poNumber.size() <= 64
+        && (data.workOrderNo.size() >= 1 || data.poNumber.size() >= 1)
+        && data.instrumentNo is string && data.instrumentNo.size() >= 1 && data.instrumentNo.size() <= 64
+        && data.depositType in ['Bank Guarantee', 'FDR', 'Demand Draft', 'Bill Retention', 'Cash / NEFT']
+        && isNonNegNumber(data.depositedAmount)
+        && isValidDateString(data.depositDate)
+        && isNonNegNumber(data.withdrawnAmount)
+        && data.withdrawnAmount <= data.depositedAmount
+        && isValidOptionalDateString(data.withdrawalDate)
+        && isValidOptionalDateString(data.maturityDate)
+        && data.status in ['Held', 'Partially Withdrawn', 'Withdrawn', 'Forfeited']
+        && data.remarks is string && data.remarks.size() <= 300;
+    }
+
+    function isValidProjectExpense(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderId', 'workOrderNo', 'expenseDate', 'category',
+          'title', 'paidTo', 'amount', 'paymentMode', 'voucherNo', 'remarks',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderId', 'workOrderNo', 'expenseDate', 'category',
+          'title', 'paidTo', 'amount', 'paymentMode', 'voucherNo', 'remarks',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidOptionalId(data.workOrderId)
+        && data.workOrderNo is string && data.workOrderNo.size() <= 64
+        && isValidDateString(data.expenseDate)
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.paidTo is string && data.paidTo.size() <= 120
+        && isPosNumber(data.amount)
+        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque']
+        && data.voucherNo is string && data.voucherNo.size() <= 64
+        && data.remarks is string && data.remarks.size() <= 300;
+    }
+
+    function isValidLoanRepaymentEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['amount', 'paidDate', 'paymentMode'])
+        && entry.keys().hasOnly(['amount', 'paidDate', 'paymentMode'])
+        && isPosNumber(entry.amount)
+        && isValidDateString(entry.paidDate)
+        && entry.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque'];
+    }
+
+    function isValidLoan(data) {
+      return data.keys().hasAll([
+          'ownerId', 'borrowerName', 'loanAmount', 'loanDate', 'customFieldLabel',
+          'customFieldValue', 'paidAmount', 'paidDate', 'paymentMode', 'repayments',
+          'paymentDetails', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'borrowerName', 'loanAmount', 'loanDate', 'customFieldLabel',
+          'customFieldValue', 'paidAmount', 'paidDate', 'paymentMode', 'repayments',
+          'paymentDetails', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.borrowerName is string && data.borrowerName.size() >= 1 && data.borrowerName.size() <= 120
+        && isPosNumber(data.loanAmount)
+        && isValidDateString(data.loanDate)
+        && data.customFieldLabel is string && data.customFieldLabel.size() <= 64
+        && data.customFieldValue is string && data.customFieldValue.size() <= 200
+        && isNonNegNumber(data.paidAmount)
+        && data.paidAmount <= data.loanAmount
+        && isValidOptionalDateString(data.paidDate)
+        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque']
+        && data.repayments is list
+        && data.repayments.size() <= 12
+        && (data.repayments.size() == 0 || isValidLoanRepaymentEntry(data.repayments[0]))
+        && data.paymentDetails is string && data.paymentDetails.size() <= 300
+        && data.status in ['Pending', 'Partially Paid', 'Paid'];
+    }
+
+    function isValidFirmDocument(data) {
+      return data.keys().hasAll([
+          'ownerId', 'documentType', 'documentTitle', 'documentNumber', 'issuingAuthority',
+          'issueDate', 'expiryDate', 'fileName', 'fileType', 'fileSize',
+          'hasLocalFile', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'documentType', 'documentTitle', 'documentNumber', 'issuingAuthority',
+          'issueDate', 'expiryDate', 'fileName', 'fileType', 'fileSize',
+          'hasLocalFile', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.documentType is string && data.documentType.size() >= 1 && data.documentType.size() <= 80
+        && data.documentTitle is string && data.documentTitle.size() <= 120
+        && data.documentNumber is string && data.documentNumber.size() >= 1 && data.documentNumber.size() <= 80
+        && data.issuingAuthority is string && data.issuingAuthority.size() <= 120
+        && isValidOptionalDateString(data.issueDate)
+        && isValidOptionalDateString(data.expiryDate)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.fileType is string && data.fileType.size() >= 1 && data.fileType.size() <= 100
+        && isNonNegNumber(data.fileSize)
+        && data.hasLocalFile is bool
+        && data.remarks is string && data.remarks.size() <= 300;
+    }
+
+    // -------------------------------------------------------------------------
+    // Relational Ownership Helpers
+    // -------------------------------------------------------------------------
+    function ownsWorkOrder(workOrderId) {
+      return exists(/databases/$(database)/documents/workOrders/$(workOrderId))
+        && get(/databases/$(database)/documents/workOrders/$(workOrderId)).data.ownerId == request.auth.uid;
+    }
+
+    function ownsPurchaseOrder(poId) {
+      return exists(/databases/$(database)/documents/purchaseOrders/$(poId))
+        && get(/databases/$(database)/documents/purchaseOrders/$(poId)).data.ownerId == request.auth.uid;
+    }
+
+    function ownsVendor(vendorId) {
+      return exists(/databases/$(database)/documents/vendors/$(vendorId))
+        && get(/databases/$(database)/documents/vendors/$(vendorId)).data.ownerId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+    match /workspaces/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(userId) && userId == request.auth.uid
+        && isValidWorkspaceProfile(incoming())
+        && isValidCreateTimestamps(incoming());
+      allow update: if isVerifiedUser() && isValidId(userId) && isOwner(userId)
+        && isValidWorkspaceProfile(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'companyAddress', 'currencyCode', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'updatedAt'])
+        );
+      allow delete: if false;
+    }
+
+    match /workOrders/{workOrderId} {
+      allow get: if isValidId(workOrderId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(workOrderId)
+        && isValidWorkOrder(incoming())
+        && isValidCreateTimestamps(incoming());
+      allow update: if isVerifiedUser() && isValidId(workOrderId)
+        && isOwner(existing().ownerId)
+        && !(existing().status in ['Completed', 'Cancelled'])
+        && isValidWorkOrder(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'workOrderDate', 'poNumber', 'poDate', 'title', 'clientName',
+            'contractValue', 'startDate', 'targetDate', 'status', 'notes', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(workOrderId) && isOwner(existing().ownerId);
+    }
+
+    match /purchaseOrders/{poId} {
+      allow get: if isValidId(poId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(poId)
+        && isValidPurchaseOrder(incoming())
+        && isValidCreateTimestamps(incoming())
+        && ownsWorkOrder(incoming().workOrderId);
+      allow update: if isVerifiedUser() && isValidId(poId)
+        && isOwner(existing().ownerId)
+        && !(existing().status in ['Fulfilled', 'Cancelled'])
+        && isValidPurchaseOrder(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workOrderId == existing().workOrderId
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['poNumber', 'poDate', 'poAmount', 'description', 'status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(poId) && isOwner(existing().ownerId);
+    }
+
+    match /earnestMoney/{emdId} {
+      allow get: if isValidId(emdId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(emdId)
+        && isValidEarnestMoney(incoming())
+        && isValidCreateTimestamps(incoming())
+        && ownsWorkOrder(incoming().workOrderId);
+      allow update: if isVerifiedUser() && isValidId(emdId)
+        && isOwner(existing().ownerId)
+        && !(existing().status in ['Withdrawn', 'Forfeited'])
+        && isValidEarnestMoney(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workOrderId == existing().workOrderId
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['instrumentNo', 'depositedAmount', 'depositDate', 'withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(emdId) && isOwner(existing().ownerId);
+    }
+
+    match /inventoryItems/{itemId} {
+      allow get: if isValidId(itemId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && isValidCreateTimestamps(incoming());
+      allow update: if isVerifiedUser() && isValidId(itemId)
+        && isOwner(existing().ownerId)
+        && isValidInventoryItem(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'lastUpdatedDate', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'category', 'unit', 'quantity', 'minThreshold', 'unitCost', 'workOrderNo', 'lastUpdatedDate', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(itemId) && isOwner(existing().ownerId);
+    }
+
+    match /labourPayments/{paymentId} {
+      allow get: if isValidId(paymentId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(paymentId)
+        && isValidLabourPayment(incoming())
+        && isValidCreateTimestamps(incoming())
+        && ownsWorkOrder(incoming().workOrderId);
+      allow update: if isVerifiedUser() && isValidId(paymentId)
+        && isOwner(existing().ownerId)
+        && isValidLabourPayment(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workOrderId == existing().workOrderId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'workerName', 'trade', 'paymentDate', 'daysWorked', 'dailyRate',
+          'deductions', 'totalAmount', 'initialPaid', 'balancePaidAmount',
+          'balancePaymentDate', 'balanceVoucherNo', 'balancePayments',
+          'netPaid', 'balanceAmount', 'paymentMode', 'voucherNo', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(paymentId) && isOwner(existing().ownerId);
+    }
+
+    match /vendors/{vendorId} {
+      allow get: if isValidId(vendorId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(vendorId)
+        && isValidVendor(incoming())
+        && isValidCreateTimestamps(incoming());
+      allow update: if isVerifiedUser() && isValidId(vendorId)
+        && isOwner(existing().ownerId)
+        && isValidVendor(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'vendorName', 'contactPerson', 'phone', 'category', 'gstOrTaxId', 'openingBalance', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(vendorId) && isOwner(existing().ownerId);
+    }
+
+    match /vendorTransactions/{txId} {
+      allow get: if isValidId(txId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(txId)
+        && isValidVendorTransaction(incoming())
+        && isValidCreateTimestamps(incoming())
+        && ownsVendor(incoming().vendorId);
+      allow update: if isVerifiedUser() && isValidId(txId)
+        && isOwner(existing().ownerId)
+        && isValidVendorTransaction(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().vendorId == existing().vendorId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'workOrderNo', 'txType', 'txDate', 'amount', 'referenceNo', 'paymentMode', 'description', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(txId) && isOwner(existing().ownerId);
+    }
+
+    match /securityDeposits/{sdId} {
+      allow get: if isValidId(sdId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(sdId)
+        && isValidSecurityDeposit(incoming())
+        && isValidCreateTimestamps(incoming())
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+        && (incoming().poId == '' || ownsPurchaseOrder(incoming().poId));
+      allow update: if isVerifiedUser() && isValidId(sdId)
+        && isOwner(existing().ownerId)
+        && !(existing().status in ['Withdrawn', 'Forfeited'])
+        && isValidSecurityDeposit(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+        && (incoming().poId == '' || ownsPurchaseOrder(incoming().poId))
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'workOrderId', 'workOrderNo', 'poId', 'poNumber', 'instrumentNo', 'depositType',
+            'depositedAmount', 'depositDate', 'withdrawnAmount', 'withdrawalDate', 'maturityDate',
+            'status', 'remarks', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(sdId) && isOwner(existing().ownerId);
+    }
+
+    match /projectExpenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(expenseId)
+        && isValidProjectExpense(incoming())
+        && isValidCreateTimestamps(incoming())
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
+      allow update: if isVerifiedUser() && isValidId(expenseId)
+        && isOwner(existing().ownerId)
+        && isValidProjectExpense(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'workOrderId', 'workOrderNo', 'expenseDate', 'category', 'title',
+          'paidTo', 'amount', 'paymentMode', 'voucherNo', 'remarks', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(expenseId) && isOwner(existing().ownerId);
+    }
+
+    match /loans/{loanId} {
+      allow get: if isValidId(loanId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(loanId)
+        && isValidLoan(incoming())
+        && isValidCreateTimestamps(incoming());
+      allow update: if isVerifiedUser() && isValidId(loanId)
+        && isOwner(existing().ownerId)
+        && !(existing().status == 'Paid')
+        && isValidLoan(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'paidAmount', 'paidDate', 'paymentMode', 'repayments', 'paymentDetails', 'status', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'borrowerName', 'loanAmount', 'loanDate', 'customFieldLabel', 'customFieldValue',
+            'paidAmount', 'paidDate', 'paymentMode', 'repayments', 'paymentDetails', 'status', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(loanId) && isOwner(existing().ownerId);
+    }
+
+    match /firmDocuments/{docId} {
+      allow get: if isValidId(docId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(docId)
+        && isValidFirmDocument(incoming())
+        && isValidCreateTimestamps(incoming());
+      allow update: if isVerifiedUser() && isValidId(docId)
+        && isOwner(existing().ownerId)
+        && isValidFirmDocument(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'documentType', 'documentTitle', 'documentNumber', 'issuingAuthority',
+          'issueDate', 'expiryDate', 'fileName', 'fileType', 'fileSize',
+          'hasLocalFile', 'remarks', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(docId) && isOwner(existing().ownerId);
+    }
+  }
+}

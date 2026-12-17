@@ -1,0 +1,161 @@
+import {
+  Building2,
+  ClipboardList,
+  FileDown,
+  FolderCheck,
+  HandCoins,
+  HardHat,
+  Landmark,
+  LayoutDashboard,
+  LogOut,
+  Package,
+  ReceiptIndianRupee,
+  Settings,
+  ShieldCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+
+export type NavSection =
+  | 'overview'
+  | 'work-orders'
+  | 'earnest-money'
+  | 'security-deposit'
+  | 'inventory'
+  | 'labour'
+  | 'vendors'
+  | 'expenses'
+  | 'loans'
+  | 'documents'
+  | 'reports'
+  | 'settings';
+
+interface SidebarProps {
+  active: NavSection;
+  onSelect: (section: NavSection) => void;
+  user: User;
+  companyName: string;
+  lowStockCount: number;
+  onSignOut: () => void;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+}
+
+const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }[] = [
+  { id: 'overview', label: 'Financial Overview', icon: LayoutDashboard },
+  { id: 'work-orders', label: 'Work Orders & P.O.', icon: ClipboardList },
+  { id: 'earnest-money', label: 'Earnest Money (EMD)', icon: Landmark },
+  { id: 'security-deposit', label: 'Security Money Deposit', icon: ShieldCheck },
+  { id: 'inventory', label: 'Inventory Monitor', icon: Package },
+  { id: 'labour', label: 'Labour Payments', icon: HardHat },
+  { id: 'vendors', label: 'Vendor Ledger', icon: Users },
+  { id: 'expenses', label: 'Project Expenses', icon: ReceiptIndianRupee },
+  { id: 'loans', label: 'Loans & Repayments', icon: HandCoins },
+  { id: 'documents', label: 'Official Documents', icon: FolderCheck },
+  { id: 'reports', label: 'PDF & Excel Reports', icon: FileDown },
+  { id: 'settings', label: 'Workspace Settings', icon: Settings },
+];
+
+export function Sidebar({
+  active,
+  onSelect,
+  user,
+  companyName,
+  lowStockCount,
+  onSignOut,
+  mobileOpen,
+  onCloseMobile,
+}: SidebarProps) {
+  const navContent = (
+    <div className="flex flex-col h-full bg-slate-900 text-slate-100 w-64 shrink-0">
+      <div className="px-4 py-4 border-b border-slate-800 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-full bg-white p-0.5 shrink-0 flex items-center justify-center shadow-sm">
+            <img
+              src="/assets/aistudio/logo_png_976eda32.png"
+              alt="Shiv Enterprise ERP logo"
+              className="w-full h-full object-contain rounded-full"
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-bold tracking-tight text-white leading-snug truncate">
+              Shiv Enterprise ERP
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-0.5 truncate">
+              <Building2 className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              <span className="truncate">{companyName}</span>
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onCloseMobile}
+          className="lg:hidden p-1.5 text-slate-400 hover:text-white rounded-md"
+          aria-label="Close navigation"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto" aria-label="Primary navigation">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const isActive = active === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                onSelect(item.id);
+                onCloseMobile();
+              }}
+              className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 text-sm font-medium rounded-md transition-colors cursor-pointer text-left ${
+                isActive
+                  ? 'bg-blue-700 text-white'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+              }`}
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="whitespace-nowrap truncate">{item.label}</span>
+              </span>
+              {item.id === 'inventory' && lowStockCount > 0 && (
+                <span className="font-mono tabular-nums text-xs font-semibold text-amber-400 shrink-0">
+                  {lowStockCount} low
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="p-4 border-t border-slate-800 space-y-3">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-white truncate">Somnath</p>
+          <p className="text-xs text-slate-400 truncate">{user.email}</p>
+        </div>
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span>Sign Out</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <aside className="hidden lg:block h-screen sticky top-0">{navContent}</aside>
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="fixed inset-0 bg-slate-900/60" onClick={onCloseMobile} />
+          <div className="relative z-10 h-full">{navContent}</div>
+        </div>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,505 @@
+import React, { useMemo, useState } from 'react';
+import { FileDown, FileSpreadsheet, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  createProjectExpense,
+  deleteProjectExpense,
+  updateProjectExpense,
+} from '../lib/firestoreService';
+import { formatCurrency, todayIsoDate } from '../lib/format';
+import { exportProjectExpensesExcel } from '../lib/excelExport';
+import { exportProjectExpensesPdf } from '../lib/pdfExport';
+import { BLUEPRINT_LIMITS } from '../lib/validation';
+import type {
+  CurrencyCode,
+  PaymentMode,
+  ProjectExpense,
+  WorkOrder,
+  WorkspaceProfile,
+} from '../types/domain';
+import { Modal } from './Modal';
+
+interface ProjectExpensesViewProps {
+  uid: string;
+  workspace: WorkspaceProfile | null;
+  workOrders: WorkOrder[];
+  projectExpenses: ProjectExpense[];
+}
+
+export function ProjectExpensesView({
+  uid,
+  workspace,
+  workOrders,
+  projectExpenses,
+}: ProjectExpensesViewProps) {
+  const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
+  const [search, setSearch] = useState('');
+  const [woFilter, setWoFilter] = useState<string>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<ProjectExpense | null>(null);
+  const [form, setForm] = useState({
+    workOrderId: '',
+    expenseDate: todayIsoDate(),
+    category: BLUEPRINT_LIMITS.ProjectExpense.categories[0] as string,
+    title: '',
+    paidTo: '',
+    amount: '',
+    paymentMode: 'Bank Transfer' as PaymentMode,
+    voucherNo: '',
+    remarks: '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return projectExpenses
+      .filter((e) => {
+        if (woFilter === 'GENERAL' && e.workOrderNo !== '') return false;
+        if (woFilter !== 'ALL' && woFilter !== 'GENERAL' && e.workOrderNo !== woFilter) return false;
+        if (categoryFilter !== 'ALL' && e.category !== categoryFilter) return false;
+        if (!q) return true;
+        return (
+          e.title.toLowerCase().includes(q) ||
+          e.paidTo.toLowerCase().includes(q) ||
+          e.workOrderNo.toLowerCase().includes(q) ||
+          e.category.toLowerCase().includes(q) ||
+          e.voucherNo.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
+  }, [projectExpenses, search, woFilter, categoryFilter]);
+
+  const totals = useMemo(() => {
+    const totalAmount = filtered.reduce((s, e) => s + e.amount, 0);
+    const woLinkedAmount = filtered
+      .filter((e) => Boolean(e.workOrderNo))
+      .reduce((s, e) => s + e.amount, 0);
+    return {
+      totalAmount,
+      count: filtered.length,
+      woLinkedAmount,
+    };
+  }, [filtered]);
+
+  const openCreateModal = () => {
+    setEditingEntry(null);
+    setForm({
+      workOrderId: workOrders[0]?.id ?? '',
+      expenseDate: todayIsoDate(),
+      category: BLUEPRINT_LIMITS.ProjectExpense.categories[0],
+      title: '',
+      paidTo: '',
+      amount: '',
+      paymentMode: 'Bank Transfer',
+      voucherNo: `EXP-${new Date().getFullYear()}-${String(projectExpenses.length + 101)}`,
+      remarks: '',
+    });
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (entry: ProjectExpense) => {
+    setEditingEntry(entry);
+    setForm({
+      workOrderId: entry.workOrderId,
+      expenseDate: entry.expenseDate,
+      category: entry.category,
+      title: entry.title,
+      paidTo: entry.paidTo,
+      amount: String(entry.amount),
+      paymentMode: entry.paymentMode,
+      voucherNo: entry.voucherNo,
+      remarks: entry.remarks,
+    });
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    const amount = Number(form.amount || 0);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setFormError('Expense amount must be greater than zero.');
+      return;
+    }
+    if (!form.title.trim()) {
+      setFormError('Expense title / particulars is required.');
+      return;
+    }
+
+    const wo = workOrders.find((w) => w.id === form.workOrderId);
+    const payload = {
+      workOrderId: wo?.id ?? '',
+      workOrderNo: wo?.workOrderNo ?? '',
+      expenseDate: form.expenseDate,
+      category: form.category,
+      title: form.title,
+      paidTo: form.paidTo,
+      amount,
+      paymentMode: form.paymentMode,
+      voucherNo: form.voucherNo,
+      remarks: form.remarks,
+    };
+
+    setSaving(true);
+    try {
+      if (editingEntry) {
+        await updateProjectExpense(editingEntry.id, payload);
+      } else {
+        await createProjectExpense(uid, payload);
+      }
+      setModalOpen(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save project expense.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">Total Project Expenses</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+            {formatCurrency(totals.totalAmount, currency)}
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">Work-Order Linked Spend</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-blue-700 mt-1">
+            {formatCurrency(totals.woLinkedAmount, currency)}
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">Expense Entries</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+            {totals.count}
+          </div>
+        </div>
+      </div>
+
+      {/* Toolbar */}
+      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search expense, payee, voucher..."
+              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-60"
+            />
+          </div>
+
+          <select
+            value={woFilter}
+            onChange={(e) => setWoFilter(e.target.value)}
+            aria-label="Filter by Work Order"
+            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+          >
+            <option value="ALL">All Work Orders</option>
+            <option value="GENERAL">General Overhead (Unlinked)</option>
+            {workOrders.map((w) => (
+              <option key={w.id} value={w.workOrderNo}>
+                {w.workOrderNo}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label="Filter by Category"
+            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+          >
+            <option value="ALL">All Categories</option>
+            {BLUEPRINT_LIMITS.ProjectExpense.categories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => exportProjectExpensesExcel(workspace, filtered)}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Export Excel</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => exportProjectExpensesPdf(workspace, filtered)}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            <span>Export PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Record Expense</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                <th className="py-3 px-4 whitespace-nowrap">Expense Date</th>
+                <th className="py-3 px-4 whitespace-nowrap">Work Order</th>
+                <th className="py-3 px-4">Expense Particulars & Payee</th>
+                <th className="py-3 px-4 whitespace-nowrap">Category</th>
+                <th className="py-3 px-4 whitespace-nowrap">Mode & Voucher</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Amount</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-12 px-4 text-center text-slate-500">
+                    No project expenses recorded yet. Click "Record Expense" to add a project cost entry.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((entry) => (
+                  <tr key={entry.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                      {entry.expenseDate}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-xs font-semibold text-blue-700 whitespace-nowrap">
+                      {entry.workOrderNo || 'General'}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="font-medium text-slate-900">{entry.title}</div>
+                      <div className="text-xs text-slate-500">
+                        {entry.paidTo ? `Paid to: ${entry.paidTo}` : ''}
+                        {entry.paidTo && entry.remarks ? ' · ' : ''}
+                        {entry.remarks}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
+                      {entry.category}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <div className="text-xs font-medium text-slate-800">{entry.paymentMode}</div>
+                      <div className="font-mono text-xs text-slate-500">
+                        {entry.voucherNo || '—'}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                      {formatCurrency(entry.amount, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(entry)}
+                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                          title="Edit project expense"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteProjectExpense(entry.id)}
+                          className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                          title="Delete project expense"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Create / Edit Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingEntry ? `Edit Expense — ${editingEntry.title}` : 'Record Project Expense'}
+        subtitle="Log site, fuel, rental, permit, or general project expenses with payment mode and voucher details."
+      >
+        <form onSubmit={handleSave} className="space-y-4">
+          {formError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+              {formError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Linked Work Order
+              </label>
+              <select
+                value={form.workOrderId}
+                onChange={(e) => setForm({ ...form, workOrderId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">General Project / Overhead</option>
+                {workOrders.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.workOrderNo} — {w.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Expense Date *
+              </label>
+              <input
+                type="date"
+                required
+                value={form.expenseDate}
+                onChange={(e) => setForm({ ...form, expenseDate: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Category *</label>
+              <select
+                value={form.category}
+                onChange={(e) => setForm({ ...form, category: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                {BLUEPRINT_LIMITS.ProjectExpense.categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Amount *</label>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                value={form.amount}
+                onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Expense Title / Particulars *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={BLUEPRINT_LIMITS.ProjectExpense.title.maxLength}
+              value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              placeholder="e.g., Crane Hire, Diesel Fuel, Testing Lab Fee"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Paid To</label>
+              <input
+                type="text"
+                maxLength={BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength}
+                value={form.paidTo}
+                onChange={(e) => setForm({ ...form, paidTo: e.target.value })}
+                placeholder="Party / Agency name"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Payment Mode *
+              </label>
+              <select
+                value={form.paymentMode}
+                onChange={(e) => setForm({ ...form, paymentMode: e.target.value as PaymentMode })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                {BLUEPRINT_LIMITS.ProjectExpense.paymentModes.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {mode}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Voucher / Bill No</label>
+              <input
+                type="text"
+                maxLength={BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength}
+                value={form.voucherNo}
+                onChange={(e) => setForm({ ...form, voucherNo: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Remarks</label>
+            <textarea
+              rows={2}
+              maxLength={BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength}
+              value={form.remarks}
+              onChange={(e) => setForm({ ...form, remarks: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+            >
+              {saving ? 'Saving...' : editingEntry ? 'Save Changes' : 'Save Expense'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

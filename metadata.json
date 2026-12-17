@@ -1,0 +1,6 @@
+{
+  "name": "LedgerWorks",
+  "description": "Operations and financial ledger dashboard for work orders, purchase orders, earnest money tracking, inventory monitoring, labour payments, vendor balances, and automated PDF reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

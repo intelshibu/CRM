@@ -1,0 +1,353 @@
+import { useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
+import { FileDown, MailCheck, Menu } from 'lucide-react';
+import { auth } from './lib/firebase';
+import { useOperationsData } from './lib/firestoreService';
+import { exportExecutiveFinancialPdf } from './lib/pdfExport';
+import { AuthGate } from './components/AuthGate';
+import { EarnestMoneyView } from './components/EarnestMoneyView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { InventoryView } from './components/InventoryView';
+import { LabourPaymentsView } from './components/LabourPaymentsView';
+import { LoansView } from './components/LoansView';
+import { OfficialDocumentsView } from './components/OfficialDocumentsView';
+import { OverviewView } from './components/OverviewView';
+import { ProjectExpensesView } from './components/ProjectExpensesView';
+import { ReportsView } from './components/ReportsView';
+import { SecurityDepositView } from './components/SecurityDepositView';
+import { SettingsView } from './components/SettingsView';
+import { Sidebar, type NavSection } from './components/Sidebar';
+import { VendorLedgerView } from './components/VendorLedgerView';
+import { WorkOrdersView } from './components/WorkOrdersView';
+import type { VendorBalanceSummary } from './types/domain';
+
+const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = {
+  overview: { title: 'Financial Tracking Overview', breadcrumb: 'Workspace / Financial Overview' },
+  'work-orders': { title: 'Work Orders & P.O. Ledger', breadcrumb: 'Workspace / Work Orders & P.O.' },
+  'earnest-money': { title: 'Earnest Money Withdrawals', breadcrumb: 'Workspace / Earnest Money (EMD)' },
+  'security-deposit': { title: 'Security Money Deposit', breadcrumb: 'Workspace / Security Money Deposit' },
+  inventory: { title: 'Inventory Monitoring', breadcrumb: 'Workspace / Inventory Monitor' },
+  labour: { title: 'Labour Payment Register', breadcrumb: 'Workspace / Labour Payments' },
+  vendors: { title: 'Vendor Purchases & Balances', breadcrumb: 'Workspace / Vendor Ledger' },
+  expenses: { title: 'Project Expense Ledger', breadcrumb: 'Workspace / Project Expenses' },
+  loans: { title: 'Loans & Repayments', breadcrumb: 'Workspace / Loans & Repayments' },
+  documents: { title: 'Firm Official Documents', breadcrumb: 'Workspace / Official Documents' },
+  reports: { title: 'Automated PDF & Excel Reports', breadcrumb: 'Workspace / Report Center' },
+  settings: { title: 'Workspace Settings', breadcrumb: 'Workspace / Settings' },
+};
+
+function DashboardShell() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [activeSection, setActiveSection] = useState<NavSection>('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [verificationStatus, setVerificationStatus] = useState<string | null>(null);
+  const [sendingVerification, setSendingVerification] = useState(false);
+  const [, setVerificationTick] = useState(0);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  const ops = useOperationsData(authReady, user?.uid);
+
+  const vendorSummaries: VendorBalanceSummary[] = useMemo(() => {
+    return ops.vendors
+      .map((vendor) => {
+        const txs = ops.vendorTransactions.filter((t) => t.vendorId === vendor.id);
+        const totalPurchased = txs
+          .filter((t) => t.txType === 'Purchase')
+          .reduce((s, t) => s + t.amount, 0);
+        const totalPaid = txs
+          .filter((t) => t.txType === 'Payment')
+          .reduce((s, t) => s + t.amount, 0);
+        const remainingBalance =
+          Math.round((vendor.openingBalance + totalPurchased - totalPaid) * 100) / 100;
+        const sortedDates = txs.map((t) => t.txDate).sort();
+        return {
+          vendor,
+          totalPurchased,
+          totalPaid,
+          remainingBalance,
+          lastTxDate: sortedDates[sortedDates.length - 1] ?? null,
+          transactionCount: txs.length,
+        };
+      })
+      .sort((a, b) => b.remainingBalance - a.remainingBalance);
+  }, [ops.vendors, ops.vendorTransactions]);
+
+  const lowStockCount = useMemo(
+    () => ops.inventoryItems.filter((i) => i.quantity <= i.minThreshold).length,
+    [ops.inventoryItems],
+  );
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+        <div className="text-sm text-slate-500">Initializing workspace...</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthGate />;
+  }
+
+  const meta = SECTION_META[activeSection];
+  const hasRecords =
+    ops.workOrders.length > 0 ||
+    ops.securityDeposits.length > 0 ||
+    ops.inventoryItems.length > 0 ||
+    ops.vendors.length > 0 ||
+    ops.projectExpenses.length > 0 ||
+    ops.loans.length > 0;
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex">
+      <Sidebar
+        active={activeSection}
+        onSelect={setActiveSection}
+        user={user}
+        companyName={ops.workspace?.companyName || 'Shiv Enterprise ERP'}
+        lowStockCount={lowStockCount}
+        onSignOut={() => signOut(auth)}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
+      />
+
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar Contract: Breadcrumb on left, 1 primary action button on right */}
+        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-8">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              className="lg:hidden p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md cursor-pointer"
+              aria-label="Open navigation"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <div className="text-xs text-slate-500 truncate">{meta.breadcrumb}</div>
+              <h1 className="text-base font-bold text-slate-900 tracking-tight truncate">
+                {meta.title}
+              </h1>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={!hasRecords}
+              onClick={() =>
+                exportExecutiveFinancialPdf({
+                  workspace: ops.workspace,
+                  workOrders: ops.workOrders,
+                  purchaseOrders: ops.purchaseOrders,
+                  earnestMoney: ops.earnestMoney,
+                  securityDeposits: ops.securityDeposits,
+                  inventoryItems: ops.inventoryItems,
+                  labourPayments: ops.labourPayments,
+                  vendorSummaries,
+                  vendorTransactions: ops.vendorTransactions,
+                  projectExpenses: ops.projectExpenses,
+                  loans: ops.loans,
+                })
+              }
+            className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            <span>Export Audit PDF</span>
+          </button>
+        </header>
+
+        <main className="flex-1 p-6 max-w-[1440px] w-full mx-auto space-y-5">
+          {!user.emailVerified && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs text-amber-900">
+                <MailCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold">
+                    Email verification required before saving new records
+                  </div>
+                  <div className="text-amber-800 mt-0.5">
+                    {verificationStatus ||
+                      `Verify ${user.email || 'your email'} via the verification link or mark it verified in Firebase Authentication to enable writes.`}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={sendingVerification}
+                  onClick={async () => {
+                    setSendingVerification(true);
+                    try {
+                      await sendEmailVerification(user);
+                      setVerificationStatus(
+                        `Verification link sent to ${user.email}. Check your inbox, then click Refresh Status.`,
+                      );
+                    } catch (err) {
+                      setVerificationStatus(
+                        err instanceof Error ? err.message : 'Unable to send verification email.',
+                      );
+                    } finally {
+                      setSendingVerification(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 bg-amber-700 hover:bg-amber-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+                >
+                  {sendingVerification ? 'Sending...' : 'Send Verification Email'}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await user.reload();
+                    if (auth.currentUser) {
+                      await auth.currentUser.getIdToken(true);
+                      setUser(auth.currentUser);
+                      setVerificationTick((n) => n + 1);
+                    }
+                  }}
+                  className="px-3 py-1.5 border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
+                >
+                  Refresh Status
+                </button>
+              </div>
+            </div>
+          )}
+          {activeSection === 'overview' && (
+            <OverviewView
+              uid={user.uid}
+              loading={ops.loading}
+              workspace={ops.workspace}
+              workOrders={ops.workOrders}
+              purchaseOrders={ops.purchaseOrders}
+              earnestMoney={ops.earnestMoney}
+              securityDeposits={ops.securityDeposits}
+              inventoryItems={ops.inventoryItems}
+              labourPayments={ops.labourPayments}
+              vendorSummaries={vendorSummaries}
+              vendorTransactions={ops.vendorTransactions}
+              projectExpenses={ops.projectExpenses}
+              loans={ops.loans}
+              onNavigate={setActiveSection}
+            />
+          )}
+
+          {activeSection === 'work-orders' && (
+            <WorkOrdersView
+              uid={user.uid}
+              workspace={ops.workspace}
+              workOrders={ops.workOrders}
+            />
+          )}
+
+          {activeSection === 'earnest-money' && (
+            <EarnestMoneyView
+              uid={user.uid}
+              workspace={ops.workspace}
+              workOrders={ops.workOrders}
+              earnestMoney={ops.earnestMoney}
+            />
+          )}
+
+          {activeSection === 'security-deposit' && (
+            <SecurityDepositView
+              uid={user.uid}
+              workspace={ops.workspace}
+              workOrders={ops.workOrders}
+              purchaseOrders={ops.purchaseOrders}
+              securityDeposits={ops.securityDeposits}
+            />
+          )}
+
+          {activeSection === 'inventory' && (
+            <InventoryView
+              uid={user.uid}
+              workspace={ops.workspace}
+              inventoryItems={ops.inventoryItems}
+              workOrders={ops.workOrders}
+            />
+          )}
+
+          {activeSection === 'labour' && (
+            <LabourPaymentsView
+              uid={user.uid}
+              workspace={ops.workspace}
+              workOrders={ops.workOrders}
+              labourPayments={ops.labourPayments}
+            />
+          )}
+
+          {activeSection === 'vendors' && (
+            <VendorLedgerView
+              uid={user.uid}
+              workspace={ops.workspace}
+              vendors={ops.vendors}
+              vendorSummaries={vendorSummaries}
+              vendorTransactions={ops.vendorTransactions}
+              workOrders={ops.workOrders}
+            />
+          )}
+
+          {activeSection === 'expenses' && (
+            <ProjectExpensesView
+              uid={user.uid}
+              workspace={ops.workspace}
+              workOrders={ops.workOrders}
+              projectExpenses={ops.projectExpenses}
+            />
+          )}
+
+          {activeSection === 'loans' && (
+            <LoansView
+              uid={user.uid}
+              workspace={ops.workspace}
+              loans={ops.loans}
+            />
+          )}
+
+          {activeSection === 'documents' && (
+            <OfficialDocumentsView
+              uid={user.uid}
+              workspace={ops.workspace}
+              firmDocuments={ops.firmDocuments}
+            />
+          )}
+
+          {activeSection === 'reports' && (
+            <ReportsView
+              workspace={ops.workspace}
+              workOrders={ops.workOrders}
+              purchaseOrders={ops.purchaseOrders}
+              earnestMoney={ops.earnestMoney}
+              securityDeposits={ops.securityDeposits}
+              inventoryItems={ops.inventoryItems}
+              labourPayments={ops.labourPayments}
+              vendorSummaries={vendorSummaries}
+              vendorTransactions={ops.vendorTransactions}
+              projectExpenses={ops.projectExpenses}
+              loans={ops.loans}
+            />
+          )}
+
+          {activeSection === 'settings' && (
+            <SettingsView uid={user.uid} workspace={ops.workspace} />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <DashboardShell />
+    </ErrorBoundary>
+  );
+}

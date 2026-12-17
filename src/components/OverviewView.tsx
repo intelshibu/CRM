@@ -1,0 +1,562 @@
+import { useMemo, useState } from 'react';
+import { Database, FileDown, FileSpreadsheet, ArrowUpRight } from 'lucide-react';
+import { formatCurrency, formatNumber } from '../lib/format';
+import { seedSampleOperationsData } from '../lib/firestoreService';
+import { exportExecutiveFinancialExcel } from '../lib/excelExport';
+import { exportExecutiveFinancialPdf } from '../lib/pdfExport';
+import type {
+  CurrencyCode,
+  EarnestMoney,
+  InventoryItem,
+  LabourPayment,
+  Loan,
+  ProjectExpense,
+  PurchaseOrder,
+  SecurityDeposit,
+  VendorBalanceSummary,
+  VendorTransaction,
+  WorkOrder,
+  WorkspaceProfile,
+} from '../types/domain';
+import type { NavSection } from './Sidebar';
+
+interface OverviewViewProps {
+  uid: string;
+  loading: boolean;
+  workspace: WorkspaceProfile | null;
+  workOrders: WorkOrder[];
+  purchaseOrders: PurchaseOrder[];
+  earnestMoney: EarnestMoney[];
+  securityDeposits: SecurityDeposit[];
+  inventoryItems: InventoryItem[];
+  labourPayments: LabourPayment[];
+  vendorSummaries: VendorBalanceSummary[];
+  vendorTransactions: VendorTransaction[];
+  projectExpenses: ProjectExpense[];
+  loans: Loan[];
+  onNavigate: (section: NavSection) => void;
+}
+
+export function OverviewView({
+  uid,
+  loading,
+  workspace,
+  workOrders,
+  purchaseOrders,
+  earnestMoney,
+  securityDeposits,
+  inventoryItems,
+  labourPayments,
+  vendorSummaries,
+  vendorTransactions,
+  projectExpenses,
+  loans,
+  onNavigate,
+}: OverviewViewProps) {
+  const [seeding, setSeeding] = useState(false);
+  const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
+
+  const metrics = useMemo(() => {
+    const totalContract = workOrders.reduce((s, w) => s + w.contractValue, 0);
+    const activeCount = workOrders.filter((w) => w.status === 'Active').length;
+    const woPoCount = workOrders.filter((w) => Boolean(w.poNumber)).length;
+    const totalPo = purchaseOrders.reduce((s, p) => s + p.poAmount, 0);
+    const emdDeposited = earnestMoney.reduce((s, e) => s + e.depositedAmount, 0);
+    const emdWithdrawn = earnestMoney.reduce((s, e) => s + e.withdrawnAmount, 0);
+    const emdHeld = emdDeposited - emdWithdrawn;
+    const sdDeposited = securityDeposits.reduce((s, e) => s + e.depositedAmount, 0);
+    const sdWithdrawn = securityDeposits.reduce((s, e) => s + e.withdrawnAmount, 0);
+    const sdHeld = sdDeposited - sdWithdrawn;
+    const invValue = inventoryItems.reduce((s, i) => s + i.quantity * i.unitCost, 0);
+    const lowStock = inventoryItems.filter((i) => i.quantity <= i.minThreshold).length;
+    const labourTotal = labourPayments.reduce((s, l) => s + l.netPaid, 0);
+    const vendorPurchased = vendorSummaries.reduce((s, v) => s + v.totalPurchased, 0);
+    const vendorPaid = vendorSummaries.reduce((s, v) => s + v.totalPaid, 0);
+    const vendorDue = vendorSummaries.reduce((s, v) => s + v.remainingBalance, 0);
+
+    const projectExpensesTotal = projectExpenses.reduce((s, e) => s + e.amount, 0);
+    const loanTotal = loans.reduce((s, l) => s + l.loanAmount, 0);
+    const loanPaid = loans.reduce((s, l) => s + l.paidAmount, 0);
+    const loanRemaining = loanTotal - loanPaid;
+
+    return {
+      totalContract,
+      activeCount,
+      woPoCount,
+      totalPo,
+      emdDeposited,
+      emdWithdrawn,
+      emdHeld,
+      sdDeposited,
+      sdWithdrawn,
+      sdHeld,
+      invValue,
+      lowStock,
+      labourTotal,
+      vendorPurchased,
+      vendorPaid,
+      vendorDue,
+      projectExpensesTotal,
+      loanTotal,
+      loanPaid,
+      loanRemaining,
+    };
+  }, [workOrders, purchaseOrders, earnestMoney, securityDeposits, inventoryItems, labourPayments, vendorSummaries, projectExpenses, loans]);
+
+  const workOrderRollup = useMemo(() => {
+    return workOrders.map((wo) => {
+      const poSum = purchaseOrders
+        .filter((p) => p.workOrderId === wo.id || p.workOrderNo === wo.workOrderNo)
+        .reduce((s, p) => s + p.poAmount, 0);
+      const emdHeld = earnestMoney
+        .filter((e) => e.workOrderId === wo.id || e.workOrderNo === wo.workOrderNo)
+        .reduce((s, e) => s + (e.depositedAmount - e.withdrawnAmount), 0);
+      const emdWithdrawn = earnestMoney
+        .filter((e) => e.workOrderId === wo.id || e.workOrderNo === wo.workOrderNo)
+        .reduce((s, e) => s + e.withdrawnAmount, 0);
+      const sdHeld = securityDeposits
+        .filter((sd) => sd.workOrderId === wo.id || sd.workOrderNo === wo.workOrderNo)
+        .reduce((s, sd) => s + (sd.depositedAmount - sd.withdrawnAmount), 0);
+      const labourSum = labourPayments
+        .filter((l) => l.workOrderId === wo.id || l.workOrderNo === wo.workOrderNo)
+        .reduce((s, l) => s + l.netPaid, 0);
+      const vendorSpend = vendorTransactions
+        .filter((t) => t.txType === 'Purchase' && t.workOrderNo === wo.workOrderNo)
+        .reduce((s, t) => s + t.amount, 0);
+      const expenseSum = projectExpenses
+        .filter((ex) => ex.workOrderId === wo.id || ex.workOrderNo === wo.workOrderNo)
+        .reduce((s, ex) => s + ex.amount, 0);
+
+      return {
+        wo,
+        poSum,
+        emdHeld,
+        emdWithdrawn,
+        sdHeld,
+        labourSum,
+        vendorSpend,
+        expenseSum,
+      };
+    });
+  }, [workOrders, purchaseOrders, earnestMoney, securityDeposits, labourPayments, vendorTransactions, projectExpenses]);
+
+  const hasAnyData =
+    workOrders.length > 0 ||
+    securityDeposits.length > 0 ||
+    inventoryItems.length > 0 ||
+    vendorSummaries.length > 0 ||
+    projectExpenses.length > 0 ||
+    loans.length > 0;
+
+  const handleLoadSample = async () => {
+    setSeeding(true);
+    try {
+      await seedSampleOperationsData(uid, Boolean(workspace));
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-28 bg-white border border-slate-200 rounded-lg animate-pulse" />
+          ))}
+        </div>
+        <div className="h-72 bg-white border border-slate-200 rounded-lg animate-pulse" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {!hasAnyData && (
+        <div className="bg-white border border-slate-200 rounded-lg p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-slate-900">Your Operations Ledger is Empty</h2>
+            <p className="text-sm text-slate-600">
+              Start by adding your first Work Order, or load realistic sample construction records to
+              preview financial tracking and PDF exports immediately.
+            </p>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={handleLoadSample}
+              disabled={seeding}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Database className="w-4 h-4" />
+              <span>{seeding ? 'Loading Sample Data...' : 'Load Sample Operations Data'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('work-orders')}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span>Create Work Order</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 4-Column Financial Summary Grid */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-2">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>Total Contract Portfolio</span>
+            <span className="font-mono tabular-nums">{metrics.activeCount} Active</span>
+          </div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-slate-900">
+            {formatCurrency(metrics.totalContract, currency)}
+          </div>
+          <div className="text-xs text-slate-500 font-mono tabular-nums">
+            {metrics.woPoCount} P.O. Linked
+            {metrics.totalPo > 0 ? ` · ${formatCurrency(metrics.totalPo, currency)}` : ''}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-2">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>Vendor Remaining Payable</span>
+            <span className="font-mono tabular-nums">{vendorSummaries.length} Vendors</span>
+          </div>
+          <div
+            className={`text-2xl font-bold font-mono tabular-nums ${
+              metrics.vendorDue > 0 ? 'text-red-700' : 'text-emerald-700'
+            }`}
+          >
+            {formatCurrency(metrics.vendorDue, currency)}
+          </div>
+          <div className="text-xs text-slate-500 font-mono tabular-nums">
+            Paid: {formatCurrency(metrics.vendorPaid, currency)} / Billed:{' '}
+            {formatCurrency(metrics.vendorPurchased, currency)}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-2">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>EMD & Security Money Deposit Held</span>
+            <span className="font-mono tabular-nums">
+              {earnestMoney.length + securityDeposits.length} Entries
+            </span>
+          </div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-slate-900">
+            {formatCurrency(metrics.emdHeld + metrics.sdHeld, currency)}
+          </div>
+          <div className="text-xs text-slate-500 font-mono tabular-nums">
+            EMD Held: {formatCurrency(metrics.emdHeld, currency)} · Security Money Held:{' '}
+            {formatCurrency(metrics.sdHeld, currency)}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-2">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>Labour Paid & Inventory Value</span>
+            <span
+              className={`font-mono tabular-nums ${
+                metrics.lowStock > 0 ? 'text-amber-700 font-medium' : 'text-emerald-700'
+              }`}
+            >
+              {metrics.lowStock} Low Stock
+            </span>
+          </div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-slate-900">
+            {formatCurrency(metrics.labourTotal, currency)}
+          </div>
+          <div className="text-xs text-slate-500 font-mono tabular-nums">
+            Site Stock: {formatCurrency(metrics.invValue, currency)} ({inventoryItems.length} SKUs)
+          </div>
+        </div>
+      </section>
+
+      {/* Project Expenses & Loans Quick Summary */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="bg-white border border-slate-200 rounded-lg p-5 flex items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs text-slate-500">Project Expenses Logged</div>
+            <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
+              {formatCurrency(metrics.projectExpensesTotal, currency)}
+            </div>
+            <div className="text-xs text-slate-500 font-mono tabular-nums">
+              {projectExpenses.length} Expense Entries
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('expenses')}
+            className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <span>Open Expenses</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-lg p-5 flex items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs text-slate-500">Loans Outstanding</div>
+            <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
+              {formatCurrency(metrics.loanRemaining, currency)}
+            </div>
+            <div className="text-xs text-slate-500 font-mono tabular-nums">
+              Paid: {formatCurrency(metrics.loanPaid, currency)} / Total:{' '}
+              {formatCurrency(metrics.loanTotal, currency)} ({loans.length} Loans)
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('loans')}
+            className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <span>Open Loans</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </section>
+
+      {/* Work Order Financial Tracking Matrix */}
+      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Work Order Financial Tracking Breakdown
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Contract value vs. P.O. value, earnest money withdrawn, security deposits held, labour paid, project expenses, and vendor purchases
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                exportExecutiveFinancialExcel({
+                  workspace,
+                  workOrders,
+                  purchaseOrders,
+                  earnestMoney,
+                  securityDeposits,
+                  inventoryItems,
+                  labourPayments,
+                  vendorSummaries,
+                  vendorTransactions,
+                  projectExpenses,
+                  loans,
+                })
+              }
+              disabled={!hasAnyData}
+              className="inline-flex items-center gap-2 px-3.5 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Export Excel</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                exportExecutiveFinancialPdf({
+                  workspace,
+                  workOrders,
+                  purchaseOrders,
+                  earnestMoney,
+                  securityDeposits,
+                  inventoryItems,
+                  labourPayments,
+                  vendorSummaries,
+                  vendorTransactions,
+                  projectExpenses,
+                  loans,
+                })
+              }
+              disabled={!hasAnyData}
+              className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>Export Executive PDF</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                <th className="py-3 px-4 whitespace-nowrap">Work Order & Date</th>
+                <th className="py-3 px-4 whitespace-nowrap">P.O. No & Date</th>
+                <th className="py-3 px-4">Project & Client</th>
+                <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Contract Value</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">EMD Withdrawn</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Security Money Held</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Labour Paid</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Project Exp.</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Vendor Spend</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {workOrderRollup.length === 0 ? (
+                <tr>
+                  <td colSpan={10} className="py-10 px-4 text-center text-sm text-slate-500">
+                    No work orders recorded yet. Add a work order to track contract financials.
+                  </td>
+                </tr>
+              ) : (
+                workOrderRollup.map(({ wo, emdWithdrawn, sdHeld, labourSum, expenseSum, vendorSpend }) => (
+                  <tr key={wo.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <div className="font-mono text-xs font-medium text-blue-700">{wo.workOrderNo}</div>
+                      <div className="font-mono text-xs text-slate-500 tabular-nums">
+                        {wo.workOrderDate || wo.startDate}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <div className="font-mono text-xs font-medium text-slate-900">
+                        {wo.poNumber || '—'}
+                      </div>
+                      <div className="font-mono text-xs text-slate-500 tabular-nums">
+                        {wo.poDate || '—'}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="font-medium text-slate-900">{wo.title}</div>
+                      <div className="text-xs text-slate-500">{wo.clientName}</div>
+                    </td>
+                    <td className="py-3 px-4 text-xs whitespace-nowrap">
+                      <span
+                        className={
+                          wo.status === 'Active'
+                            ? 'text-emerald-700 font-medium'
+                            : wo.status === 'On Hold'
+                            ? 'text-amber-700 font-medium'
+                            : wo.status === 'Completed'
+                            ? 'text-blue-700 font-medium'
+                            : 'text-red-700 font-medium'
+                        }
+                      >
+                        {wo.status}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                      {formatCurrency(wo.contractValue, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      {formatCurrency(emdWithdrawn, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      {formatCurrency(sdHeld, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      {formatCurrency(labourSum, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      {formatCurrency(expenseSum, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      {formatCurrency(vendorSpend, currency)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Two-Column Operational Snapshots: Vendor Payables & Low Stock */}
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden flex flex-col">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Vendor Remaining Balances</h3>
+              <p className="text-xs text-slate-500">Outstanding payable after recorded payments</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('vendors')}
+              className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline cursor-pointer whitespace-nowrap"
+            >
+              <span>Open Ledger</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="divide-y divide-slate-100 flex-1">
+            {vendorSummaries.length === 0 ? (
+              <div className="p-6 text-sm text-slate-500 text-center">No vendor accounts yet.</div>
+            ) : (
+              vendorSummaries.slice(0, 5).map((v) => (
+                <div key={v.vendor.id} className="px-5 py-3 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-900 truncate">{v.vendor.vendorName}</div>
+                    <div className="text-xs text-slate-500 font-mono tabular-nums">
+                      Purchased {formatCurrency(v.totalPurchased, currency)} · Paid{' '}
+                      {formatCurrency(v.totalPaid, currency)}
+                    </div>
+                  </div>
+                  <div
+                    className={`text-sm font-semibold font-mono tabular-nums whitespace-nowrap ${
+                      v.remainingBalance > 0 ? 'text-red-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatCurrency(v.remainingBalance, currency)}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden flex flex-col">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Inventory Threshold Watchlist</h3>
+              <p className="text-xs text-slate-500">Materials at or below minimum stock levels</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('inventory')}
+              className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline cursor-pointer whitespace-nowrap"
+            >
+              <span>Manage Stock</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="divide-y divide-slate-100 flex-1">
+            {inventoryItems.length === 0 ? (
+              <div className="p-6 text-sm text-slate-500 text-center">No inventory items tracked yet.</div>
+            ) : (
+              [...inventoryItems]
+                .sort((a, b) => a.quantity - a.minThreshold - (b.quantity - b.minThreshold))
+                .slice(0, 5)
+                .map((item) => {
+                  const isOut = item.quantity <= 0;
+                  const isLow = item.quantity <= item.minThreshold;
+                  return (
+                    <div key={item.id} className="px-5 py-3 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-slate-900 truncate">{item.name}</div>
+                        <div className="text-xs text-slate-500 font-mono tabular-nums">
+                          {item.sku} · Min {formatNumber(item.minThreshold)} {item.unit}
+                        </div>
+                      </div>
+                      <div className="text-right whitespace-nowrap">
+                        <div className="text-sm font-mono tabular-nums font-semibold text-slate-900">
+                          {formatNumber(item.quantity)} {item.unit}
+                        </div>
+                        <div
+                          className={`text-xs font-medium ${
+                            isOut ? 'text-red-700' : isLow ? 'text-amber-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {isOut ? 'Out of Stock' : isLow ? 'Low Stock' : 'Nominal'}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+            )}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,1931 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  limit,
+} from 'firebase/firestore';
+import { useEffect, useState } from 'react';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import { BLUEPRINT_LIMITS, clampString, isValidDateStr, isValidOptionalDateStr, toNonNegNumber } from './validation';
+import { deleteDocumentFile, saveDocumentFile } from './documentStorage';
+import { todayIsoDate } from './format';
+import type {
+  BalancePaymentEntry,
+  CurrencyCode,
+  EarnestMoney,
+  EarnestMoneyStatus,
+  FirmDocument,
+  InventoryItem,
+  LabourPayment,
+  Loan,
+  LoanPaymentMode,
+  LoanRepaymentEntry,
+  LoanStatus,
+  PaymentMode,
+  ProjectExpense,
+  PurchaseOrder,
+  PurchaseOrderStatus,
+  SecurityDeposit,
+  SecurityDepositStatus,
+  SecurityDepositType,
+  Vendor,
+  VendorTransaction,
+  VendorTxType,
+  WorkOrder,
+  WorkOrderStatus,
+  WorkspaceProfile,
+} from '../types/domain';
+
+function makeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}_${Date.now()}_${rand}`;
+}
+
+export interface OperationsState {
+  loading: boolean;
+  workspace: WorkspaceProfile | null;
+  workOrders: WorkOrder[];
+  purchaseOrders: PurchaseOrder[];
+  earnestMoney: EarnestMoney[];
+  securityDeposits: SecurityDeposit[];
+  inventoryItems: InventoryItem[];
+  labourPayments: LabourPayment[];
+  vendors: Vendor[];
+  vendorTransactions: VendorTransaction[];
+  projectExpenses: ProjectExpense[];
+  loans: Loan[];
+  firmDocuments: FirmDocument[];
+}
+
+export function useOperationsData(authReady: boolean, uid: string | undefined): OperationsState {
+  const [workspace, setWorkspace] = useState<WorkspaceProfile | null>(null);
+  const [workOrders, setWorkOrders] = useState<WorkOrder[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
+  const [earnestMoney, setEarnestMoney] = useState<EarnestMoney[]>([]);
+  const [securityDeposits, setSecurityDeposits] = useState<SecurityDeposit[]>([]);
+  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
+  const [labourPayments, setLabourPayments] = useState<LabourPayment[]>([]);
+  const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [vendorTransactions, setVendorTransactions] = useState<VendorTransaction[]>([]);
+  const [projectExpenses, setProjectExpenses] = useState<ProjectExpense[]>([]);
+  const [loans, setLoans] = useState<Loan[]>([]);
+  const [firmDocuments, setFirmDocuments] = useState<FirmDocument[]>([]);
+  const [loadedFlags, setLoadedFlags] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!authReady || !uid) {
+      setWorkspace(null);
+      setWorkOrders([]);
+      setPurchaseOrders([]);
+      setEarnestMoney([]);
+      setSecurityDeposits([]);
+      setInventoryItems([]);
+      setLabourPayments([]);
+      setVendors([]);
+      setVendorTransactions([]);
+      setProjectExpenses([]);
+      setLoans([]);
+      setFirmDocuments([]);
+      setLoadedFlags({});
+      return;
+    }
+
+    const markLoaded = (key: string) => {
+      setLoadedFlags((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+    };
+
+    const unsubs: (() => void)[] = [];
+
+    // 1. Workspace profile
+    const wsRef = doc(db, 'workspaces', uid);
+    unsubs.push(
+      onSnapshot(
+        wsRef,
+        (snap) => {
+          if (snap.exists()) {
+            const d = snap.data();
+            setWorkspace({
+              id: snap.id,
+              ownerId: String(d.ownerId ?? uid),
+              companyName: String(d.companyName ?? 'Shiv Enterprise ERP'),
+              companyAddress: String(d.companyAddress ?? ''),
+              currencyCode: (d.currencyCode as CurrencyCode) ?? 'INR',
+              seeded: Boolean(d.seeded),
+            });
+          } else {
+            setWorkspace(null);
+          }
+          markLoaded('workspace');
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, `workspaces/${uid}`),
+      ),
+    );
+
+    const subscribeList = <T>(
+      colName: string,
+      setter: (items: T[]) => void,
+      mapper: (id: string, data: Record<string, unknown>) => T,
+    ) => {
+      const q = query(collection(db, colName), where('ownerId', '==', uid), limit(150));
+      unsubs.push(
+        onSnapshot(
+          q,
+          (snap) => {
+            const items = snap.docs.map((d) => mapper(d.id, d.data() as Record<string, unknown>));
+            setter(items);
+            markLoaded(colName);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, colName),
+        ),
+      );
+    };
+
+    subscribeList<WorkOrder>('workOrders', setWorkOrders, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      workOrderDate: String(d.workOrderDate ?? d.startDate ?? ''),
+      poNumber: String(d.poNumber ?? ''),
+      poDate: String(d.poDate ?? ''),
+      title: String(d.title ?? ''),
+      clientName: String(d.clientName ?? ''),
+      contractValue: Number(d.contractValue ?? 0),
+      startDate: String(d.startDate ?? ''),
+      targetDate: String(d.targetDate ?? ''),
+      status: (d.status as WorkOrderStatus) ?? 'Active',
+      notes: String(d.notes ?? ''),
+    }));
+
+    subscribeList<PurchaseOrder>('purchaseOrders', setPurchaseOrders, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      workOrderId: String(d.workOrderId ?? ''),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      poNumber: String(d.poNumber ?? ''),
+      poDate: String(d.poDate ?? ''),
+      poAmount: Number(d.poAmount ?? 0),
+      description: String(d.description ?? ''),
+      status: (d.status as PurchaseOrderStatus) ?? 'Issued',
+    }));
+
+    subscribeList<EarnestMoney>('earnestMoney', setEarnestMoney, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      workOrderId: String(d.workOrderId ?? ''),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      instrumentNo: String(d.instrumentNo ?? ''),
+      depositedAmount: Number(d.depositedAmount ?? 0),
+      depositDate: String(d.depositDate ?? ''),
+      withdrawnAmount: Number(d.withdrawnAmount ?? 0),
+      withdrawalDate: String(d.withdrawalDate ?? ''),
+      status: (d.status as EarnestMoneyStatus) ?? 'Held',
+      remarks: String(d.remarks ?? ''),
+    }));
+
+    subscribeList<SecurityDeposit>('securityDeposits', setSecurityDeposits, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      workOrderId: String(d.workOrderId ?? ''),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      poId: String(d.poId ?? ''),
+      poNumber: String(d.poNumber ?? ''),
+      instrumentNo: String(d.instrumentNo ?? ''),
+      depositType: (d.depositType as SecurityDepositType) ?? 'Bank Guarantee',
+      depositedAmount: Number(d.depositedAmount ?? 0),
+      depositDate: String(d.depositDate ?? ''),
+      withdrawnAmount: Number(d.withdrawnAmount ?? 0),
+      withdrawalDate: String(d.withdrawalDate ?? ''),
+      maturityDate: String(d.maturityDate ?? ''),
+      status: (d.status as SecurityDepositStatus) ?? 'Held',
+      remarks: String(d.remarks ?? ''),
+    }));
+
+    subscribeList<InventoryItem>('inventoryItems', setInventoryItems, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      sku: String(d.sku ?? ''),
+      name: String(d.name ?? ''),
+      category: String(d.category ?? ''),
+      unit: String(d.unit ?? ''),
+      quantity: Number(d.quantity ?? 0),
+      minThreshold: Number(d.minThreshold ?? 0),
+      unitCost: Number(d.unitCost ?? 0),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      lastUpdatedDate: String(d.lastUpdatedDate ?? ''),
+    }));
+
+    subscribeList<LabourPayment>('labourPayments', setLabourPayments, (id, d) => {
+      const netPaid = Number(d.netPaid ?? 0);
+      const totalAmount = Number(d.totalAmount ?? netPaid);
+      const rawList = Array.isArray(d.balancePayments) ? d.balancePayments : null;
+      const legacyBalAmt = Number(d.balancePaidAmount ?? 0);
+      const legacyBalDate = String(d.balancePaymentDate ?? '');
+      const legacyBalVch = String(d.balanceVoucherNo ?? '');
+      const balancePayments: BalancePaymentEntry[] = rawList
+        ? rawList.map((item) => {
+            const obj = (item ?? {}) as Record<string, unknown>;
+            return {
+              amount: Number(obj.amount ?? 0),
+              paymentDate: String(obj.paymentDate ?? ''),
+              voucherNo: String(obj.voucherNo ?? ''),
+            };
+          })
+        : legacyBalAmt > 0 || legacyBalDate || legacyBalVch
+          ? [{ amount: legacyBalAmt, paymentDate: legacyBalDate, voucherNo: legacyBalVch }]
+          : [];
+      const balancePaidAmount =
+        balancePayments.length > 0
+          ? Math.round(balancePayments.reduce((s, bp) => s + bp.amount, 0) * 100) / 100
+          : legacyBalAmt;
+      const initialPaid = Number(
+        d.initialPaid ?? Math.max(0, Math.round((netPaid - balancePaidAmount) * 100) / 100),
+      );
+      const balanceAmount = Number(
+        d.balanceAmount ?? Math.max(0, Math.round((totalAmount - netPaid) * 100) / 100),
+      );
+      return {
+        id,
+        ownerId: String(d.ownerId ?? ''),
+        workOrderId: String(d.workOrderId ?? ''),
+        workOrderNo: String(d.workOrderNo ?? ''),
+        workerName: String(d.workerName ?? ''),
+        trade: String(d.trade ?? ''),
+        paymentDate: String(d.paymentDate ?? ''),
+        daysWorked: Number(d.daysWorked ?? 0),
+        dailyRate: Number(d.dailyRate ?? 0),
+        deductions: Number(d.deductions ?? 0),
+        totalAmount,
+        initialPaid,
+        balancePaidAmount,
+        balancePaymentDate: legacyBalDate,
+        balanceVoucherNo: legacyBalVch,
+        balancePayments,
+        netPaid,
+        balanceAmount,
+        paymentMode: (d.paymentMode as PaymentMode) ?? 'Bank Transfer',
+        voucherNo: String(d.voucherNo ?? ''),
+      };
+    });
+
+    subscribeList<Vendor>('vendors', setVendors, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      vendorName: String(d.vendorName ?? ''),
+      contactPerson: String(d.contactPerson ?? ''),
+      phone: String(d.phone ?? ''),
+      category: String(d.category ?? ''),
+      gstOrTaxId: String(d.gstOrTaxId ?? ''),
+      openingBalance: Number(d.openingBalance ?? 0),
+    }));
+
+    subscribeList<VendorTransaction>('vendorTransactions', setVendorTransactions, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      vendorId: String(d.vendorId ?? ''),
+      vendorName: String(d.vendorName ?? ''),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      txType: (d.txType as VendorTxType) ?? 'Purchase',
+      txDate: String(d.txDate ?? ''),
+      amount: Number(d.amount ?? 0),
+      referenceNo: String(d.referenceNo ?? ''),
+      paymentMode: String(d.paymentMode ?? 'Credit'),
+      description: String(d.description ?? ''),
+    }));
+
+    subscribeList<ProjectExpense>('projectExpenses', setProjectExpenses, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      workOrderId: String(d.workOrderId ?? ''),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      expenseDate: String(d.expenseDate ?? ''),
+      category: String(d.category ?? ''),
+      title: String(d.title ?? ''),
+      paidTo: String(d.paidTo ?? ''),
+      amount: Number(d.amount ?? 0),
+      paymentMode: (d.paymentMode as PaymentMode) ?? 'Bank Transfer',
+      voucherNo: String(d.voucherNo ?? ''),
+      remarks: String(d.remarks ?? ''),
+    }));
+
+    subscribeList<Loan>('loans', setLoans, (id, d) => {
+      const loanAmount = Number(d.loanAmount ?? 0);
+      const legacyPaidAmount = Number(d.paidAmount ?? 0);
+      const legacyPaidDate = String(d.paidDate ?? '');
+      const legacyMode = coerceLoanPaymentMode(d.paymentMode);
+      const rawList = Array.isArray(d.repayments) ? d.repayments : null;
+      const repayments: LoanRepaymentEntry[] = rawList
+        ? rawList.map((item) => {
+            const obj = (item ?? {}) as Record<string, unknown>;
+            return {
+              amount: Number(obj.amount ?? 0),
+              paidDate: String(obj.paidDate ?? ''),
+              paymentMode: coerceLoanPaymentMode(obj.paymentMode),
+            };
+          })
+        : legacyPaidAmount > 0 && legacyPaidDate
+          ? [{ amount: legacyPaidAmount, paidDate: legacyPaidDate, paymentMode: legacyMode }]
+          : [];
+      const paidAmount =
+        repayments.length > 0
+          ? Math.min(
+              loanAmount,
+              Math.round(repayments.reduce((s, r) => s + r.amount, 0) * 100) / 100,
+            )
+          : legacyPaidAmount;
+      const paidDate =
+        repayments.length > 0 ? repayments[repayments.length - 1].paidDate : legacyPaidDate;
+      const paymentMode =
+        repayments.length > 0 ? repayments[repayments.length - 1].paymentMode : legacyMode;
+      return {
+        id,
+        ownerId: String(d.ownerId ?? ''),
+        borrowerName: String(d.borrowerName ?? ''),
+        loanAmount,
+        loanDate: String(d.loanDate ?? ''),
+        customFieldLabel: String(d.customFieldLabel ?? ''),
+        customFieldValue: String(d.customFieldValue ?? ''),
+        paidAmount,
+        paidDate,
+        paymentMode,
+        repayments,
+        paymentDetails: String(d.paymentDetails ?? ''),
+        status: (d.status as LoanStatus) ?? 'Pending',
+      };
+    });
+
+    subscribeList<FirmDocument>('firmDocuments', setFirmDocuments, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      documentType: String(d.documentType ?? ''),
+      documentTitle: String(d.documentTitle ?? ''),
+      documentNumber: String(d.documentNumber ?? ''),
+      issuingAuthority: String(d.issuingAuthority ?? ''),
+      issueDate: String(d.issueDate ?? ''),
+      expiryDate: String(d.expiryDate ?? ''),
+      fileName: String(d.fileName ?? ''),
+      fileType: String(d.fileType ?? 'application/pdf'),
+      fileSize: Number(d.fileSize ?? 0),
+      hasLocalFile: Boolean(d.hasLocalFile),
+      remarks: String(d.remarks ?? ''),
+    }));
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, uid]);
+
+  const expectedKeys = [
+    'workspace',
+    'workOrders',
+    'purchaseOrders',
+    'earnestMoney',
+    'securityDeposits',
+    'inventoryItems',
+    'labourPayments',
+    'vendors',
+    'vendorTransactions',
+    'projectExpenses',
+    'loans',
+    'firmDocuments',
+  ];
+  const loading = Boolean(authReady && uid && expectedKeys.some((k) => !loadedFlags[k]));
+
+  return {
+    loading,
+    workspace,
+    workOrders,
+    purchaseOrders,
+    earnestMoney,
+    securityDeposits,
+    inventoryItems,
+    labourPayments,
+    vendors,
+    vendorTransactions,
+    projectExpenses,
+    loans,
+    firmDocuments,
+  };
+}
+
+// -----------------------------------------------------------------------------
+// Workspace Profile Operations
+// -----------------------------------------------------------------------------
+export async function upsertWorkspaceProfile(
+  uid: string,
+  exists: boolean,
+  input: { companyName: string; companyAddress: string; currencyCode: CurrencyCode; seeded?: boolean },
+): Promise<void> {
+  const path = `workspaces/${uid}`;
+  const payload = {
+    ownerId: uid,
+    companyName: clampString(input.companyName, BLUEPRINT_LIMITS.WorkspaceProfile.companyName.maxLength) || 'Shiv Enterprise ERP',
+    companyAddress: clampString(input.companyAddress, BLUEPRINT_LIMITS.WorkspaceProfile.companyAddress.maxLength),
+    currencyCode: input.currencyCode,
+    seeded: Boolean(input.seeded),
+  };
+
+  try {
+    if (!exists) {
+      await setDoc(doc(db, 'workspaces', uid), {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'workspaces', uid), {
+        companyName: payload.companyName,
+        companyAddress: payload.companyAddress,
+        currencyCode: payload.currencyCode,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Work Order Operations
+// -----------------------------------------------------------------------------
+export async function createWorkOrder(
+  uid: string,
+  input: Omit<WorkOrder, 'id' | 'ownerId'>,
+): Promise<string> {
+  const id = makeId('wo');
+  const path = `workOrders/${id}`;
+  if (!isValidDateStr(input.workOrderDate) || !isValidDateStr(input.startDate) || !isValidDateStr(input.targetDate)) {
+    throw new Error('Work Order Date, Start Date, and Target Date must use YYYY-MM-DD format.');
+  }
+  if (!isValidOptionalDateStr(input.poDate)) {
+    throw new Error('P.O. Date must use YYYY-MM-DD format.');
+  }
+  try {
+    await setDoc(doc(db, 'workOrders', id), {
+      ownerId: uid,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.WorkOrder.workOrderNo.maxLength),
+      workOrderDate: input.workOrderDate,
+      poNumber: clampString(input.poNumber, BLUEPRINT_LIMITS.WorkOrder.poNumber.maxLength),
+      poDate: input.poDate,
+      title: clampString(input.title, BLUEPRINT_LIMITS.WorkOrder.title.maxLength),
+      clientName: clampString(input.clientName, BLUEPRINT_LIMITS.WorkOrder.clientName.maxLength),
+      contractValue: toNonNegNumber(input.contractValue),
+      startDate: input.startDate,
+      targetDate: input.targetDate,
+      status: input.status,
+      notes: clampString(input.notes, BLUEPRINT_LIMITS.WorkOrder.notes.maxLength),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateWorkOrder(
+  id: string,
+  input: Pick<
+    WorkOrder,
+    | 'workOrderDate'
+    | 'poNumber'
+    | 'poDate'
+    | 'title'
+    | 'clientName'
+    | 'contractValue'
+    | 'startDate'
+    | 'targetDate'
+    | 'status'
+    | 'notes'
+  >,
+): Promise<void> {
+  const path = `workOrders/${id}`;
+  if (!isValidDateStr(input.workOrderDate) || !isValidDateStr(input.startDate) || !isValidDateStr(input.targetDate)) {
+    throw new Error('Work Order Date, Start Date, and Target Date must use YYYY-MM-DD format.');
+  }
+  if (!isValidOptionalDateStr(input.poDate)) {
+    throw new Error('P.O. Date must use YYYY-MM-DD format.');
+  }
+  try {
+    await updateDoc(doc(db, 'workOrders', id), {
+      workOrderDate: input.workOrderDate,
+      poNumber: clampString(input.poNumber, BLUEPRINT_LIMITS.WorkOrder.poNumber.maxLength),
+      poDate: input.poDate,
+      title: clampString(input.title, BLUEPRINT_LIMITS.WorkOrder.title.maxLength),
+      clientName: clampString(input.clientName, BLUEPRINT_LIMITS.WorkOrder.clientName.maxLength),
+      contractValue: toNonNegNumber(input.contractValue),
+      startDate: input.startDate,
+      targetDate: input.targetDate,
+      status: input.status,
+      notes: clampString(input.notes, BLUEPRINT_LIMITS.WorkOrder.notes.maxLength),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateWorkOrderStatus(id: string, status: WorkOrderStatus): Promise<void> {
+  const path = `workOrders/${id}`;
+  try {
+    await updateDoc(doc(db, 'workOrders', id), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteWorkOrder(id: string): Promise<void> {
+  const path = `workOrders/${id}`;
+  try {
+    await deleteDoc(doc(db, 'workOrders', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Purchase Order Operations
+// -----------------------------------------------------------------------------
+export async function createPurchaseOrder(
+  uid: string,
+  input: Omit<PurchaseOrder, 'id' | 'ownerId'>,
+): Promise<string> {
+  const id = makeId('po');
+  const path = `purchaseOrders/${id}`;
+  try {
+    await setDoc(doc(db, 'purchaseOrders', id), {
+      ownerId: uid,
+      workOrderId: input.workOrderId,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.PurchaseOrder.workOrderNo.maxLength),
+      poNumber: clampString(input.poNumber, BLUEPRINT_LIMITS.PurchaseOrder.poNumber.maxLength),
+      poDate: input.poDate,
+      poAmount: toNonNegNumber(input.poAmount),
+      description: clampString(input.description, BLUEPRINT_LIMITS.PurchaseOrder.description.maxLength),
+      status: input.status,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updatePurchaseOrder(
+  id: string,
+  input: Pick<PurchaseOrder, 'poNumber' | 'poDate' | 'poAmount' | 'description' | 'status'>,
+): Promise<void> {
+  const path = `purchaseOrders/${id}`;
+  try {
+    await updateDoc(doc(db, 'purchaseOrders', id), {
+      poNumber: clampString(input.poNumber, BLUEPRINT_LIMITS.PurchaseOrder.poNumber.maxLength),
+      poDate: input.poDate,
+      poAmount: toNonNegNumber(input.poAmount),
+      description: clampString(input.description, BLUEPRINT_LIMITS.PurchaseOrder.description.maxLength),
+      status: input.status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updatePurchaseOrderStatus(id: string, status: PurchaseOrderStatus): Promise<void> {
+  const path = `purchaseOrders/${id}`;
+  try {
+    await updateDoc(doc(db, 'purchaseOrders', id), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePurchaseOrder(id: string): Promise<void> {
+  const path = `purchaseOrders/${id}`;
+  try {
+    await deleteDoc(doc(db, 'purchaseOrders', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Earnest Money Operations
+// -----------------------------------------------------------------------------
+export async function createEarnestMoney(
+  uid: string,
+  input: Omit<EarnestMoney, 'id' | 'ownerId'>,
+): Promise<string> {
+  const id = makeId('emd');
+  const path = `earnestMoney/${id}`;
+  const deposited = toNonNegNumber(input.depositedAmount);
+  const withdrawn = Math.min(deposited, toNonNegNumber(input.withdrawnAmount));
+  if (!isValidDateStr(input.depositDate) || !isValidOptionalDateStr(input.withdrawalDate)) {
+    throw new Error('Invalid date format.');
+  }
+  try {
+    await setDoc(doc(db, 'earnestMoney', id), {
+      ownerId: uid,
+      workOrderId: input.workOrderId,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.EarnestMoney.workOrderNo.maxLength),
+      instrumentNo: clampString(input.instrumentNo, BLUEPRINT_LIMITS.EarnestMoney.instrumentNo.maxLength),
+      depositedAmount: deposited,
+      depositDate: input.depositDate,
+      withdrawnAmount: withdrawn,
+      withdrawalDate: input.withdrawalDate,
+      status: input.status,
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.EarnestMoney.remarks.maxLength),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function recordEarnestWithdrawal(
+  id: string,
+  input: {
+    withdrawnAmount: number;
+    withdrawalDate: string;
+    status: EarnestMoneyStatus;
+    remarks: string;
+  },
+): Promise<void> {
+  const path = `earnestMoney/${id}`;
+  try {
+    await updateDoc(doc(db, 'earnestMoney', id), {
+      withdrawnAmount: toNonNegNumber(input.withdrawnAmount),
+      withdrawalDate: input.withdrawalDate,
+      status: input.status,
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.EarnestMoney.remarks.maxLength),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteEarnestMoney(id: string): Promise<void> {
+  const path = `earnestMoney/${id}`;
+  try {
+    await deleteDoc(doc(db, 'earnestMoney', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Security Deposit Operations
+// -----------------------------------------------------------------------------
+export async function createSecurityDeposit(
+  uid: string,
+  input: Omit<SecurityDeposit, 'id' | 'ownerId'>,
+): Promise<string> {
+  const id = makeId('sd');
+  const path = `securityDeposits/${id}`;
+  const deposited = toNonNegNumber(input.depositedAmount);
+  const withdrawn = Math.min(deposited, toNonNegNumber(input.withdrawnAmount));
+  if (
+    !isValidDateStr(input.depositDate) ||
+    !isValidOptionalDateStr(input.withdrawalDate) ||
+    !isValidOptionalDateStr(input.maturityDate)
+  ) {
+    throw new Error('Invalid date format.');
+  }
+  try {
+    await setDoc(doc(db, 'securityDeposits', id), {
+      ownerId: uid,
+      workOrderId: input.workOrderId,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.SecurityDeposit.workOrderNo.maxLength),
+      poId: input.poId,
+      poNumber: clampString(input.poNumber, BLUEPRINT_LIMITS.SecurityDeposit.poNumber.maxLength),
+      instrumentNo: clampString(input.instrumentNo, BLUEPRINT_LIMITS.SecurityDeposit.instrumentNo.maxLength),
+      depositType: input.depositType,
+      depositedAmount: deposited,
+      depositDate: input.depositDate,
+      withdrawnAmount: withdrawn,
+      withdrawalDate: input.withdrawalDate,
+      maturityDate: input.maturityDate,
+      status: input.status,
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function recordSecurityDepositWithdrawal(
+  id: string,
+  input: {
+    withdrawnAmount: number;
+    withdrawalDate: string;
+    status: SecurityDepositStatus;
+    remarks: string;
+  },
+): Promise<void> {
+  const path = `securityDeposits/${id}`;
+  try {
+    await updateDoc(doc(db, 'securityDeposits', id), {
+      withdrawnAmount: toNonNegNumber(input.withdrawnAmount),
+      withdrawalDate: input.withdrawalDate,
+      status: input.status,
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateSecurityDeposit(
+  id: string,
+  input: Omit<SecurityDeposit, 'id' | 'ownerId'>,
+): Promise<void> {
+  const path = `securityDeposits/${id}`;
+  const deposited = toNonNegNumber(input.depositedAmount);
+  const withdrawn = Math.min(deposited, toNonNegNumber(input.withdrawnAmount));
+  try {
+    await updateDoc(doc(db, 'securityDeposits', id), {
+      workOrderId: input.workOrderId,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.SecurityDeposit.workOrderNo.maxLength),
+      poId: input.poId,
+      poNumber: clampString(input.poNumber, BLUEPRINT_LIMITS.SecurityDeposit.poNumber.maxLength),
+      instrumentNo: clampString(input.instrumentNo, BLUEPRINT_LIMITS.SecurityDeposit.instrumentNo.maxLength),
+      depositType: input.depositType,
+      depositedAmount: deposited,
+      depositDate: input.depositDate,
+      withdrawnAmount: withdrawn,
+      withdrawalDate: input.withdrawalDate,
+      maturityDate: input.maturityDate,
+      status: input.status,
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSecurityDeposit(id: string): Promise<void> {
+  const path = `securityDeposits/${id}`;
+  try {
+    await deleteDoc(doc(db, 'securityDeposits', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Inventory Operations
+// -----------------------------------------------------------------------------
+export async function createInventoryItem(
+  uid: string,
+  input: Omit<InventoryItem, 'id' | 'ownerId'>,
+): Promise<string> {
+  const id = makeId('inv');
+  const path = `inventoryItems/${id}`;
+  try {
+    await setDoc(doc(db, 'inventoryItems', id), {
+      ownerId: uid,
+      sku: clampString(input.sku, BLUEPRINT_LIMITS.InventoryItem.sku.maxLength),
+      name: clampString(input.name, BLUEPRINT_LIMITS.InventoryItem.name.maxLength),
+      category: clampString(input.category, BLUEPRINT_LIMITS.InventoryItem.category.maxLength),
+      unit: clampString(input.unit, BLUEPRINT_LIMITS.InventoryItem.unit.maxLength),
+      quantity: toNonNegNumber(input.quantity),
+      minThreshold: toNonNegNumber(input.minThreshold),
+      unitCost: toNonNegNumber(input.unitCost),
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.InventoryItem.workOrderNo.maxLength),
+      lastUpdatedDate: input.lastUpdatedDate,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateInventoryItem(
+  id: string,
+  input: Omit<InventoryItem, 'id' | 'ownerId'>,
+): Promise<void> {
+  const path = `inventoryItems/${id}`;
+  try {
+    await updateDoc(doc(db, 'inventoryItems', id), {
+      sku: clampString(input.sku, BLUEPRINT_LIMITS.InventoryItem.sku.maxLength),
+      name: clampString(input.name, BLUEPRINT_LIMITS.InventoryItem.name.maxLength),
+      category: clampString(input.category, BLUEPRINT_LIMITS.InventoryItem.category.maxLength),
+      unit: clampString(input.unit, BLUEPRINT_LIMITS.InventoryItem.unit.maxLength),
+      quantity: toNonNegNumber(input.quantity),
+      minThreshold: toNonNegNumber(input.minThreshold),
+      unitCost: toNonNegNumber(input.unitCost),
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.InventoryItem.workOrderNo.maxLength),
+      lastUpdatedDate: input.lastUpdatedDate,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adjustInventoryQuantity(id: string, nextQuantity: number): Promise<void> {
+  const path = `inventoryItems/${id}`;
+  try {
+    await updateDoc(doc(db, 'inventoryItems', id), {
+      quantity: toNonNegNumber(nextQuantity),
+      lastUpdatedDate: todayIsoDate(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteInventoryItem(id: string): Promise<void> {
+  const path = `inventoryItems/${id}`;
+  try {
+    await deleteDoc(doc(db, 'inventoryItems', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Labour Payment Operations
+// -----------------------------------------------------------------------------
+function sanitizeBalancePayments(
+  rawEntries: BalancePaymentEntry[],
+  maxBalancePayable: number,
+): {
+  balancePayments: BalancePaymentEntry[];
+  balancePaidAmount: number;
+  balancePaymentDate: string;
+  balanceVoucherNo: string;
+} {
+  if (rawEntries.length > BLUEPRINT_LIMITS.LabourPayment.maxBalancePayments) {
+    throw new Error(
+      `At most ${BLUEPRINT_LIMITS.LabourPayment.maxBalancePayments} balance payment entries are allowed per record.`,
+    );
+  }
+  const balancePayments: BalancePaymentEntry[] = [];
+  for (const entry of rawEntries) {
+    const amount = toNonNegNumber(entry.amount);
+    if (amount <= 0) {
+      throw new Error('Each balance payment amount must be greater than zero.');
+    }
+    if (!isValidDateStr(entry.paymentDate)) {
+      throw new Error('Each balance payment must have a valid YYYY-MM-DD date.');
+    }
+    balancePayments.push({
+      amount,
+      paymentDate: entry.paymentDate,
+      voucherNo: clampString(
+        entry.voucherNo,
+        BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength,
+      ),
+    });
+  }
+  const balancePaidAmount = Math.round(
+    balancePayments.reduce((sum, e) => sum + e.amount, 0) * 100,
+  ) / 100;
+  if (balancePaidAmount > maxBalancePayable + 0.001) {
+    throw new Error('Total balance payments cannot exceed remaining balance.');
+  }
+  const clampedBalancePaid = Math.min(maxBalancePayable, balancePaidAmount);
+  const balancePaymentDate =
+    balancePayments.length > 0 ? balancePayments[balancePayments.length - 1].paymentDate : '';
+  const balanceVoucherNo = clampString(
+    balancePayments
+      .map((e) => e.voucherNo)
+      .filter(Boolean)
+      .join(', '),
+    BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength,
+  );
+  return {
+    balancePayments,
+    balancePaidAmount: clampedBalancePaid,
+    balancePaymentDate,
+    balanceVoucherNo,
+  };
+}
+
+export async function createLabourPayment(
+  uid: string,
+  input: Omit<LabourPayment, 'id' | 'ownerId'>,
+): Promise<string> {
+  if (!isValidDateStr(input.paymentDate)) {
+    throw new Error('Payment Date must be a valid YYYY-MM-DD date.');
+  }
+  const id = makeId('lab');
+  const path = `labourPayments/${id}`;
+  const totalAmount = toNonNegNumber(input.totalAmount);
+  const initialPaid = Math.min(totalAmount, toNonNegNumber(input.initialPaid));
+  const maxBalancePayable = Math.max(0, Math.round((totalAmount - initialPaid) * 100) / 100);
+  const {
+    balancePayments,
+    balancePaidAmount,
+    balancePaymentDate,
+    balanceVoucherNo,
+  } = sanitizeBalancePayments(input.balancePayments ?? [], maxBalancePayable);
+  if (!isValidOptionalDateStr(balancePaymentDate)) {
+    throw new Error('Balance Paid Date must be a valid YYYY-MM-DD date.');
+  }
+  const netPaid = Math.round((initialPaid + balancePaidAmount) * 100) / 100;
+  const balanceAmount = Math.max(0, Math.round((totalAmount - netPaid) * 100) / 100);
+  try {
+    await setDoc(doc(db, 'labourPayments', id), {
+      ownerId: uid,
+      workOrderId: input.workOrderId,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.LabourPayment.workOrderNo.maxLength),
+      workerName: clampString(input.workerName, BLUEPRINT_LIMITS.LabourPayment.workerName.maxLength),
+      trade: clampString(input.trade, BLUEPRINT_LIMITS.LabourPayment.trade.maxLength),
+      paymentDate: input.paymentDate,
+      daysWorked: toNonNegNumber(input.daysWorked),
+      dailyRate: toNonNegNumber(input.dailyRate),
+      deductions: toNonNegNumber(input.deductions),
+      totalAmount,
+      initialPaid,
+      balancePaidAmount,
+      balancePaymentDate,
+      balanceVoucherNo,
+      balancePayments,
+      netPaid,
+      balanceAmount,
+      paymentMode: input.paymentMode,
+      voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateLabourPayment(
+  id: string,
+  input: Omit<LabourPayment, 'id' | 'ownerId' | 'workOrderId' | 'workOrderNo'>,
+): Promise<void> {
+  if (!isValidDateStr(input.paymentDate)) {
+    throw new Error('Payment Date must be a valid YYYY-MM-DD date.');
+  }
+  const path = `labourPayments/${id}`;
+  const totalAmount = toNonNegNumber(input.totalAmount);
+  const initialPaid = Math.min(totalAmount, toNonNegNumber(input.initialPaid));
+  const maxBalancePayable = Math.max(0, Math.round((totalAmount - initialPaid) * 100) / 100);
+  const {
+    balancePayments,
+    balancePaidAmount,
+    balancePaymentDate,
+    balanceVoucherNo,
+  } = sanitizeBalancePayments(input.balancePayments ?? [], maxBalancePayable);
+  if (!isValidOptionalDateStr(balancePaymentDate)) {
+    throw new Error('Balance Paid Date must be a valid YYYY-MM-DD date.');
+  }
+  const netPaid = Math.round((initialPaid + balancePaidAmount) * 100) / 100;
+  const balanceAmount = Math.max(0, Math.round((totalAmount - netPaid) * 100) / 100);
+  try {
+    await updateDoc(doc(db, 'labourPayments', id), {
+      workerName: clampString(input.workerName, BLUEPRINT_LIMITS.LabourPayment.workerName.maxLength),
+      trade: clampString(input.trade, BLUEPRINT_LIMITS.LabourPayment.trade.maxLength),
+      paymentDate: input.paymentDate,
+      daysWorked: toNonNegNumber(input.daysWorked),
+      dailyRate: toNonNegNumber(input.dailyRate),
+      deductions: toNonNegNumber(input.deductions),
+      totalAmount,
+      initialPaid,
+      balancePaidAmount,
+      balancePaymentDate,
+      balanceVoucherNo,
+      balancePayments,
+      netPaid,
+      balanceAmount,
+      paymentMode: input.paymentMode,
+      voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLabourPayment(id: string): Promise<void> {
+  const path = `labourPayments/${id}`;
+  try {
+    await deleteDoc(doc(db, 'labourPayments', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Vendor & Vendor Transaction Operations
+// -----------------------------------------------------------------------------
+export async function createVendor(
+  uid: string,
+  input: Omit<Vendor, 'id' | 'ownerId'>,
+): Promise<string> {
+  const id = makeId('ven');
+  const path = `vendors/${id}`;
+  try {
+    await setDoc(doc(db, 'vendors', id), {
+      ownerId: uid,
+      vendorName: clampString(input.vendorName, BLUEPRINT_LIMITS.Vendor.vendorName.maxLength),
+      contactPerson: clampString(input.contactPerson, BLUEPRINT_LIMITS.Vendor.contactPerson.maxLength),
+      phone: clampString(input.phone, BLUEPRINT_LIMITS.Vendor.phone.maxLength),
+      category: clampString(input.category, BLUEPRINT_LIMITS.Vendor.category.maxLength),
+      gstOrTaxId: clampString(input.gstOrTaxId, BLUEPRINT_LIMITS.Vendor.gstOrTaxId.maxLength),
+      openingBalance: toNonNegNumber(input.openingBalance),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateVendor(
+  id: string,
+  input: Omit<Vendor, 'id' | 'ownerId'>,
+): Promise<void> {
+  const path = `vendors/${id}`;
+  try {
+    await updateDoc(doc(db, 'vendors', id), {
+      vendorName: clampString(input.vendorName, BLUEPRINT_LIMITS.Vendor.vendorName.maxLength),
+      contactPerson: clampString(input.contactPerson, BLUEPRINT_LIMITS.Vendor.contactPerson.maxLength),
+      phone: clampString(input.phone, BLUEPRINT_LIMITS.Vendor.phone.maxLength),
+      category: clampString(input.category, BLUEPRINT_LIMITS.Vendor.category.maxLength),
+      gstOrTaxId: clampString(input.gstOrTaxId, BLUEPRINT_LIMITS.Vendor.gstOrTaxId.maxLength),
+      openingBalance: toNonNegNumber(input.openingBalance),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteVendor(id: string): Promise<void> {
+  const path = `vendors/${id}`;
+  try {
+    await deleteDoc(doc(db, 'vendors', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createVendorTransaction(
+  uid: string,
+  input: Omit<VendorTransaction, 'id' | 'ownerId'>,
+): Promise<string> {
+  const id = makeId('vtx');
+  const path = `vendorTransactions/${id}`;
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  try {
+    await setDoc(doc(db, 'vendorTransactions', id), {
+      ownerId: uid,
+      vendorId: input.vendorId,
+      vendorName: clampString(input.vendorName, BLUEPRINT_LIMITS.VendorTransaction.vendorName.maxLength),
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.VendorTransaction.workOrderNo.maxLength),
+      txType: input.txType,
+      txDate: input.txDate,
+      amount,
+      referenceNo: clampString(input.referenceNo, BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
+      paymentMode: clampString(input.paymentMode, BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
+      description: clampString(input.description, BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateVendorTransaction(
+  id: string,
+  input: Pick<VendorTransaction, 'workOrderNo' | 'txType' | 'txDate' | 'amount' | 'referenceNo' | 'paymentMode' | 'description'>,
+): Promise<void> {
+  const path = `vendorTransactions/${id}`;
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  try {
+    await updateDoc(doc(db, 'vendorTransactions', id), {
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.VendorTransaction.workOrderNo.maxLength),
+      txType: input.txType,
+      txDate: input.txDate,
+      amount,
+      referenceNo: clampString(input.referenceNo, BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
+      paymentMode: clampString(input.paymentMode, BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
+      description: clampString(input.description, BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteVendorTransaction(id: string): Promise<void> {
+  const path = `vendorTransactions/${id}`;
+  try {
+    await deleteDoc(doc(db, 'vendorTransactions', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Project Expense Operations
+// -----------------------------------------------------------------------------
+export async function createProjectExpense(
+  uid: string,
+  input: Omit<ProjectExpense, 'id' | 'ownerId'>,
+): Promise<string> {
+  const id = makeId('exp');
+  const path = `projectExpenses/${id}`;
+  if (!isValidDateStr(input.expenseDate)) {
+    throw new Error('Expense Date must use YYYY-MM-DD format.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  try {
+    await setDoc(doc(db, 'projectExpenses', id), {
+      ownerId: uid,
+      workOrderId: input.workOrderId,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.ProjectExpense.workOrderNo.maxLength),
+      expenseDate: input.expenseDate,
+      category: clampString(input.category, BLUEPRINT_LIMITS.ProjectExpense.category.maxLength),
+      title: clampString(input.title, BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
+      paidTo: clampString(input.paidTo, BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
+      amount,
+      paymentMode: input.paymentMode,
+      voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateProjectExpense(
+  id: string,
+  input: Omit<ProjectExpense, 'id' | 'ownerId'>,
+): Promise<void> {
+  const path = `projectExpenses/${id}`;
+  if (!isValidDateStr(input.expenseDate)) {
+    throw new Error('Expense Date must use YYYY-MM-DD format.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  try {
+    await updateDoc(doc(db, 'projectExpenses', id), {
+      workOrderId: input.workOrderId,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.ProjectExpense.workOrderNo.maxLength),
+      expenseDate: input.expenseDate,
+      category: clampString(input.category, BLUEPRINT_LIMITS.ProjectExpense.category.maxLength),
+      title: clampString(input.title, BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
+      paidTo: clampString(input.paidTo, BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
+      amount,
+      paymentMode: input.paymentMode,
+      voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteProjectExpense(id: string): Promise<void> {
+  const path = `projectExpenses/${id}`;
+  try {
+    await deleteDoc(doc(db, 'projectExpenses', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Loan Operations
+// -----------------------------------------------------------------------------
+function coerceLoanPaymentMode(val: unknown): PaymentMode {
+  return BLUEPRINT_LIMITS.Loan.paymentModes.includes(val as PaymentMode)
+    ? (val as PaymentMode)
+    : 'Bank Transfer';
+}
+
+function sanitizeLoanRepayments(
+  rawEntries: LoanRepaymentEntry[],
+  loanAmount: number,
+): {
+  repayments: LoanRepaymentEntry[];
+  paidAmount: number;
+  paidDate: string;
+  paymentMode: LoanPaymentMode;
+  status: LoanStatus;
+} {
+  if (rawEntries.length > BLUEPRINT_LIMITS.Loan.maxRepayments) {
+    throw new Error(
+      `At most ${BLUEPRINT_LIMITS.Loan.maxRepayments} repayment entries are allowed per loan.`,
+    );
+  }
+  const repayments: LoanRepaymentEntry[] = [];
+  for (const entry of rawEntries) {
+    const amount = toNonNegNumber(entry.amount);
+    if (amount <= 0) {
+      throw new Error('Each Amount Paid Back must be greater than zero.');
+    }
+    if (!isValidDateStr(entry.paidDate)) {
+      throw new Error('Each Date Loan Amount Paid must be a valid YYYY-MM-DD date.');
+    }
+    repayments.push({
+      amount,
+      paidDate: entry.paidDate,
+      paymentMode: coerceLoanPaymentMode(entry.paymentMode),
+    });
+  }
+  const paidSum = Math.round(repayments.reduce((s, r) => s + r.amount, 0) * 100) / 100;
+  if (paidSum > loanAmount + 0.001) {
+    throw new Error('Total Amount Paid Back cannot exceed the total Loan Amount.');
+  }
+  const paidAmount = Math.min(loanAmount, paidSum);
+  const paidDate = repayments.length > 0 ? repayments[repayments.length - 1].paidDate : '';
+  const paymentMode =
+    repayments.length > 0 ? repayments[repayments.length - 1].paymentMode : 'Bank Transfer';
+  const status: LoanStatus =
+    paidAmount <= 0 ? 'Pending' : paidAmount >= loanAmount ? 'Paid' : 'Partially Paid';
+  return { repayments, paidAmount, paidDate, paymentMode, status };
+}
+
+export async function createLoan(
+  uid: string,
+  input: Omit<Loan, 'id' | 'ownerId'>,
+): Promise<string> {
+  const id = makeId('ln');
+  const path = `loans/${id}`;
+  if (!isValidDateStr(input.loanDate)) {
+    throw new Error('Loan Date must use YYYY-MM-DD format.');
+  }
+  const loanAmount = Math.max(0.01, toNonNegNumber(input.loanAmount));
+  const { repayments, paidAmount, paidDate, paymentMode, status } = sanitizeLoanRepayments(
+    input.repayments ?? [],
+    loanAmount,
+  );
+  if (!isValidOptionalDateStr(paidDate)) {
+    throw new Error('Paid Date must use YYYY-MM-DD format.');
+  }
+  try {
+    await setDoc(doc(db, 'loans', id), {
+      ownerId: uid,
+      borrowerName: clampString(input.borrowerName, BLUEPRINT_LIMITS.Loan.borrowerName.maxLength),
+      loanAmount,
+      loanDate: input.loanDate,
+      customFieldLabel: clampString(input.customFieldLabel, BLUEPRINT_LIMITS.Loan.customFieldLabel.maxLength),
+      customFieldValue: clampString(input.customFieldValue, BLUEPRINT_LIMITS.Loan.customFieldValue.maxLength),
+      paidAmount,
+      paidDate,
+      paymentMode,
+      repayments,
+      paymentDetails: clampString(input.paymentDetails, BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
+      status,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateLoan(
+  id: string,
+  input: Omit<Loan, 'id' | 'ownerId'>,
+): Promise<void> {
+  const path = `loans/${id}`;
+  if (!isValidDateStr(input.loanDate)) {
+    throw new Error('Loan Date must use YYYY-MM-DD format.');
+  }
+  const loanAmount = Math.max(0.01, toNonNegNumber(input.loanAmount));
+  const { repayments, paidAmount, paidDate, paymentMode, status } = sanitizeLoanRepayments(
+    input.repayments ?? [],
+    loanAmount,
+  );
+  if (!isValidOptionalDateStr(paidDate)) {
+    throw new Error('Paid Date must use YYYY-MM-DD format.');
+  }
+  try {
+    await updateDoc(doc(db, 'loans', id), {
+      borrowerName: clampString(input.borrowerName, BLUEPRINT_LIMITS.Loan.borrowerName.maxLength),
+      loanAmount,
+      loanDate: input.loanDate,
+      customFieldLabel: clampString(input.customFieldLabel, BLUEPRINT_LIMITS.Loan.customFieldLabel.maxLength),
+      customFieldValue: clampString(input.customFieldValue, BLUEPRINT_LIMITS.Loan.customFieldValue.maxLength),
+      paidAmount,
+      paidDate,
+      paymentMode,
+      repayments,
+      paymentDetails: clampString(input.paymentDetails, BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function recordLoanPayment(
+  id: string,
+  loanAmount: number,
+  input: {
+    repayments: LoanRepaymentEntry[];
+    paymentDetails: string;
+  },
+): Promise<void> {
+  const path = `loans/${id}`;
+  const safeLoanAmount = Math.max(0.01, toNonNegNumber(loanAmount));
+  const { repayments, paidAmount, paidDate, paymentMode, status } = sanitizeLoanRepayments(
+    input.repayments,
+    safeLoanAmount,
+  );
+  try {
+    await updateDoc(doc(db, 'loans', id), {
+      paidAmount,
+      paidDate,
+      paymentMode,
+      repayments,
+      paymentDetails: clampString(input.paymentDetails, BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLoan(id: string): Promise<void> {
+  const path = `loans/${id}`;
+  try {
+    await deleteDoc(doc(db, 'loans', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Firm Official Document Operations
+// -----------------------------------------------------------------------------
+export async function createFirmDocument(
+  uid: string,
+  input: Omit<FirmDocument, 'id' | 'ownerId'>,
+  file?: File | null,
+): Promise<string> {
+  const normalizedType = clampString(
+    input.documentType,
+    BLUEPRINT_LIMITS.FirmDocument.documentType.maxLength,
+  );
+  const effectiveExpiryDate = (
+    BLUEPRINT_LIMITS.FirmDocument.noExpiryTypes as readonly string[]
+  ).includes(normalizedType)
+    ? ''
+    : input.expiryDate;
+  if (!isValidOptionalDateStr(input.issueDate) || !isValidOptionalDateStr(effectiveExpiryDate)) {
+    throw new Error('Issue Date and Expiry Date must use YYYY-MM-DD format.');
+  }
+  const id = makeId('doc');
+  const path = `firmDocuments/${id}`;
+  if (file) {
+    await saveDocumentFile(id, file);
+  }
+  try {
+    await setDoc(doc(db, 'firmDocuments', id), {
+      ownerId: uid,
+      documentType: normalizedType,
+      documentTitle: clampString(input.documentTitle, BLUEPRINT_LIMITS.FirmDocument.documentTitle.maxLength),
+      documentNumber: clampString(input.documentNumber, BLUEPRINT_LIMITS.FirmDocument.documentNumber.maxLength),
+      issuingAuthority: clampString(
+        input.issuingAuthority,
+        BLUEPRINT_LIMITS.FirmDocument.issuingAuthority.maxLength,
+      ),
+      issueDate: input.issueDate,
+      expiryDate: effectiveExpiryDate,
+      fileName: clampString(
+        file ? file.name : input.fileName,
+        BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength,
+      ),
+      fileType: clampString(
+        file ? file.type || 'application/octet-stream' : input.fileType,
+        BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength,
+      ),
+      fileSize: toNonNegNumber(file ? file.size : input.fileSize),
+      hasLocalFile: Boolean(file || input.hasLocalFile),
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.FirmDocument.remarks.maxLength),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    if (file) {
+      await deleteDocumentFile(id);
+    }
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateFirmDocument(
+  id: string,
+  input: Omit<FirmDocument, 'id' | 'ownerId'>,
+  file?: File | null,
+): Promise<void> {
+  const normalizedType = clampString(
+    input.documentType,
+    BLUEPRINT_LIMITS.FirmDocument.documentType.maxLength,
+  );
+  const effectiveExpiryDate = (
+    BLUEPRINT_LIMITS.FirmDocument.noExpiryTypes as readonly string[]
+  ).includes(normalizedType)
+    ? ''
+    : input.expiryDate;
+  if (!isValidOptionalDateStr(input.issueDate) || !isValidOptionalDateStr(effectiveExpiryDate)) {
+    throw new Error('Issue Date and Expiry Date must use YYYY-MM-DD format.');
+  }
+  const path = `firmDocuments/${id}`;
+  if (file) {
+    await saveDocumentFile(id, file);
+  }
+  try {
+    await updateDoc(doc(db, 'firmDocuments', id), {
+      documentType: normalizedType,
+      documentTitle: clampString(input.documentTitle, BLUEPRINT_LIMITS.FirmDocument.documentTitle.maxLength),
+      documentNumber: clampString(input.documentNumber, BLUEPRINT_LIMITS.FirmDocument.documentNumber.maxLength),
+      issuingAuthority: clampString(
+        input.issuingAuthority,
+        BLUEPRINT_LIMITS.FirmDocument.issuingAuthority.maxLength,
+      ),
+      issueDate: input.issueDate,
+      expiryDate: effectiveExpiryDate,
+      fileName: clampString(
+        file ? file.name : input.fileName,
+        BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength,
+      ),
+      fileType: clampString(
+        file ? file.type || 'application/octet-stream' : input.fileType,
+        BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength,
+      ),
+      fileSize: toNonNegNumber(file ? file.size : input.fileSize),
+      hasLocalFile: Boolean(file || input.hasLocalFile),
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.FirmDocument.remarks.maxLength),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFirmDocument(id: string): Promise<void> {
+  const path = `firmDocuments/${id}`;
+  try {
+    await deleteDoc(doc(db, 'firmDocuments', id));
+    await deleteDocumentFile(id);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Explicit Sample Dataset Seeding (3 sequential batches so parent exists() passes)
+// -----------------------------------------------------------------------------
+export async function seedSampleOperationsData(uid: string, workspaceExists: boolean): Promise<void> {
+  const wo1Id = makeId('wo');
+  const wo2Id = makeId('wo');
+  const ven1Id = makeId('ven');
+  const ven2Id = makeId('ven');
+
+  try {
+    // Batch 1: Parent documents (WorkOrders, Vendors, Inventory, Workspace)
+    const batch1 = writeBatch(db);
+
+    if (!workspaceExists) {
+      batch1.set(doc(db, 'workspaces', uid), {
+        ownerId: uid,
+        companyName: 'Apex Civil & Infra Projects Ltd.',
+        companyAddress: 'Plot 42, Industrial Estate Phase II, Pune 411026',
+        currencyCode: 'INR',
+        seeded: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch1.update(doc(db, 'workspaces', uid), {
+        seeded: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch1.set(doc(db, 'workOrders', wo1Id), {
+      ownerId: uid,
+      workOrderNo: 'WO-2026-101',
+      workOrderDate: '2026-08-25',
+      poNumber: 'PO-2026-4412',
+      poDate: '2026-09-05',
+      title: 'Substation Civil Foundation & Cable Trenching',
+      clientName: 'State Power Transmission Corp.',
+      contractValue: 2850000,
+      startDate: '2026-09-01',
+      targetDate: '2027-02-28',
+      status: 'Active',
+      notes: 'Phase 1 foundation RCC work and perimeter drainage.',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch1.set(doc(db, 'workOrders', wo2Id), {
+      ownerId: uid,
+      workOrderNo: 'WO-2026-108',
+      workOrderDate: '2026-10-10',
+      poNumber: 'PO-2026-4509',
+      poDate: '2026-10-18',
+      title: 'Municipal Water Pipeline Booster Pump House',
+      clientName: 'Metro Water Supply Board',
+      contractValue: 1640000,
+      startDate: '2026-10-15',
+      targetDate: '2027-01-30',
+      status: 'Active',
+      notes: 'Structural steel truss and electromechanical bay.',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch1.set(doc(db, 'vendors', ven1Id), {
+      ownerId: uid,
+      vendorName: 'Shree Concrete & Aggregates Co.',
+      contactPerson: 'Rajesh Kulkarni',
+      phone: '+91 98220 44112',
+      category: 'Cement & Concrete',
+      gstOrTaxId: '27AABCS1429B1Z5',
+      openingBalance: 45000,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch1.set(doc(db, 'vendors', ven2Id), {
+      ownerId: uid,
+      vendorName: 'Vardhman Steel & Rebar Traders',
+      contactPerson: 'Anil Deshmukh',
+      phone: '+91 98901 77234',
+      category: 'Steel & Rebar',
+      gstOrTaxId: '27AAACV8821K1Z2',
+      openingBalance: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch1.set(doc(db, 'inventoryItems', makeId('inv')), {
+      ownerId: uid,
+      sku: 'CEM-OPC53',
+      name: 'OPC 53 Grade Cement (50kg)',
+      category: 'Cement & Concrete',
+      unit: 'Bags',
+      quantity: 320,
+      minThreshold: 150,
+      unitCost: 410,
+      workOrderNo: 'WO-2026-101',
+      lastUpdatedDate: '2026-12-14',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch1.set(doc(db, 'inventoryItems', makeId('inv')), {
+      ownerId: uid,
+      sku: 'STL-TMT16',
+      name: 'Fe-500D TMT Rebar 16mm',
+      category: 'Steel & Rebar',
+      unit: 'MT',
+      quantity: 4.5,
+      minThreshold: 6,
+      unitCost: 62500,
+      workOrderNo: 'WO-2026-101',
+      lastUpdatedDate: '2026-12-15',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch1.set(doc(db, 'inventoryItems', makeId('inv')), {
+      ownerId: uid,
+      sku: 'ELC-ARM4C',
+      name: '4-Core Armoured Copper Cable 25sqmm',
+      category: 'Electrical',
+      unit: 'Meters',
+      quantity: 480,
+      minThreshold: 200,
+      unitCost: 540,
+      workOrderNo: 'WO-2026-108',
+      lastUpdatedDate: '2026-12-12',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch1.commit();
+
+    const po1Id = makeId('po');
+    const po2Id = makeId('po');
+
+    // Batch 2: Dependent documents referencing parent WorkOrders & Vendors
+    const batch2 = writeBatch(db);
+
+    batch2.set(doc(db, 'purchaseOrders', po1Id), {
+      ownerId: uid,
+      workOrderId: wo1Id,
+      workOrderNo: 'WO-2026-101',
+      poNumber: 'PO-2026-4412',
+      poDate: '2026-09-05',
+      poAmount: 1450000,
+      description: 'Civil excavation, PCC bedding & transformer plinth',
+      status: 'In Progress',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'purchaseOrders', po2Id), {
+      ownerId: uid,
+      workOrderId: wo2Id,
+      workOrderNo: 'WO-2026-108',
+      poNumber: 'PO-2026-4509',
+      poDate: '2026-10-18',
+      poAmount: 920000,
+      description: 'Booster pump foundation & suction manifold piping',
+      status: 'Issued',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'earnestMoney', makeId('emd')), {
+      ownerId: uid,
+      workOrderId: wo1Id,
+      workOrderNo: 'WO-2026-101',
+      instrumentNo: 'EMD-BG-90412',
+      depositedAmount: 142500,
+      depositDate: '2026-08-20',
+      withdrawnAmount: 75000,
+      withdrawalDate: '2026-11-30',
+      status: 'Partially Withdrawn',
+      remarks: '50% EMD released upon completion of foundation milestone.',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'earnestMoney', makeId('emd')), {
+      ownerId: uid,
+      workOrderId: wo2Id,
+      workOrderNo: 'WO-2026-108',
+      instrumentNo: 'EMD-DD-77310',
+      depositedAmount: 82000,
+      depositDate: '2026-10-02',
+      withdrawnAmount: 0,
+      withdrawalDate: '',
+      status: 'Held',
+      remarks: 'Held against tender security deposit.',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'labourPayments', makeId('lab')), {
+      ownerId: uid,
+      workOrderId: wo1Id,
+      workOrderNo: 'WO-2026-101',
+      workerName: 'Mahesh Patil & Gang (6 Masons)',
+      trade: 'Mason',
+      paymentDate: '2026-12-07',
+      daysWorked: 0,
+      dailyRate: 0,
+      deductions: 0,
+      totalAmount: 54600,
+      initialPaid: 54600,
+      balancePaidAmount: 0,
+      balancePaymentDate: '',
+      balanceVoucherNo: '',
+      balancePayments: [],
+      netPaid: 54600,
+      balanceAmount: 0,
+      paymentMode: 'Bank Transfer',
+      voucherNo: 'LAB-VCH-089',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'labourPayments', makeId('lab')), {
+      ownerId: uid,
+      workOrderId: wo2Id,
+      workOrderNo: 'WO-2026-108',
+      workerName: 'Suresh Yadav',
+      trade: 'Welder',
+      paymentDate: '2026-12-12',
+      daysWorked: 0,
+      dailyRate: 0,
+      deductions: 0,
+      totalAmount: 15000,
+      initialPaid: 11000,
+      balancePaidAmount: 0,
+      balancePaymentDate: '',
+      balanceVoucherNo: '',
+      balancePayments: [],
+      netPaid: 11000,
+      balanceAmount: 4000,
+      paymentMode: 'UPI',
+      voucherNo: 'LAB-VCH-094',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'vendorTransactions', makeId('vtx')), {
+      ownerId: uid,
+      vendorId: ven1Id,
+      vendorName: 'Shree Concrete & Aggregates Co.',
+      workOrderNo: 'WO-2026-101',
+      txType: 'Purchase',
+      txDate: '2026-11-18',
+      amount: 248000,
+      referenceNo: 'INV-SC-8821',
+      paymentMode: 'Credit',
+      description: 'RMC M25 Grade Concrete 40 CuM + 200 Cement Bags',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'vendorTransactions', makeId('vtx')), {
+      ownerId: uid,
+      vendorId: ven1Id,
+      vendorName: 'Shree Concrete & Aggregates Co.',
+      workOrderNo: 'WO-2026-101',
+      txType: 'Payment',
+      txDate: '2026-12-05',
+      amount: 180000,
+      referenceNo: 'UTR-991048271',
+      paymentMode: 'NEFT',
+      description: 'Part settlement against INV-SC-8821 & opening balance',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'vendorTransactions', makeId('vtx')), {
+      ownerId: uid,
+      vendorId: ven2Id,
+      vendorName: 'Vardhman Steel & Rebar Traders',
+      workOrderNo: 'WO-2026-101',
+      txType: 'Purchase',
+      txDate: '2026-11-26',
+      amount: 375000,
+      referenceNo: 'INV-VS-3019',
+      paymentMode: 'Credit',
+      description: '6 MT Fe-500D TMT Rebar (12mm & 16mm)',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'vendorTransactions', makeId('vtx')), {
+      ownerId: uid,
+      vendorId: ven2Id,
+      vendorName: 'Vardhman Steel & Rebar Traders',
+      workOrderNo: 'WO-2026-101',
+      txType: 'Payment',
+      txDate: '2026-12-10',
+      amount: 200000,
+      referenceNo: 'CHQ-550192',
+      paymentMode: 'Cheque',
+      description: 'First tranche payment against INV-VS-3019',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'projectExpenses', makeId('exp')), {
+      ownerId: uid,
+      workOrderId: wo1Id,
+      workOrderNo: 'WO-2026-101',
+      expenseDate: '2026-12-03',
+      category: 'Equipment Rental',
+      title: 'JCB Excavator & Dewatering Pump Hire (6 Days)',
+      paidTo: 'Sahyadri Earthmovers',
+      amount: 42500,
+      paymentMode: 'Bank Transfer',
+      voucherNo: 'EXP-2026-041',
+      remarks: 'Foundation trench dewatering and backfilling.',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'projectExpenses', makeId('exp')), {
+      ownerId: uid,
+      workOrderId: wo2Id,
+      workOrderNo: 'WO-2026-108',
+      expenseDate: '2026-12-09',
+      category: 'Site Fuel & Transport',
+      title: 'Diesel Generator Fuel & Material Cartage',
+      paidTo: 'Highway Fuel Station',
+      amount: 18750,
+      paymentMode: 'UPI',
+      voucherNo: 'EXP-2026-047',
+      remarks: 'Site DG operation and pump flange delivery.',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'loans', makeId('ln')), {
+      ownerId: uid,
+      borrowerName: 'Rameshwar Constructions (Sub-Contractor)',
+      loanAmount: 120000,
+      loanDate: '2026-11-10',
+      customFieldLabel: 'Site / Purpose',
+      customFieldValue: 'WO-2026-101 Shuttering Advance',
+      paidAmount: 75000,
+      paidDate: '2026-12-06',
+      paymentMode: 'Bank Transfer',
+      repayments: [
+        { amount: 45000, paidDate: '2026-11-24', paymentMode: 'Bank Transfer' },
+        { amount: 30000, paidDate: '2026-12-06', paymentMode: 'UPI' },
+      ],
+      paymentDetails: 'NEFT UTR-55190234 & UPI part settlements against bill.',
+      status: 'Partially Paid',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch2.set(doc(db, 'loans', makeId('ln')), {
+      ownerId: uid,
+      borrowerName: 'Prakash Jadhav (Site Supervisor)',
+      loanAmount: 35000,
+      loanDate: '2026-12-01',
+      customFieldLabel: 'Repayment Terms',
+      customFieldValue: 'Monthly salary recovery (2 installments)',
+      paidAmount: 0,
+      paidDate: '',
+      paymentMode: 'Bank Transfer',
+      repayments: [],
+      paymentDetails: 'Scheduled for recovery from Dec & Jan payroll.',
+      status: 'Pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch2.commit();
+
+    // Batch 3: Security Deposits referencing both WorkOrder and PurchaseOrder
+    const batch3 = writeBatch(db);
+
+    batch3.set(doc(db, 'securityDeposits', makeId('sd')), {
+      ownerId: uid,
+      workOrderId: wo1Id,
+      workOrderNo: 'WO-2026-101',
+      poId: po1Id,
+      poNumber: 'PO-2026-4412',
+      instrumentNo: 'SD-FDR-33104',
+      depositType: 'FDR',
+      depositedAmount: 145000,
+      depositDate: '2026-09-10',
+      withdrawnAmount: 50000,
+      withdrawalDate: '2026-12-08',
+      maturityDate: '2027-08-31',
+      status: 'Partially Withdrawn',
+      remarks: 'Partial SD release approved after civil plinth inspection.',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch3.set(doc(db, 'securityDeposits', makeId('sd')), {
+      ownerId: uid,
+      workOrderId: wo2Id,
+      workOrderNo: 'WO-2026-108',
+      poId: po2Id,
+      poNumber: 'PO-2026-4509',
+      instrumentNo: 'SD-BG-88219',
+      depositType: 'Bank Guarantee',
+      depositedAmount: 92000,
+      depositDate: '2026-10-22',
+      withdrawnAmount: 0,
+      withdrawalDate: '',
+      maturityDate: '2027-07-30',
+      status: 'Held',
+      remarks: '10% performance security deposit against PO-2026-4509.',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch3.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'seedSampleOperationsData');
+  }
+}
