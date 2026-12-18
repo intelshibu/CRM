@@ -94,15 +94,15 @@ export function AuthGate() {
   };
 
   return (
-    <div className="relative min-h-screen bg-slate-50 flex flex-col justify-between overflow-hidden">
+    <div className="relative min-h-screen bg-slate-950 flex flex-col justify-between overflow-hidden">
       <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden" aria-hidden="true">
         <img
           src="/src/assets/images/high_voltage_bg_1797580968896.jpg"
           alt=""
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover opacity-[0.18] saturate-75"
+          className="w-full h-full object-cover opacity-[0.45] brightness-75 contrast-110 saturate-75"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-slate-50/70 via-slate-50/55 to-slate-50/80" />
+        <div className="absolute inset-0 bg-gradient-to-b from-slate-950/70 via-slate-900/55 to-slate-950/85" />
       </div>
 
       <header className="relative z-10 border-b border-slate-200 bg-white/95 backdrop-blur-[2px] px-6 py-3.5 flex items-center justify-between gap-8">
@@ -123,7 +123,7 @@ export function AuthGate() {
 
       <main className="relative z-10 flex-1 flex items-center justify-center p-6 md:p-12">
         <div className="max-w-5xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-          <section className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-8 flex flex-col justify-between space-y-8">
+          <section className="lg:col-span-7 bg-white/95 backdrop-blur-sm border border-slate-200/80 shadow-xl rounded-lg p-8 flex flex-col justify-between space-y-8">
             <div className="space-y-4">
               <p className="text-xs font-medium text-blue-700 tracking-wide">
                 Contract, Vendor & Site Ledger
@@ -178,7 +178,7 @@ export function AuthGate() {
             </div>
           </section>
 
-          <section className="lg:col-span-5 bg-slate-900 text-white rounded-lg p-8 flex flex-col justify-between space-y-6">
+          <section className="lg:col-span-5 bg-slate-900/95 backdrop-blur-sm border border-slate-700/80 shadow-2xl text-white rounded-lg p-8 flex flex-col justify-between space-y-6">
             <div className="space-y-2">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-full bg-white p-0.5 shrink-0 flex items-center justify-center">
