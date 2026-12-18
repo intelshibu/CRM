@@ -469,15 +469,29 @@ export function InventoryView({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Work Order No</label>
-              <input
-                type="text"
-                maxLength={BLUEPRINT_LIMITS.InventoryItem.workOrderNo.maxLength}
+              <label
+                htmlFor="inv-work-order"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Work Order No (Project)
+              </label>
+              <select
+                id="inv-work-order"
                 value={form.workOrderNo}
                 onChange={(e) => setForm({ ...form, workOrderNo: e.target.value })}
-                placeholder="Optional"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-              />
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">General Stock (Unlinked)</option>
+                {workOrders.map((w) => (
+                  <option key={w.id} value={w.workOrderNo}>
+                    {w.workOrderNo} — {w.title}
+                  </option>
+                ))}
+                {form.workOrderNo &&
+                  !workOrders.some((w) => w.workOrderNo === form.workOrderNo) && (
+                    <option value={form.workOrderNo}>{form.workOrderNo}</option>
+                  )}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Updated Date *</label>
