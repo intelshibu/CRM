@@ -269,14 +269,16 @@ service cloud.firestore {
 
     function isValidSecurityDeposit(data) {
       return data.keys().hasAll([
-          'ownerId', 'workOrderId', 'workOrderNo', 'poId', 'poNumber', 'instrumentNo',
-          'depositType', 'depositedAmount', 'depositDate', 'withdrawnAmount', 'withdrawalDate',
-          'maturityDate', 'status', 'remarks', 'createdAt', 'updatedAt'
+          'ownerId', 'workOrderId', 'workOrderNo', 'poId', 'poNumber',
+          'subDivisionName', 'commencementDate', 'completionDate',
+          'cbNo', 'cbDate', 'mbPageNo', 'totalBillValue', 'securityAmount',
+          'status', 'remarks', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'workOrderId', 'workOrderNo', 'poId', 'poNumber', 'instrumentNo',
-          'depositType', 'depositedAmount', 'depositDate', 'withdrawnAmount', 'withdrawalDate',
-          'maturityDate', 'status', 'remarks', 'createdAt', 'updatedAt'
+          'ownerId', 'workOrderId', 'workOrderNo', 'poId', 'poNumber',
+          'subDivisionName', 'commencementDate', 'completionDate',
+          'cbNo', 'cbDate', 'mbPageNo', 'totalBillValue', 'securityAmount',
+          'status', 'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
@@ -285,15 +287,15 @@ service cloud.firestore {
         && isValidOptionalId(data.poId)
         && data.poNumber is string && data.poNumber.size() <= 64
         && (data.workOrderNo.size() >= 1 || data.poNumber.size() >= 1)
-        && data.instrumentNo is string && data.instrumentNo.size() >= 1 && data.instrumentNo.size() <= 64
-        && data.depositType in ['Bank Guarantee', 'FDR', 'Demand Draft', 'Bill Retention', 'Cash / NEFT']
-        && isNonNegNumber(data.depositedAmount)
-        && isValidDateString(data.depositDate)
-        && isNonNegNumber(data.withdrawnAmount)
-        && data.withdrawnAmount <= data.depositedAmount
-        && isValidOptionalDateString(data.withdrawalDate)
-        && isValidOptionalDateString(data.maturityDate)
-        && data.status in ['Held', 'Partially Withdrawn', 'Withdrawn', 'Forfeited']
+        && data.subDivisionName is string && data.subDivisionName.size() <= 160
+        && isValidOptionalDateString(data.commencementDate)
+        && isValidOptionalDateString(data.completionDate)
+        && data.cbNo is string && data.cbNo.size() <= 64
+        && isValidOptionalDateString(data.cbDate)
+        && data.mbPageNo is string && data.mbPageNo.size() <= 64
+        && isNonNegNumber(data.totalBillValue)
+        && isNonNegNumber(data.securityAmount)
+        && data.status in ['Held', 'Released', 'Forfeited']
         && data.remarks is string && data.remarks.size() <= 300;
     }
 
@@ -364,12 +366,12 @@ service cloud.firestore {
       return data.keys().hasAll([
           'ownerId', 'documentType', 'documentTitle', 'documentNumber', 'issuingAuthority',
           'issueDate', 'expiryDate', 'fileName', 'fileType', 'fileSize',
-          'hasLocalFile', 'remarks', 'createdAt', 'updatedAt'
+          'hasLocalFile', 'hasCloudFile', 'chunkCount', 'remarks', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerId', 'documentType', 'documentTitle', 'documentNumber', 'issuingAuthority',
           'issueDate', 'expiryDate', 'fileName', 'fileType', 'fileSize',
-          'hasLocalFile', 'remarks', 'createdAt', 'updatedAt'
+          'hasLocalFile', 'hasCloudFile', 'chunkCount', 'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
@@ -383,7 +385,23 @@ service cloud.firestore {
         && data.fileType is string && data.fileType.size() >= 1 && data.fileType.size() <= 100
         && isNonNegNumber(data.fileSize)
         && data.hasLocalFile is bool
+        && data.hasCloudFile is bool
+        && data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 60
         && data.remarks is string && data.remarks.size() <= 300;
+    }
+
+    function isValidFirmDocumentChunk(data) {
+      return data.keys().hasAll([
+          'ownerId', 'docId', 'chunkIndex', 'data', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'docId', 'chunkIndex', 'data', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.docId)
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 60
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 650000;
     }
 
     // -------------------------------------------------------------------------
@@ -402,6 +420,11 @@ service cloud.firestore {
     function ownsVendor(vendorId) {
       return exists(/databases/$(database)/documents/vendors/$(vendorId))
         && get(/databases/$(database)/documents/vendors/$(vendorId)).data.ownerId == request.auth.uid;
+    }
+
+    function ownsFirmDocument(docId) {
+      return exists(/databases/$(database)/documents/firmDocuments/$(docId))
+        && get(/databases/$(database)/documents/firmDocuments/$(docId)).data.ownerId == request.auth.uid;
     }
 
     // -------------------------------------------------------------------------
@@ -574,18 +597,21 @@ service cloud.firestore {
         && (incoming().poId == '' || ownsPurchaseOrder(incoming().poId));
       allow update: if isVerifiedUser() && isValidId(sdId)
         && isOwner(existing().ownerId)
-        && !(existing().status in ['Withdrawn', 'Forfeited'])
+        && !(existing().status in ['Released', 'Withdrawn', 'Forfeited'])
         && isValidSecurityDeposit(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
         && (incoming().poId == '' || ownsPurchaseOrder(incoming().poId))
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remarks', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly([
-            'workOrderId', 'workOrderNo', 'poId', 'poNumber', 'instrumentNo', 'depositType',
-            'depositedAmount', 'depositDate', 'withdrawnAmount', 'withdrawalDate', 'maturityDate',
-            'status', 'remarks', 'updatedAt'
+            'workOrderId', 'workOrderNo', 'poId', 'poNumber',
+            'subDivisionName', 'commencementDate', 'completionDate',
+            'cbNo', 'cbDate', 'mbPageNo', 'totalBillValue', 'securityAmount',
+            'status', 'remarks', 'updatedAt',
+            'instrumentNo', 'depositType', 'depositedAmount', 'depositDate',
+            'withdrawnAmount', 'withdrawalDate', 'maturityDate'
           ])
         );
       allow delete: if isVerifiedUser() && isValidId(sdId) && isOwner(existing().ownerId);
@@ -646,12 +672,45 @@ service cloud.firestore {
         && isValidFirmDocument(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'documentType', 'documentTitle', 'documentNumber', 'issuingAuthority',
-          'issueDate', 'expiryDate', 'fileName', 'fileType', 'fileSize',
-          'hasLocalFile', 'remarks', 'updatedAt'
-        ]);
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'hasCloudFile', 'chunkCount', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'documentType', 'documentTitle', 'documentNumber', 'issuingAuthority',
+            'issueDate', 'expiryDate', 'fileName', 'fileType', 'fileSize',
+            'hasLocalFile', 'hasCloudFile', 'chunkCount', 'remarks', 'updatedAt'
+          ])
+        );
       allow delete: if isVerifiedUser() && isValidId(docId) && isOwner(existing().ownerId);
+
+      match /fileChunks/{chunkId} {
+        allow get: if isValidId(docId) && isValidId(chunkId)
+          && isOwner(existing().ownerId)
+          && ownsFirmDocument(docId);
+        allow list: if isSignedIn()
+          && resource.data.ownerId == request.auth.uid
+          && ownsFirmDocument(docId);
+        allow create: if isVerifiedUser() && isValidId(docId) && isValidId(chunkId)
+          && isValidFirmDocumentChunk(incoming())
+          && incoming().docId == docId
+          && isValidCreateTimestamps(incoming())
+          && ownsFirmDocument(docId);
+        allow update: if isVerifiedUser() && isValidId(docId) && isValidId(chunkId)
+          && isOwner(existing().ownerId)
+          && ownsFirmDocument(docId)
+          && isValidFirmDocumentChunk(incoming())
+          && isValidUpdateTimestamps(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().docId == existing().docId
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'chunkIndex', 'data', 'updatedAt'
+          ]);
+        allow delete: if isValidId(docId) && isValidId(chunkId)
+          && isVerifiedUser()
+          && isOwner(existing().ownerId)
+          && ownsFirmDocument(docId);
+      }
     }
   }
 }

@@ -39,40 +39,39 @@ export function exportSecurityDepositsExcel(
   entries: SecurityDeposit[],
 ): void {
   const currency = workspace?.currencyCode ?? 'INR';
-  const totalDep = entries.reduce((s, e) => s + e.depositedAmount, 0);
-  const totalWth = entries.reduce((s, e) => s + e.withdrawnAmount, 0);
-  const totalHeld = totalDep - totalWth;
+  const totalBill = entries.reduce((s, e) => s + e.totalBillValue, 0);
+  const totalSecurity = entries.reduce((s, e) => s + e.securityAmount, 0);
 
   const rows: (string | number)[][] = [
     [
       'Work Order No',
       'P.O. Number',
-      'Instrument / Ref No',
-      'Deposit Type',
-      'Deposit Date',
-      `Deposited Amount (${currency})`,
-      'Date of Withdrawn',
-      `Withdrawn Amount (${currency})`,
-      `Remaining Held (${currency})`,
-      'Maturity / DLP Date',
+      'Name of Sub-Division',
+      'Date of Commencement',
+      'Date of Completion',
+      'C.B No',
+      'CB Date',
+      'MB Page No',
+      `Total Bill Value of Work (${currency})`,
+      `10% Security Amount (${currency})`,
       'Status',
       'Remarks',
     ],
     ...entries.map((e) => [
       e.workOrderNo || '-',
       e.poNumber || '-',
-      e.instrumentNo,
-      e.depositType,
-      e.depositDate,
-      e.depositedAmount,
-      e.withdrawalDate || '-',
-      e.withdrawnAmount,
-      e.depositedAmount - e.withdrawnAmount,
-      e.maturityDate || '-',
+      e.subDivisionName || '-',
+      e.commencementDate || '-',
+      e.completionDate || '-',
+      e.cbNo || '-',
+      e.cbDate || '-',
+      e.mbPageNo || '-',
+      e.totalBillValue,
+      e.securityAmount,
       e.status,
       e.remarks || '',
     ]),
-    ['TOTAL', '', `${entries.length} Entries`, '', '', totalDep, '', totalWth, totalHeld, '', '', ''],
+    ['TOTAL', '', `${entries.length} Entries`, '', '', '', '', '', totalBill, totalSecurity, '', ''],
   ];
 
   saveWorkbook(
@@ -478,7 +477,7 @@ export function exportExecutiveFinancialExcel(params: {
     ['Work Orders Contract Value', params.workOrders.length, params.workOrders.reduce((s, w) => s + w.contractValue, 0)],
     ['Purchase Orders Issued', params.purchaseOrders.length, params.purchaseOrders.reduce((s, p) => s + p.poAmount, 0)],
     ['Earnest Money Held', params.earnestMoney.length, params.earnestMoney.reduce((s, e) => s + (e.depositedAmount - e.withdrawnAmount), 0)],
-    ['Security Money Deposit Held', params.securityDeposits.length, params.securityDeposits.reduce((s, e) => s + (e.depositedAmount - e.withdrawnAmount), 0)],
+    ['Security Money Deposit Held', params.securityDeposits.length, params.securityDeposits.filter((e) => e.status === 'Held').reduce((s, e) => s + e.securityAmount, 0)],
     ['Inventory Valuation', params.inventoryItems.length, params.inventoryItems.reduce((s, i) => s + i.quantity * i.unitCost, 0)],
     ['Total Labour Paid', params.labourPayments.length, params.labourPayments.reduce((s, l) => s + l.netPaid, 0)],
     ['Project Expenses', projectExpenses.length, projectExpenses.reduce((s, e) => s + e.amount, 0)],
@@ -524,8 +523,8 @@ export function exportExecutiveFinancialExcel(params: {
       {
         name: 'Security Money Deposit',
         rows: [
-          ['Work Order No', 'P.O. Number', 'Instrument', 'Type', 'Deposit Date', 'Deposited', 'Date of Withdrawn', 'Withdrawn', 'Held', 'Status'],
-          ...params.securityDeposits.map((s) => [s.workOrderNo || '-', s.poNumber || '-', s.instrumentNo, s.depositType, s.depositDate, s.depositedAmount, s.withdrawalDate || '-', s.withdrawnAmount, s.depositedAmount - s.withdrawnAmount, s.status]),
+          ['Work Order No', 'P.O. Number', 'Name of Sub-Division', 'Date of Commencement', 'Date of Completion', 'C.B No', 'CB Date', 'MB Page No', 'Total Bill Value', '10% Security Amount', 'Status'],
+          ...params.securityDeposits.map((s) => [s.workOrderNo || '-', s.poNumber || '-', s.subDivisionName || '-', s.commencementDate || '-', s.completionDate || '-', s.cbNo || '-', s.cbDate || '-', s.mbPageNo || '-', s.totalBillValue, s.securityAmount, s.status]),
         ],
       },
       {

@@ -64,9 +64,13 @@ export function OverviewView({
     const emdDeposited = earnestMoney.reduce((s, e) => s + e.depositedAmount, 0);
     const emdWithdrawn = earnestMoney.reduce((s, e) => s + e.withdrawnAmount, 0);
     const emdHeld = emdDeposited - emdWithdrawn;
-    const sdDeposited = securityDeposits.reduce((s, e) => s + e.depositedAmount, 0);
-    const sdWithdrawn = securityDeposits.reduce((s, e) => s + e.withdrawnAmount, 0);
-    const sdHeld = sdDeposited - sdWithdrawn;
+    const sdDeposited = securityDeposits.reduce((s, e) => s + e.securityAmount, 0);
+    const sdWithdrawn = securityDeposits
+      .filter((e) => e.status === 'Released')
+      .reduce((s, e) => s + e.securityAmount, 0);
+    const sdHeld = securityDeposits
+      .filter((e) => e.status === 'Held')
+      .reduce((s, e) => s + e.securityAmount, 0);
     const invValue = inventoryItems.reduce((s, i) => s + i.quantity * i.unitCost, 0);
     const lowStock = inventoryItems.filter((i) => i.quantity <= i.minThreshold).length;
     const labourTotal = labourPayments.reduce((s, l) => s + l.netPaid, 0);
@@ -115,8 +119,11 @@ export function OverviewView({
         .filter((e) => e.workOrderId === wo.id || e.workOrderNo === wo.workOrderNo)
         .reduce((s, e) => s + e.withdrawnAmount, 0);
       const sdHeld = securityDeposits
-        .filter((sd) => sd.workOrderId === wo.id || sd.workOrderNo === wo.workOrderNo)
-        .reduce((s, sd) => s + (sd.depositedAmount - sd.withdrawnAmount), 0);
+        .filter(
+          (sd) =>
+            (sd.workOrderId === wo.id || sd.workOrderNo === wo.workOrderNo) && sd.status === 'Held',
+        )
+        .reduce((s, sd) => s + sd.securityAmount, 0);
       const labourSum = labourPayments
         .filter((l) => l.workOrderId === wo.id || l.workOrderNo === wo.workOrderNo)
         .reduce((s, l) => s + l.netPaid, 0);

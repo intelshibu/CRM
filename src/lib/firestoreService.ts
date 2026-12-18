@@ -1,7 +1,9 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -13,8 +15,22 @@ import {
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { BLUEPRINT_LIMITS, clampString, isValidDateStr, isValidOptionalDateStr, toNonNegNumber } from './validation';
-import { deleteDocumentFile, saveDocumentFile } from './documentStorage';
+import {
+  BLUEPRINT_LIMITS,
+  calculateSecurityAmount,
+  clampString,
+  isValidDateStr,
+  isValidOptionalDateStr,
+  toNonNegNumber,
+} from './validation';
+import {
+  base64ChunksToBlob,
+  blobToBase64Chunks,
+  deleteDocumentFile,
+  getDocumentFile,
+  saveDocumentBlob,
+  saveDocumentFile,
+} from './documentStorage';
 import { todayIsoDate } from './format';
 import type {
   BalancePaymentEntry,
@@ -34,7 +50,6 @@ import type {
   PurchaseOrderStatus,
   SecurityDeposit,
   SecurityDepositStatus,
-  SecurityDepositType,
   Vendor,
   VendorTransaction,
   VendorTxType,
@@ -189,23 +204,38 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
       remarks: String(d.remarks ?? ''),
     }));
 
-    subscribeList<SecurityDeposit>('securityDeposits', setSecurityDeposits, (id, d) => ({
-      id,
-      ownerId: String(d.ownerId ?? ''),
-      workOrderId: String(d.workOrderId ?? ''),
-      workOrderNo: String(d.workOrderNo ?? ''),
-      poId: String(d.poId ?? ''),
-      poNumber: String(d.poNumber ?? ''),
-      instrumentNo: String(d.instrumentNo ?? ''),
-      depositType: (d.depositType as SecurityDepositType) ?? 'Bank Guarantee',
-      depositedAmount: Number(d.depositedAmount ?? 0),
-      depositDate: String(d.depositDate ?? ''),
-      withdrawnAmount: Number(d.withdrawnAmount ?? 0),
-      withdrawalDate: String(d.withdrawalDate ?? ''),
-      maturityDate: String(d.maturityDate ?? ''),
-      status: (d.status as SecurityDepositStatus) ?? 'Held',
-      remarks: String(d.remarks ?? ''),
-    }));
+    subscribeList<SecurityDeposit>('securityDeposits', setSecurityDeposits, (id, d) => {
+      const legacyDeposited = Number(d.depositedAmount ?? 0);
+      const totalBillValue = Number(d.totalBillValue ?? (legacyDeposited > 0 ? legacyDeposited * 10 : 0));
+      const securityAmount = Number(
+        d.securityAmount ?? (legacyDeposited > 0 ? Math.round(legacyDeposited) : calculateSecurityAmount(totalBillValue)),
+      );
+      const rawStatus = String(d.status ?? 'Held');
+      const status: SecurityDepositStatus =
+        rawStatus === 'Released' || rawStatus === 'Withdrawn'
+          ? 'Released'
+          : rawStatus === 'Forfeited'
+          ? 'Forfeited'
+          : 'Held';
+      return {
+        id,
+        ownerId: String(d.ownerId ?? ''),
+        workOrderId: String(d.workOrderId ?? ''),
+        workOrderNo: String(d.workOrderNo ?? ''),
+        poId: String(d.poId ?? ''),
+        poNumber: String(d.poNumber ?? ''),
+        subDivisionName: String(d.subDivisionName ?? ''),
+        commencementDate: String(d.commencementDate ?? d.depositDate ?? ''),
+        completionDate: String(d.completionDate ?? d.maturityDate ?? ''),
+        cbNo: String(d.cbNo ?? d.instrumentNo ?? ''),
+        cbDate: String(d.cbDate ?? ''),
+        mbPageNo: String(d.mbPageNo ?? ''),
+        totalBillValue,
+        securityAmount,
+        status,
+        remarks: String(d.remarks ?? ''),
+      };
+    });
 
     subscribeList<InventoryItem>('inventoryItems', setInventoryItems, (id, d) => ({
       id,
@@ -373,6 +403,8 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
       fileType: String(d.fileType ?? 'application/pdf'),
       fileSize: Number(d.fileSize ?? 0),
       hasLocalFile: Boolean(d.hasLocalFile),
+      hasCloudFile: Boolean(d.hasCloudFile),
+      chunkCount: Number(d.chunkCount ?? 0),
       remarks: String(d.remarks ?? ''),
     }));
 
@@ -692,18 +724,18 @@ export async function deleteEarnestMoney(id: string): Promise<void> {
 // -----------------------------------------------------------------------------
 export async function createSecurityDeposit(
   uid: string,
-  input: Omit<SecurityDeposit, 'id' | 'ownerId'>,
+  input: Omit<SecurityDeposit, 'id' | 'ownerId' | 'securityAmount'>,
 ): Promise<string> {
   const id = makeId('sd');
   const path = `securityDeposits/${id}`;
-  const deposited = toNonNegNumber(input.depositedAmount);
-  const withdrawn = Math.min(deposited, toNonNegNumber(input.withdrawnAmount));
+  const totalBillValue = toNonNegNumber(input.totalBillValue);
+  const securityAmount = calculateSecurityAmount(totalBillValue);
   if (
-    !isValidDateStr(input.depositDate) ||
-    !isValidOptionalDateStr(input.withdrawalDate) ||
-    !isValidOptionalDateStr(input.maturityDate)
+    !isValidOptionalDateStr(input.commencementDate) ||
+    !isValidOptionalDateStr(input.completionDate) ||
+    !isValidOptionalDateStr(input.cbDate)
   ) {
-    throw new Error('Invalid date format.');
+    throw new Error('Dates must use YYYY-MM-DD format.');
   }
   try {
     await setDoc(doc(db, 'securityDeposits', id), {
@@ -712,13 +744,17 @@ export async function createSecurityDeposit(
       workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.SecurityDeposit.workOrderNo.maxLength),
       poId: input.poId,
       poNumber: clampString(input.poNumber, BLUEPRINT_LIMITS.SecurityDeposit.poNumber.maxLength),
-      instrumentNo: clampString(input.instrumentNo, BLUEPRINT_LIMITS.SecurityDeposit.instrumentNo.maxLength),
-      depositType: input.depositType,
-      depositedAmount: deposited,
-      depositDate: input.depositDate,
-      withdrawnAmount: withdrawn,
-      withdrawalDate: input.withdrawalDate,
-      maturityDate: input.maturityDate,
+      subDivisionName: clampString(
+        input.subDivisionName,
+        BLUEPRINT_LIMITS.SecurityDeposit.subDivisionName.maxLength,
+      ),
+      commencementDate: input.commencementDate,
+      completionDate: input.completionDate,
+      cbNo: clampString(input.cbNo, BLUEPRINT_LIMITS.SecurityDeposit.cbNo.maxLength),
+      cbDate: input.cbDate,
+      mbPageNo: clampString(input.mbPageNo, BLUEPRINT_LIMITS.SecurityDeposit.mbPageNo.maxLength),
+      totalBillValue,
+      securityAmount,
       status: input.status,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
       createdAt: serverTimestamp(),
@@ -730,22 +766,16 @@ export async function createSecurityDeposit(
   }
 }
 
-export async function recordSecurityDepositWithdrawal(
+export async function updateSecurityDepositStatus(
   id: string,
-  input: {
-    withdrawnAmount: number;
-    withdrawalDate: string;
-    status: SecurityDepositStatus;
-    remarks: string;
-  },
+  status: SecurityDepositStatus,
+  remarks: string,
 ): Promise<void> {
   const path = `securityDeposits/${id}`;
   try {
     await updateDoc(doc(db, 'securityDeposits', id), {
-      withdrawnAmount: toNonNegNumber(input.withdrawnAmount),
-      withdrawalDate: input.withdrawalDate,
-      status: input.status,
-      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+      status,
+      remarks: clampString(remarks, BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -755,26 +785,44 @@ export async function recordSecurityDepositWithdrawal(
 
 export async function updateSecurityDeposit(
   id: string,
-  input: Omit<SecurityDeposit, 'id' | 'ownerId'>,
+  input: Omit<SecurityDeposit, 'id' | 'ownerId' | 'securityAmount'>,
 ): Promise<void> {
   const path = `securityDeposits/${id}`;
-  const deposited = toNonNegNumber(input.depositedAmount);
-  const withdrawn = Math.min(deposited, toNonNegNumber(input.withdrawnAmount));
+  const totalBillValue = toNonNegNumber(input.totalBillValue);
+  const securityAmount = calculateSecurityAmount(totalBillValue);
+  if (
+    !isValidOptionalDateStr(input.commencementDate) ||
+    !isValidOptionalDateStr(input.completionDate) ||
+    !isValidOptionalDateStr(input.cbDate)
+  ) {
+    throw new Error('Dates must use YYYY-MM-DD format.');
+  }
   try {
     await updateDoc(doc(db, 'securityDeposits', id), {
       workOrderId: input.workOrderId,
       workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.SecurityDeposit.workOrderNo.maxLength),
       poId: input.poId,
       poNumber: clampString(input.poNumber, BLUEPRINT_LIMITS.SecurityDeposit.poNumber.maxLength),
-      instrumentNo: clampString(input.instrumentNo, BLUEPRINT_LIMITS.SecurityDeposit.instrumentNo.maxLength),
-      depositType: input.depositType,
-      depositedAmount: deposited,
-      depositDate: input.depositDate,
-      withdrawnAmount: withdrawn,
-      withdrawalDate: input.withdrawalDate,
-      maturityDate: input.maturityDate,
+      subDivisionName: clampString(
+        input.subDivisionName,
+        BLUEPRINT_LIMITS.SecurityDeposit.subDivisionName.maxLength,
+      ),
+      commencementDate: input.commencementDate,
+      completionDate: input.completionDate,
+      cbNo: clampString(input.cbNo, BLUEPRINT_LIMITS.SecurityDeposit.cbNo.maxLength),
+      cbDate: input.cbDate,
+      mbPageNo: clampString(input.mbPageNo, BLUEPRINT_LIMITS.SecurityDeposit.mbPageNo.maxLength),
+      totalBillValue,
+      securityAmount,
       status: input.status,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+      instrumentNo: deleteField(),
+      depositType: deleteField(),
+      depositedAmount: deleteField(),
+      depositDate: deleteField(),
+      withdrawnAmount: deleteField(),
+      withdrawalDate: deleteField(),
+      maturityDate: deleteField(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1388,11 +1436,164 @@ export async function deleteLoan(id: string): Promise<void> {
 }
 
 // -----------------------------------------------------------------------------
-// Firm Official Document Operations
+// Firm Official Document Operations (with Cloud Chunk Sync + IndexedDB Cache)
 // -----------------------------------------------------------------------------
+async function deleteChunkDocs(docId: string, uid: string, chunkIds?: string[]): Promise<void> {
+  let idsToDelete = chunkIds;
+  if (!idsToDelete) {
+    const q = query(
+      collection(db, 'firmDocuments', docId, 'fileChunks'),
+      where('ownerId', '==', uid),
+      limit(BLUEPRINT_LIMITS.FirmDocument.maxChunks),
+    );
+    const snap = await getDocs(q);
+    idsToDelete = snap.docs.map((d) => d.id);
+  }
+  const BATCH_DELETE_LIMIT = 40;
+  for (let i = 0; i < idsToDelete.length; i += BATCH_DELETE_LIMIT) {
+    const batch = writeBatch(db);
+    for (const chunkId of idsToDelete.slice(i, i + BATCH_DELETE_LIMIT)) {
+      batch.delete(doc(db, 'firmDocuments', docId, 'fileChunks', chunkId));
+    }
+    await batch.commit();
+  }
+}
+
+async function uploadDocumentChunks(
+  uid: string,
+  docId: string,
+  blob: Blob,
+): Promise<{ chunkCount: number; newChunkIds: string[]; previousChunkIds: string[] }> {
+  if (blob.size > BLUEPRINT_LIMITS.FirmDocument.maxFileBytes) {
+    throw new Error('File size must be 25 MB or less.');
+  }
+  const base64Chunks = await blobToBase64Chunks(blob, BLUEPRINT_LIMITS.FirmDocument.chunkRawBytes);
+  if (base64Chunks.length > BLUEPRINT_LIMITS.FirmDocument.maxChunks) {
+    throw new Error('File exceeds maximum allowed cloud chunks.');
+  }
+
+  // Record existing chunk IDs first so we can remove them only after new chunks succeed
+  const existingSnap = await getDocs(
+    query(
+      collection(db, 'firmDocuments', docId, 'fileChunks'),
+      where('ownerId', '==', uid),
+      limit(BLUEPRINT_LIMITS.FirmDocument.maxChunks),
+    ),
+  );
+  const previousChunkIds = existingSnap.docs.map((d) => d.id);
+
+  const uploadNonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const newChunkIds: string[] = [];
+  const CHUNKS_PER_BATCH = 8; // Keeps each batch well below Firestore's 10 MiB RPC limit
+
+  try {
+    for (let i = 0; i < base64Chunks.length; i += CHUNKS_PER_BATCH) {
+      const batch = writeBatch(db);
+      const slice = base64Chunks.slice(i, i + CHUNKS_PER_BATCH);
+      slice.forEach((chunkData, offset) => {
+        const chunkIndex = i + offset;
+        const chunkId = `c_${uploadNonce}_${String(chunkIndex).padStart(3, '0')}`;
+        newChunkIds.push(chunkId);
+        batch.set(doc(db, 'firmDocuments', docId, 'fileChunks', chunkId), {
+          ownerId: uid,
+          docId,
+          chunkIndex,
+          data: chunkData,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    }
+    return { chunkCount: base64Chunks.length, newChunkIds, previousChunkIds };
+  } catch (err) {
+    // Clean up partially written new chunks on failure
+    if (newChunkIds.length > 0) {
+      try {
+        await deleteChunkDocs(docId, uid, newChunkIds);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+    throw err;
+  }
+}
+
+export async function downloadDocumentFromCloud(
+  uid: string,
+  docItem: Pick<FirmDocument, 'id' | 'fileName' | 'fileType'>,
+): Promise<{ fileName: string; fileType: string; blob: Blob } | null> {
+  const path = `firmDocuments/${docItem.id}/fileChunks`;
+  try {
+    const q = query(
+      collection(db, 'firmDocuments', docItem.id, 'fileChunks'),
+      where('ownerId', '==', uid),
+      limit(BLUEPRINT_LIMITS.FirmDocument.maxChunks),
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) {
+      return null;
+    }
+    const sorted = snap.docs
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          chunkIndex: Number(data.chunkIndex ?? 0),
+          data: String(data.data ?? ''),
+        };
+      })
+      .filter((c) => c.data.length > 0)
+      .sort((a, b) => a.chunkIndex - b.chunkIndex);
+
+    if (sorted.length === 0) {
+      return null;
+    }
+
+    const blob = base64ChunksToBlob(
+      sorted.map((c) => c.data),
+      docItem.fileType || 'application/octet-stream',
+    );
+    await saveDocumentBlob(
+      docItem.id,
+      blob,
+      docItem.fileName,
+      docItem.fileType || 'application/octet-stream',
+    );
+    return {
+      fileName: docItem.fileName,
+      fileType: docItem.fileType || 'application/octet-stream',
+      blob,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function syncLocalDocumentToCloud(
+  uid: string,
+  docId: string,
+  blob: Blob,
+): Promise<number> {
+  const path = `firmDocuments/${docId}`;
+  try {
+    const { chunkCount, previousChunkIds } = await uploadDocumentChunks(uid, docId, blob);
+    await updateDoc(doc(db, 'firmDocuments', docId), {
+      hasCloudFile: true,
+      chunkCount,
+      updatedAt: serverTimestamp(),
+    });
+    if (previousChunkIds.length > 0) {
+      await deleteChunkDocs(docId, uid, previousChunkIds);
+    }
+    return chunkCount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function createFirmDocument(
   uid: string,
-  input: Omit<FirmDocument, 'id' | 'ownerId'>,
+  input: Omit<FirmDocument, 'id' | 'ownerId' | 'hasCloudFile' | 'chunkCount'>,
   file?: File | null,
 ): Promise<string> {
   const normalizedType = clampString(
@@ -1412,6 +1613,8 @@ export async function createFirmDocument(
   if (file) {
     await saveDocumentFile(id, file);
   }
+
+  let createdParent = false;
   try {
     await setDoc(doc(db, 'firmDocuments', id), {
       ownerId: uid,
@@ -1434,12 +1637,31 @@ export async function createFirmDocument(
       ),
       fileSize: toNonNegNumber(file ? file.size : input.fileSize),
       hasLocalFile: Boolean(file || input.hasLocalFile),
+      hasCloudFile: false,
+      chunkCount: 0,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.FirmDocument.remarks.maxLength),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    createdParent = true;
+
+    if (file) {
+      const { chunkCount } = await uploadDocumentChunks(uid, id, file);
+      await updateDoc(doc(db, 'firmDocuments', id), {
+        hasCloudFile: true,
+        chunkCount,
+        updatedAt: serverTimestamp(),
+      });
+    }
     return id;
   } catch (error) {
+    if (createdParent) {
+      try {
+        await deleteDoc(doc(db, 'firmDocuments', id));
+      } catch {
+        // Ignore rollback failure
+      }
+    }
     if (file) {
       await deleteDocumentFile(id);
     }
@@ -1448,6 +1670,7 @@ export async function createFirmDocument(
 }
 
 export async function updateFirmDocument(
+  uid: string,
   id: string,
   input: Omit<FirmDocument, 'id' | 'ownerId'>,
   file?: File | null,
@@ -1465,10 +1688,29 @@ export async function updateFirmDocument(
     throw new Error('Issue Date and Expiry Date must use YYYY-MM-DD format.');
   }
   const path = `firmDocuments/${id}`;
-  if (file) {
-    await saveDocumentFile(id, file);
-  }
+
   try {
+    let hasCloudFile = Boolean(input.hasCloudFile);
+    let chunkCount = Number(input.chunkCount ?? 0);
+    let previousChunkIds: string[] = [];
+
+    if (file) {
+      await saveDocumentFile(id, file);
+      const uploaded = await uploadDocumentChunks(uid, id, file);
+      hasCloudFile = true;
+      chunkCount = uploaded.chunkCount;
+      previousChunkIds = uploaded.previousChunkIds;
+    } else if (!hasCloudFile) {
+      // If editing a pre-cloud-sync doc on the original browser, migrate its local file to cloud now
+      const localRec = await getDocumentFile(id);
+      if (localRec) {
+        const uploaded = await uploadDocumentChunks(uid, id, localRec.blob);
+        hasCloudFile = true;
+        chunkCount = uploaded.chunkCount;
+        previousChunkIds = uploaded.previousChunkIds;
+      }
+    }
+
     await updateDoc(doc(db, 'firmDocuments', id), {
       documentType: normalizedType,
       documentTitle: clampString(input.documentTitle, BLUEPRINT_LIMITS.FirmDocument.documentTitle.maxLength),
@@ -1489,17 +1731,24 @@ export async function updateFirmDocument(
       ),
       fileSize: toNonNegNumber(file ? file.size : input.fileSize),
       hasLocalFile: Boolean(file || input.hasLocalFile),
+      hasCloudFile,
+      chunkCount,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.FirmDocument.remarks.maxLength),
       updatedAt: serverTimestamp(),
     });
+
+    if (previousChunkIds.length > 0) {
+      await deleteChunkDocs(id, uid, previousChunkIds);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-export async function deleteFirmDocument(id: string): Promise<void> {
+export async function deleteFirmDocument(uid: string, id: string): Promise<void> {
   const path = `firmDocuments/${id}`;
   try {
+    await deleteChunkDocs(id, uid);
     await deleteDoc(doc(db, 'firmDocuments', id));
     await deleteDocumentFile(id);
   } catch (error) {
@@ -1892,15 +2141,16 @@ export async function seedSampleOperationsData(uid: string, workspaceExists: boo
       workOrderNo: 'WO-2026-101',
       poId: po1Id,
       poNumber: 'PO-2026-4412',
-      instrumentNo: 'SD-FDR-33104',
-      depositType: 'FDR',
-      depositedAmount: 145000,
-      depositDate: '2026-09-10',
-      withdrawnAmount: 50000,
-      withdrawalDate: '2026-12-08',
-      maturityDate: '2027-08-31',
-      status: 'Partially Withdrawn',
-      remarks: 'Partial SD release approved after civil plinth inspection.',
+      subDivisionName: '33/11 KV Central Sub-Division',
+      commencementDate: '2026-09-10',
+      completionDate: '2026-12-05',
+      cbNo: 'CB-1104/26',
+      cbDate: '2026-12-08',
+      mbPageNo: 'MB-14 / Pg 42-48',
+      totalBillValue: 1450000,
+      securityAmount: 145000,
+      status: 'Held',
+      remarks: '10% Security Money retained against final substation feeder bill.',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1911,15 +2161,16 @@ export async function seedSampleOperationsData(uid: string, workspaceExists: boo
       workOrderNo: 'WO-2026-108',
       poId: po2Id,
       poNumber: 'PO-2026-4509',
-      instrumentNo: 'SD-BG-88219',
-      depositType: 'Bank Guarantee',
-      depositedAmount: 92000,
-      depositDate: '2026-10-22',
-      withdrawnAmount: 0,
-      withdrawalDate: '',
-      maturityDate: '2027-07-30',
+      subDivisionName: 'North Industrial Electrical Sub-Division',
+      commencementDate: '2026-10-22',
+      completionDate: '2026-12-12',
+      cbNo: 'CB-1189/26',
+      cbDate: '2026-12-14',
+      mbPageNo: 'MB-19 / Pg 11-16',
+      totalBillValue: 920004,
+      securityAmount: 92000,
       status: 'Held',
-      remarks: '10% performance security deposit against PO-2026-4509.',
+      remarks: '10% Security Money against HT line augmentation bill.',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

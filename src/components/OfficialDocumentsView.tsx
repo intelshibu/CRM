@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Cloud,
   Download,
   Eye,
   FileCheck2,
@@ -13,9 +14,12 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { auth } from '../lib/firebase';
 import {
   createFirmDocument,
   deleteFirmDocument,
+  downloadDocumentFromCloud,
+  syncLocalDocumentToCloud,
   updateFirmDocument,
 } from '../lib/firestoreService';
 import { getDocumentFile } from '../lib/documentStorage';
@@ -36,7 +40,7 @@ const REQUIRED_SLOTS = BLUEPRINT_LIMITS.FirmDocument.standardTypes.filter(
   (t) => t !== 'Other Official Document',
 );
 
-const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_FILE_BYTES = BLUEPRINT_LIMITS.FirmDocument.maxFileBytes; // 25 MB
 
 function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '—';
@@ -108,12 +112,44 @@ export function OfficialDocumentsView({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewMime, setPreviewMime] = useState<string>('');
   const [previewMissingFile, setPreviewMissingFile] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const syncedAttemptedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     return () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
+
+  // Automatically migrate any pre-existing local browser files to cloud chunks when opened on the originating browser
+  useEffect(() => {
+    if (!uid || !auth.currentUser?.emailVerified) return;
+    const pendingDocs = firmDocuments.filter(
+      (d) => !d.hasCloudFile && !syncedAttemptedRef.current.has(d.id),
+    );
+    if (pendingDocs.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const d of pendingDocs) {
+        if (cancelled) break;
+        syncedAttemptedRef.current.add(d.id);
+        try {
+          const localRec = await getDocumentFile(d.id);
+          if (localRec && !cancelled) {
+            await syncLocalDocumentToCloud(uid, d.id, localRec.blob);
+          }
+        } catch {
+          // Will retry on next reload or when user clicks Edit -> Save
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [uid, firmDocuments]);
 
   const docsByType = useMemo(() => {
     const map = new Map<string, FirmDocument[]>();
@@ -229,6 +265,7 @@ export function OfficialDocumentsView({
     try {
       if (editing) {
         await updateFirmDocument(
+          uid,
           editing.id,
           {
             documentType: form.documentType,
@@ -241,6 +278,8 @@ export function OfficialDocumentsView({
             fileType: editing.fileType,
             fileSize: editing.fileSize,
             hasLocalFile: editing.hasLocalFile,
+            hasCloudFile: editing.hasCloudFile,
+            chunkCount: editing.chunkCount,
             remarks: form.remarks,
           },
           selectedFile,
@@ -272,8 +311,19 @@ export function OfficialDocumentsView({
     }
   };
 
+  const resolveDocumentFile = async (
+    docItem: FirmDocument,
+  ): Promise<{ fileName: string; fileType: string; blob: Blob } | null> => {
+    const localRec = await getDocumentFile(docItem.id);
+    if (localRec) {
+      return localRec;
+    }
+    return downloadDocumentFromCloud(uid, docItem);
+  };
+
   const handlePreview = async (docItem: FirmDocument) => {
     setActionNotice(null);
+    setPreviewError(null);
     if (previewUrl) {
       URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
@@ -281,7 +331,7 @@ export function OfficialDocumentsView({
     setPreviewDoc(docItem);
     setPreviewMissingFile(false);
     try {
-      const fileRec = await getDocumentFile(docItem.id);
+      const fileRec = await resolveDocumentFile(docItem);
       if (!fileRec) {
         setPreviewMissingFile(true);
         return;
@@ -289,18 +339,22 @@ export function OfficialDocumentsView({
       const url = URL.createObjectURL(fileRec.blob);
       setPreviewUrl(url);
       setPreviewMime(fileRec.fileType || docItem.fileType);
-    } catch {
+    } catch (err) {
+      setPreviewError(
+        err instanceof Error ? err.message : 'Unable to load document file from cloud storage.',
+      );
       setPreviewMissingFile(true);
     }
   };
 
   const handleDownload = async (docItem: FirmDocument) => {
     setActionNotice(null);
+    setDownloadingId(docItem.id);
     try {
-      const fileRec = await getDocumentFile(docItem.id);
+      const fileRec = await resolveDocumentFile(docItem);
       if (!fileRec) {
         setActionNotice(
-          `"${docItem.fileName}" is stored on the device where it was uploaded. Click Edit on this row to attach or replace the file on this browser.`,
+          `"${docItem.fileName}" was uploaded before cloud file sync was enabled and is not in this browser yet. Click Edit on this row to attach or replace the file so it syncs to the cloud.`,
         );
         return;
       }
@@ -313,7 +367,9 @@ export function OfficialDocumentsView({
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
-      setActionNotice('Unable to read document file from browser storage.');
+      setActionNotice('Unable to retrieve document file from cloud storage. Please try again.');
+    } finally {
+      setDownloadingId(null);
     }
   };
 
@@ -324,6 +380,7 @@ export function OfficialDocumentsView({
     }
     setPreviewDoc(null);
     setPreviewMissingFile(false);
+    setPreviewError(null);
   };
 
   return (
@@ -563,8 +620,18 @@ export function OfficialDocumentsView({
                           <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           <span className="max-w-[200px] truncate">{docItem.fileName}</span>
                         </div>
-                        <div className="text-[11px] font-mono text-slate-500 pl-5">
-                          {formatFileSize(docItem.fileSize)}
+                        <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500 pl-5 mt-0.5">
+                          <span>{formatFileSize(docItem.fileSize)}</span>
+                          {docItem.hasCloudFile ? (
+                            <span className="inline-flex items-center gap-1 font-sans text-emerald-700 font-medium">
+                              <Cloud className="w-3 h-3" />
+                              Cloud Synced
+                            </span>
+                          ) : (
+                            <span className="font-sans text-amber-700 font-medium">
+                              Local Only — Re-attach to Sync
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -579,9 +646,10 @@ export function OfficialDocumentsView({
                           </button>
                           <button
                             type="button"
+                            disabled={downloadingId === docItem.id}
                             onClick={() => handleDownload(docItem)}
-                            className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
-                            title="Download file"
+                            className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 rounded cursor-pointer"
+                            title={downloadingId === docItem.id ? 'Downloading...' : 'Download file'}
                           >
                             <Download className="w-3.5 h-3.5" />
                           </button>
@@ -595,7 +663,7 @@ export function OfficialDocumentsView({
                           </button>
                           <button
                             type="button"
-                            onClick={() => deleteFirmDocument(docItem.id)}
+                            onClick={() => deleteFirmDocument(uid, docItem.id)}
                             className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
                             title="Delete document"
                           >
@@ -747,7 +815,7 @@ export function OfficialDocumentsView({
                     Current file: {editing.fileName} ({formatFileSize(editing.fileSize)})
                   </span>
                 ) : (
-                  'Accepted: PDF, PNG, JPG, WEBP up to 25 MB.'
+                  'Accepted: PDF, PNG, JPG, WEBP up to 25 MB. Synced to cloud for access across all browsers and devices.'
                 )}
               </div>
             </div>
@@ -778,7 +846,13 @@ export function OfficialDocumentsView({
               disabled={saving}
               className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
             >
-              {saving ? 'Saving...' : editing ? 'Save Changes' : 'Upload & Save Document'}
+              {saving
+                ? selectedFile
+                  ? 'Uploading to Cloud...'
+                  : 'Saving...'
+                : editing
+                  ? 'Save Changes'
+                  : 'Upload & Save Document'}
             </button>
           </div>
         </form>
@@ -803,10 +877,12 @@ export function OfficialDocumentsView({
           {previewMissingFile ? (
             <div className="p-6 bg-slate-50 border border-slate-200 rounded-md text-center space-y-2">
               <p className="text-sm font-medium text-slate-800">
-                File copy not found in this browser&apos;s local storage
+                {previewError ? 'Could not retrieve document file' : 'Cloud file copy not synced yet'}
               </p>
               <p className="text-xs text-slate-500">
-                Document metadata is synced via cloud, while the binary file is saved locally on the browser where it was uploaded. Click Edit below to attach or replace the file here.
+                {previewError
+                  ? previewError
+                  : 'This document was uploaded before cloud file sync was enabled, so its file only exists in the browser where it was originally uploaded. Click Attach / Replace File below to upload it to cloud storage, or open the original browser once to auto-sync it.'}
               </p>
             </div>
           ) : previewUrl ? (
@@ -831,7 +907,9 @@ export function OfficialDocumentsView({
               </div>
             )
           ) : (
-            <div className="py-12 text-center text-xs text-slate-500">Loading document preview...</div>
+            <div className="py-12 text-center text-xs text-slate-500">
+              Loading document preview{previewDoc?.hasCloudFile ? ' from cloud' : ''}...
+            </div>
           )}
 
           <div className="flex items-center justify-end gap-2 pt-2">

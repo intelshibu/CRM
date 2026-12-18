@@ -87,8 +87,9 @@ export function ReportsView({
     });
     const sds = securityDeposits.filter((sd) => {
       if (woFilter !== 'ALL' && sd.workOrderNo !== woFilter) return false;
-      if (fromDate && sd.depositDate < fromDate) return false;
-      if (toDate && sd.depositDate > toDate) return false;
+      const refDate = sd.cbDate || sd.commencementDate || sd.completionDate;
+      if (fromDate && (!refDate || refDate < fromDate)) return false;
+      if (toDate && (!refDate || refDate > toDate)) return false;
       return true;
     });
     const inv =
@@ -210,11 +211,13 @@ export function ReportsView({
     },
     {
       id: 'security-deposit',
-      title: 'Security Money Deposit & Withdrawal Report',
+      title: 'Security Money Deposit Report',
       description:
-        'Tracks Security Money Deposits linked to Work Orders and P.O. numbers with deposit types, dates of withdrawn, and balance held.',
+        'Tracks Work Orders, P.O. numbers, Sub-Division, Commencement/Completion dates, C.B. & MB details, Total Bill Value, and 10% rounded Security Amount.',
       summary: `${scoped.sds.length} Security Money Deposits · Held ${formatCurrency(
-        scoped.sds.reduce((s, e) => s + (e.depositedAmount - e.withdrawnAmount), 0),
+        scoped.sds
+          .filter((e) => e.status === 'Held')
+          .reduce((s, e) => s + e.securityAmount, 0),
         currency,
       )}`,
       onExportPdf: () => exportSecurityDepositsPdf(workspace, scoped.sds, filterSubtitle),

@@ -62,9 +62,10 @@ export const BLUEPRINT_LIMITS = {
   SecurityDeposit: {
     workOrderNo: { minLength: 0, maxLength: 64 },
     poNumber: { minLength: 0, maxLength: 64 },
-    instrumentNo: { minLength: 1, maxLength: 64 },
-    depositTypes: ['Bank Guarantee', 'FDR', 'Demand Draft', 'Bill Retention', 'Cash / NEFT'] as const,
-    statuses: ['Held', 'Partially Withdrawn', 'Withdrawn', 'Forfeited'] as const,
+    subDivisionName: { minLength: 0, maxLength: 160 },
+    cbNo: { minLength: 0, maxLength: 64 },
+    mbPageNo: { minLength: 0, maxLength: 64 },
+    statuses: ['Held', 'Released', 'Forfeited'] as const,
     remarks: { minLength: 0, maxLength: 300 },
   },
   ProjectExpense: {
@@ -119,6 +120,10 @@ export const BLUEPRINT_LIMITS = {
       'Other Official Document',
     ] as const,
     noExpiryTypes: ['PAN Card', 'GST Certificate', 'Turnover Certificate'] as const,
+    maxFileBytes: 25 * 1024 * 1024,
+    maxChunks: 60,
+    chunkRawBytes: 450000,
+    chunkBase64MaxLength: 650000,
   },
 } as const;
 
@@ -138,4 +143,9 @@ export function toNonNegNumber(val: number | string): number {
   const num = typeof val === 'number' ? val : Number(val);
   if (!Number.isFinite(num) || num < 0) return 0;
   return Math.round(num * 100) / 100;
+}
+
+export function calculateSecurityAmount(totalBillValue: number): number {
+  if (!Number.isFinite(totalBillValue) || totalBillValue <= 0) return 0;
+  return Math.round(totalBillValue * 0.1);
 }

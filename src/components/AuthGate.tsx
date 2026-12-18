@@ -85,8 +85,18 @@ export function AuthGate() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
-      <header className="border-b border-slate-200 bg-white px-6 py-3.5 flex items-center justify-between gap-8">
+    <div className="relative min-h-screen bg-slate-50 flex flex-col justify-between overflow-hidden">
+      <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden" aria-hidden="true">
+        <img
+          src="/src/assets/images/high_voltage_bg_1797580968896.jpg"
+          alt=""
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover opacity-[0.18] saturate-75"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-slate-50/70 via-slate-50/55 to-slate-50/80" />
+      </div>
+
+      <header className="relative z-10 border-b border-slate-200 bg-white/95 backdrop-blur-[2px] px-6 py-3.5 flex items-center justify-between gap-8">
         <div className="flex items-center gap-3 shrink-0">
           <img
             src="/assets/aistudio/logo_png_976eda32.png"
@@ -102,7 +112,7 @@ export function AuthGate() {
         </span>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-6 md:p-12">
+      <main className="relative z-10 flex-1 flex items-center justify-center p-6 md:p-12">
         <div className="max-w-5xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <section className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-8 flex flex-col justify-between space-y-8">
             <div className="space-y-4">
@@ -273,7 +283,7 @@ export function AuthGate() {
         </div>
       </main>
 
-      <footer className="px-6 py-4 border-t border-slate-200 bg-white text-xs text-slate-500 flex items-center justify-between">
+      <footer className="relative z-10 px-6 py-4 border-t border-slate-200 bg-white/95 backdrop-blur-[2px] text-xs text-slate-500 flex items-center justify-between">
         <span>Shiv Enterprise ERP — Financial & Operations Suite</span>
         <span>Cloud Sync Enabled</span>
       </footer>

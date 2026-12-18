@@ -230,59 +230,54 @@ export function exportSecurityDepositsPdf(
 ): void {
   const { doc, currency, startY } = createReportDoc({
     workspace,
-    reportTitle: 'Security Money Deposit & Withdrawal Report',
+    reportTitle: 'Security Money Deposit Register',
     subtitle: subtitle || `Total Security Money Deposit Entries: ${entries.length}`,
   });
 
-  const totalDep = entries.reduce((s, e) => s + e.depositedAmount, 0);
-  const totalWithdrawn = entries.reduce((s, e) => s + e.withdrawnAmount, 0);
-  const totalHeld = totalDep - totalWithdrawn;
+  const totalBill = entries.reduce((s, e) => s + e.totalBillValue, 0);
+  const totalSecurity = entries.reduce((s, e) => s + e.securityAmount, 0);
 
   autoTable(doc, {
     startY,
     head: [
       [
-        'Work Order No',
-        'P.O. Number',
-        'Instrument / Type',
-        'Deposit Date',
-        'Deposited',
-        'Date of Withdrawn',
-        'Withdrawn',
-        'Balance Held',
+        'Work Order / P.O.',
+        'Name of Sub-Division',
+        'Commencement / Completion',
+        'C.B No & Date',
+        'MB Page No',
+        'Total Bill Value',
+        '10% Security Amt',
         'Status',
       ],
     ],
     body: [
       ...entries.map((e) => [
-        e.workOrderNo || '-',
-        e.poNumber || '-',
-        `${e.instrumentNo} (${e.depositType})`,
-        e.depositDate,
-        formatPdfCurrency(e.depositedAmount, currency),
-        e.withdrawalDate || '-',
-        formatPdfCurrency(e.withdrawnAmount, currency),
-        formatPdfCurrency(e.depositedAmount - e.withdrawnAmount, currency),
+        `${e.workOrderNo || '-'} / ${e.poNumber || '-'}`,
+        e.subDivisionName || '-',
+        `${e.commencementDate || '-'} to ${e.completionDate || '-'}`,
+        `${e.cbNo || '-'} (${e.cbDate || '-'})`,
+        e.mbPageNo || '-',
+        formatPdfCurrency(e.totalBillValue, currency),
+        formatPdfCurrency(e.securityAmount, currency),
         e.status,
       ]),
       [
         'TOTAL',
+        `${entries.length} Entries`,
         '',
         '',
         '',
-        formatPdfCurrency(totalDep, currency),
-        '',
-        formatPdfCurrency(totalWithdrawn, currency),
-        formatPdfCurrency(totalHeld, currency),
+        formatPdfCurrency(totalBill, currency),
+        formatPdfCurrency(totalSecurity, currency),
         '',
       ],
     ],
     styles: { fontSize: 7.5, cellPadding: 4.5 },
     headStyles: { fillColor: [15, 23, 42], textColor: 255 },
     columnStyles: {
-      4: { halign: 'right' },
+      5: { halign: 'right' },
       6: { halign: 'right' },
-      7: { halign: 'right' },
     },
   });
 
@@ -686,9 +681,13 @@ export function exportExecutiveFinancialPdf(params: {
   const totalEmdDep = params.earnestMoney.reduce((s, e) => s + e.depositedAmount, 0);
   const totalEmdWithdrawn = params.earnestMoney.reduce((s, e) => s + e.withdrawnAmount, 0);
   const totalEmdHeld = totalEmdDep - totalEmdWithdrawn;
-  const totalSdDep = securityDeposits.reduce((s, e) => s + e.depositedAmount, 0);
-  const totalSdWithdrawn = securityDeposits.reduce((s, e) => s + e.withdrawnAmount, 0);
-  const totalSdHeld = totalSdDep - totalSdWithdrawn;
+  const totalSdTotal = securityDeposits.reduce((s, e) => s + e.securityAmount, 0);
+  const totalSdReleased = securityDeposits
+    .filter((e) => e.status === 'Released')
+    .reduce((s, e) => s + e.securityAmount, 0);
+  const totalSdHeld = securityDeposits
+    .filter((e) => e.status === 'Held')
+    .reduce((s, e) => s + e.securityAmount, 0);
   const totalInvValue = params.inventoryItems.reduce((s, i) => s + i.quantity * i.unitCost, 0);
   const lowStockCount = params.inventoryItems.filter((i) => i.quantity <= i.minThreshold).length;
   const totalLabourPaid = params.labourPayments.reduce((s, l) => s + l.netPaid, 0);
@@ -707,7 +706,7 @@ export function exportExecutiveFinancialPdf(params: {
       ['Active & Total Work Orders Contract Value', `${params.workOrders.length} Work Orders`, formatPdfCurrency(totalContract, currency)],
       ['Issued Purchase Orders (P.O.)', `${params.purchaseOrders.length} POs`, formatPdfCurrency(totalPo, currency)],
       ['Earnest Money Deposited / Held', `${params.earnestMoney.length} Instruments (Withdrawn: ${formatPdfCurrency(totalEmdWithdrawn, currency)})`, formatPdfCurrency(totalEmdHeld, currency)],
-      ['Security Money Deposit Deposited / Held', `${securityDeposits.length} Instruments (Withdrawn: ${formatPdfCurrency(totalSdWithdrawn, currency)})`, formatPdfCurrency(totalSdHeld, currency)],
+      ['Security Money Deposit Held', `${securityDeposits.length} Entries (Total: ${formatPdfCurrency(totalSdTotal, currency)} · Released: ${formatPdfCurrency(totalSdReleased, currency)})`, formatPdfCurrency(totalSdHeld, currency)],
       ['Site Inventory Valuation', `${params.inventoryItems.length} SKUs (${lowStockCount} Low Stock)`, formatPdfCurrency(totalInvValue, currency)],
       ['Total Labour Wages Paid', `${params.labourPayments.length} Disbursements`, formatPdfCurrency(totalLabourPaid, currency)],
       ['Project Expenses Logged', `${projectExpenses.length} Entries`, formatPdfCurrency(totalProjectExpenses, currency)],
@@ -794,19 +793,19 @@ export function exportExecutiveFinancialPdf(params: {
   doc.text('4. Security Money Deposit (Work Order & P.O. Linked)', 40, y);
   autoTable(doc, {
     startY: y + 8,
-    head: [['WO No', 'P.O. No', 'Instrument / Type', 'Deposited (Date)', 'Withdrawn (Date)', 'Held Balance', 'Status']],
+    head: [['WO / P.O.', 'Sub-Division', 'Start / End', 'C.B No (Date) / MB', 'Bill Value', '10% Security', 'Status']],
     body: securityDeposits.map((s) => [
-      s.workOrderNo || '-',
-      s.poNumber || '-',
-      `${s.instrumentNo} (${s.depositType})`,
-      `${formatPdfCurrency(s.depositedAmount, currency)} (${s.depositDate})`,
-      `${formatPdfCurrency(s.withdrawnAmount, currency)} (${s.withdrawalDate || '-'})`,
-      formatPdfCurrency(s.depositedAmount - s.withdrawnAmount, currency),
+      `${s.workOrderNo || '-'} / ${s.poNumber || '-'}`,
+      s.subDivisionName || '-',
+      `${s.commencementDate || '-'} / ${s.completionDate || '-'}`,
+      `${s.cbNo || '-'} (${s.cbDate || '-'}) / ${s.mbPageNo || '-'}`,
+      formatPdfCurrency(s.totalBillValue, currency),
+      formatPdfCurrency(s.securityAmount, currency),
       s.status,
     ]),
     styles: { fontSize: 7.5, cellPadding: 4 },
     headStyles: { fillColor: [30, 41, 59], textColor: 255 },
-    columnStyles: { 5: { halign: 'right' } },
+    columnStyles: { 4: { halign: 'right' }, 5: { halign: 'right' } },
   });
 
   y = getLastY(doc, y + 60);

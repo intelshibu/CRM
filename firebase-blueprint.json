@@ -620,7 +620,7 @@
     },
     "SecurityDeposit": {
       "title": "SecurityDeposit",
-      "description": "Security deposit money tracking linked to Work Order and/or P.O. Number with deposit and withdrawal dates.",
+      "description": "Security Money Deposit tracking linked to Work Order and/or P.O. Number with Sub-Division, C.B. & M.B. details, Total Bill Value, and rounded 10% Security Amount.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -651,42 +651,48 @@
           "minLength": 0,
           "maxLength": 64
         },
-        "instrumentNo": {
+        "subDivisionName": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "commencementDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "completionDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "cbNo": {
+          "type": "string",
+          "minLength": 0,
           "maxLength": 64
         },
-        "depositType": {
-          "type": "string",
-          "enum": ["Bank Guarantee", "FDR", "Demand Draft", "Bill Retention", "Cash / NEFT"]
-        },
-        "depositedAmount": {
-          "type": "number"
-        },
-        "depositDate": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-        },
-        "withdrawnAmount": {
-          "type": "number"
-        },
-        "withdrawalDate": {
+        "cbDate": {
           "type": "string",
           "minLength": 0,
           "maxLength": 10,
           "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
         },
-        "maturityDate": {
+        "mbPageNo": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 10,
-          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+          "maxLength": 64
+        },
+        "totalBillValue": {
+          "type": "number"
+        },
+        "securityAmount": {
+          "type": "number"
         },
         "status": {
           "type": "string",
-          "enum": ["Held", "Partially Withdrawn", "Withdrawn", "Forfeited"]
+          "enum": ["Held", "Released", "Forfeited"]
         },
         "remarks": {
           "type": "string",
@@ -708,13 +714,14 @@
         "workOrderNo",
         "poId",
         "poNumber",
-        "instrumentNo",
-        "depositType",
-        "depositedAmount",
-        "depositDate",
-        "withdrawnAmount",
-        "withdrawalDate",
-        "maturityDate",
+        "subDivisionName",
+        "commencementDate",
+        "completionDate",
+        "cbNo",
+        "cbDate",
+        "mbPageNo",
+        "totalBillValue",
+        "securityAmount",
         "status",
         "remarks",
         "createdAt",
@@ -952,6 +959,12 @@
         "hasLocalFile": {
           "type": "boolean"
         },
+        "hasCloudFile": {
+          "type": "boolean"
+        },
+        "chunkCount": {
+          "type": "number"
+        },
         "remarks": {
           "type": "string",
           "minLength": 0,
@@ -978,7 +991,52 @@
         "fileType",
         "fileSize",
         "hasLocalFile",
+        "hasCloudFile",
+        "chunkCount",
         "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FirmDocumentChunk": {
+      "title": "FirmDocumentChunk",
+      "description": "Chunked base64 file payload for an official firm document stored in cloud subcollection.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "docId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "number"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 650000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "docId",
+        "chunkIndex",
+        "data",
         "createdAt",
         "updatedAt"
       ]
@@ -1032,6 +1090,10 @@
     "/firmDocuments/{docId}": {
       "schema": { "$ref": "#/entities/FirmDocument" },
       "description": "Official firm certificates, licenses, and registration document metadata."
+    },
+    "/firmDocuments/{docId}/fileChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/FirmDocumentChunk" },
+      "description": "Chunked binary file data for official firm documents synced across browsers and devices."
     }
   }
 }

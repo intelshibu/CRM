@@ -107,21 +107,33 @@ function DashboardShell() {
     ops.loans.length > 0;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
-      <Sidebar
-        active={activeSection}
-        onSelect={setActiveSection}
-        user={user}
-        companyName={ops.workspace?.companyName || 'Shiv Enterprise ERP'}
-        lowStockCount={lowStockCount}
-        onSignOut={() => signOut(auth)}
-        mobileOpen={mobileNavOpen}
-        onCloseMobile={() => setMobileNavOpen(false)}
-      />
+    <div className="relative min-h-screen bg-slate-50 flex">
+      <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden" aria-hidden="true">
+        <img
+          src="/src/assets/images/high_voltage_bg_1797580968896.jpg"
+          alt=""
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover opacity-[0.14] saturate-75"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-slate-50/75 via-slate-50/60 to-slate-50/85" />
+      </div>
 
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="relative z-20 shrink-0">
+        <Sidebar
+          active={activeSection}
+          onSelect={setActiveSection}
+          user={user}
+          companyName={ops.workspace?.companyName || 'Shiv Enterprise ERP'}
+          lowStockCount={lowStockCount}
+          onSignOut={() => signOut(auth)}
+          mobileOpen={mobileNavOpen}
+          onCloseMobile={() => setMobileNavOpen(false)}
+        />
+      </div>
+
+      <div className="relative z-10 flex-1 min-w-0 flex flex-col">
         {/* Top Bar Contract: Breadcrumb on left, 1 primary action button on right */}
-        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-8">
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-[2px] border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-8">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"

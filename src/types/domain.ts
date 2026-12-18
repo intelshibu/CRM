@@ -3,8 +3,7 @@ export type CurrencyCode = 'INR' | 'USD' | 'EUR' | 'GBP';
 export type WorkOrderStatus = 'Active' | 'On Hold' | 'Completed' | 'Cancelled';
 export type PurchaseOrderStatus = 'Issued' | 'In Progress' | 'Fulfilled' | 'Cancelled';
 export type EarnestMoneyStatus = 'Held' | 'Partially Withdrawn' | 'Withdrawn' | 'Forfeited';
-export type SecurityDepositStatus = 'Held' | 'Partially Withdrawn' | 'Withdrawn' | 'Forfeited';
-export type SecurityDepositType = 'Bank Guarantee' | 'FDR' | 'Demand Draft' | 'Bill Retention' | 'Cash / NEFT';
+export type SecurityDepositStatus = 'Held' | 'Released' | 'Forfeited';
 export type PaymentMode = 'Bank Transfer' | 'UPI' | 'Cash' | 'Cheque';
 export type LoanPaymentMode = PaymentMode;
 export type LoanStatus = 'Pending' | 'Partially Paid' | 'Paid';
@@ -68,13 +67,14 @@ export interface SecurityDeposit {
   workOrderNo: string;
   poId: string;
   poNumber: string;
-  instrumentNo: string;
-  depositType: SecurityDepositType;
-  depositedAmount: number;
-  depositDate: string;
-  withdrawnAmount: number;
-  withdrawalDate: string;
-  maturityDate: string;
+  subDivisionName: string;
+  commencementDate: string;
+  completionDate: string;
+  cbNo: string;
+  cbDate: string;
+  mbPageNo: string;
+  totalBillValue: number;
+  securityAmount: number;
   status: SecurityDepositStatus;
   remarks: string;
 }
@@ -206,5 +206,7 @@ export interface FirmDocument {
   fileType: string;
   fileSize: number;
   hasLocalFile: boolean;
+  hasCloudFile: boolean;
+  chunkCount: number;
   remarks: string;
 }

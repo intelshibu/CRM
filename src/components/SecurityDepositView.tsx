@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ArrowDownLeft,
+  CheckCircle2,
   FileDown,
   FileSpreadsheet,
   Lock,
@@ -12,19 +12,18 @@ import {
 import {
   createSecurityDeposit,
   deleteSecurityDeposit,
-  recordSecurityDepositWithdrawal,
   updateSecurityDeposit,
+  updateSecurityDepositStatus,
 } from '../lib/firestoreService';
-import { formatCurrency, todayIsoDate } from '../lib/format';
+import { formatCurrency } from '../lib/format';
 import { exportSecurityDepositsExcel } from '../lib/excelExport';
 import { exportSecurityDepositsPdf } from '../lib/pdfExport';
-import { BLUEPRINT_LIMITS } from '../lib/validation';
+import { BLUEPRINT_LIMITS, calculateSecurityAmount } from '../lib/validation';
 import type {
   CurrencyCode,
   PurchaseOrder,
   SecurityDeposit,
   SecurityDepositStatus,
-  SecurityDepositType,
   WorkOrder,
   WorkspaceProfile,
 } from '../types/domain';
@@ -55,25 +54,18 @@ export function SecurityDepositView({
   const [form, setForm] = useState({
     workOrderId: '',
     poKey: '',
-    instrumentNo: '',
-    depositType: 'Bank Guarantee' as SecurityDepositType,
-    depositedAmount: '',
-    depositDate: todayIsoDate(),
-    withdrawnAmount: '0',
-    withdrawalDate: '',
-    maturityDate: '',
+    subDivisionName: '',
+    commencementDate: '',
+    completionDate: '',
+    cbNo: '',
+    cbDate: '',
+    mbPageNo: '',
+    totalBillValue: '',
+    status: 'Held' as SecurityDepositStatus,
     remarks: '',
   });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-
-  const [withdrawEntry, setWithdrawEntry] = useState<SecurityDeposit | null>(null);
-  const [withdrawForm, setWithdrawForm] = useState({
-    withdrawnAmount: '',
-    withdrawalDate: todayIsoDate(),
-    status: 'Withdrawn' as SecurityDepositStatus,
-    remarks: '',
-  });
 
   const poOptions = useMemo(() => {
     const opts: {
@@ -128,19 +120,32 @@ export function SecurityDepositView({
         return (
           e.workOrderNo.toLowerCase().includes(q) ||
           e.poNumber.toLowerCase().includes(q) ||
-          e.instrumentNo.toLowerCase().includes(q) ||
-          e.depositType.toLowerCase().includes(q) ||
+          e.subDivisionName.toLowerCase().includes(q) ||
+          e.cbNo.toLowerCase().includes(q) ||
+          e.mbPageNo.toLowerCase().includes(q) ||
           e.remarks.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => b.depositDate.localeCompare(a.depositDate));
+      .sort((a, b) =>
+        (b.cbDate || b.commencementDate || b.completionDate).localeCompare(
+          a.cbDate || a.commencementDate || a.completionDate,
+        ),
+      );
   }, [securityDeposits, search, statusFilter, woFilter]);
 
   const totals = useMemo(() => {
-    const deposited = filtered.reduce((s, e) => s + e.depositedAmount, 0);
-    const withdrawn = filtered.reduce((s, e) => s + e.withdrawnAmount, 0);
-    return { deposited, withdrawn, held: deposited - withdrawn };
+    const totalBill = filtered.reduce((s, e) => s + e.totalBillValue, 0);
+    const totalSecurity = filtered.reduce((s, e) => s + e.securityAmount, 0);
+    const heldSecurity = filtered
+      .filter((e) => e.status === 'Held')
+      .reduce((s, e) => s + e.securityAmount, 0);
+    return { totalBill, totalSecurity, heldSecurity };
   }, [filtered]);
+
+  const calculatedSecurityPreview = useMemo(
+    () => calculateSecurityAmount(Number(form.totalBillValue || 0)),
+    [form.totalBillValue],
+  );
 
   const openCreateModal = () => {
     const defaultWo = workOrders[0];
@@ -156,13 +161,14 @@ export function SecurityDepositView({
     setForm({
       workOrderId: defaultWo?.id ?? '',
       poKey: defaultPoKey,
-      instrumentNo: `SD-${new Date().getFullYear()}-${String(securityDeposits.length + 201)}`,
-      depositType: 'Bank Guarantee',
-      depositedAmount: '',
-      depositDate: todayIsoDate(),
-      withdrawnAmount: '0',
-      withdrawalDate: '',
-      maturityDate: '',
+      subDivisionName: '',
+      commencementDate: '',
+      completionDate: '',
+      cbNo: '',
+      cbDate: '',
+      mbPageNo: '',
+      totalBillValue: '',
+      status: 'Held',
       remarks: '',
     });
     setFormError(null);
@@ -183,13 +189,14 @@ export function SecurityDepositView({
     setForm({
       workOrderId: entry.workOrderId,
       poKey: resolvedKey,
-      instrumentNo: entry.instrumentNo,
-      depositType: entry.depositType,
-      depositedAmount: String(entry.depositedAmount),
-      depositDate: entry.depositDate,
-      withdrawnAmount: String(entry.withdrawnAmount),
-      withdrawalDate: entry.withdrawalDate,
-      maturityDate: entry.maturityDate,
+      subDivisionName: entry.subDivisionName,
+      commencementDate: entry.commencementDate,
+      completionDate: entry.completionDate,
+      cbNo: entry.cbNo,
+      cbDate: entry.cbDate,
+      mbPageNo: entry.mbPageNo,
+      totalBillValue: String(entry.totalBillValue),
+      status: entry.status,
       remarks: entry.remarks,
     });
     setFormError(null);
@@ -202,25 +209,20 @@ export function SecurityDepositView({
 
     const wo = workOrders.find((w) => w.id === form.workOrderId);
     const selectedPo = poOptions.find((o) => o.key === form.poKey);
-    const fallbackPoNumber = selectedPo?.poNumber ?? (editingEntry && !form.poKey ? '' : editingEntry?.poNumber ?? '');
+    const fallbackPoNumber =
+      selectedPo?.poNumber ?? (editingEntry && !form.poKey ? '' : editingEntry?.poNumber ?? '');
     if (!wo && !selectedPo) {
-      setFormError('Select at least one Work Order or Purchase Order (P.O.) to link this Security Money Deposit.');
+      setFormError(
+        'Select at least one Work Order or Purchase Order (P.O.) to link this Security Money Deposit.',
+      );
       return;
     }
 
-    const dep = Number(form.depositedAmount || 0);
-    const wth = Number(form.withdrawnAmount || 0);
-    if (wth > dep) {
-      setFormError('Withdrawn amount cannot exceed deposited amount.');
+    const totalBillValue = Number(form.totalBillValue || 0);
+    if (!Number.isFinite(totalBillValue) || totalBillValue <= 0) {
+      setFormError('Enter a valid Total Bill Value of Work greater than 0.');
       return;
     }
-    if (wth > 0 && !form.withdrawalDate) {
-      setFormError('Please enter the Date of Withdrawn for the withdrawn amount.');
-      return;
-    }
-
-    const derivedStatus: SecurityDepositStatus =
-      wth === 0 ? 'Held' : wth >= dep ? 'Withdrawn' : 'Partially Withdrawn';
 
     setSaving(true);
     try {
@@ -229,14 +231,14 @@ export function SecurityDepositView({
         workOrderNo: wo?.workOrderNo ?? selectedPo?.workOrderNo ?? '',
         poId: selectedPo?.poId ?? '',
         poNumber: fallbackPoNumber,
-        instrumentNo: form.instrumentNo,
-        depositType: form.depositType,
-        depositedAmount: dep,
-        depositDate: form.depositDate,
-        withdrawnAmount: wth,
-        withdrawalDate: form.withdrawalDate,
-        maturityDate: form.maturityDate,
-        status: derivedStatus,
+        subDivisionName: form.subDivisionName,
+        commencementDate: form.commencementDate,
+        completionDate: form.completionDate,
+        cbNo: form.cbNo,
+        cbDate: form.cbDate,
+        mbPageNo: form.mbPageNo,
+        totalBillValue,
+        status: form.status,
         remarks: form.remarks,
       };
       if (editingEntry) {
@@ -246,57 +248,9 @@ export function SecurityDepositView({
       }
       setModalOpen(false);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save Security Money Deposit record.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const openWithdrawModal = (entry: SecurityDeposit) => {
-    setWithdrawEntry(entry);
-    setWithdrawForm({
-      withdrawnAmount: String(entry.depositedAmount),
-      withdrawalDate: todayIsoDate(),
-      status: 'Withdrawn',
-      remarks: entry.remarks,
-    });
-    setFormError(null);
-  };
-
-  const handleWithdrawSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!withdrawEntry) return;
-    setFormError(null);
-    const amt = Number(withdrawForm.withdrawnAmount || 0);
-    if (amt > withdrawEntry.depositedAmount) {
-      setFormError('Total withdrawn amount cannot exceed deposited amount.');
-      return;
-    }
-    if (!withdrawForm.withdrawalDate) {
-      setFormError('Date of Withdrawn is required.');
-      return;
-    }
-
-    const nextStatus: SecurityDepositStatus =
-      withdrawForm.status === 'Forfeited'
-        ? 'Forfeited'
-        : amt >= withdrawEntry.depositedAmount
-        ? 'Withdrawn'
-        : amt > 0
-        ? 'Partially Withdrawn'
-        : 'Held';
-
-    setSaving(true);
-    try {
-      await recordSecurityDepositWithdrawal(withdrawEntry.id, {
-        withdrawnAmount: amt,
-        withdrawalDate: withdrawForm.withdrawalDate,
-        status: nextStatus,
-        remarks: withdrawForm.remarks,
-      });
-      setWithdrawEntry(null);
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to record Security Money Deposit withdrawal.');
+      setFormError(
+        err instanceof Error ? err.message : 'Failed to save Security Money Deposit record.',
+      );
     } finally {
       setSaving(false);
     }
@@ -307,21 +261,21 @@ export function SecurityDepositView({
       {/* Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs text-slate-500">Total Security Money Deposited</div>
+          <div className="text-xs text-slate-500">Total Bill Value of Work</div>
           <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {formatCurrency(totals.deposited, currency)}
+            {formatCurrency(totals.totalBill, currency)}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs text-slate-500">Total Security Money Withdrawn</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
-            {formatCurrency(totals.withdrawn, currency)}
-          </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs text-slate-500">Remaining Security Money Held</div>
+          <div className="text-xs text-slate-500">Total 10% Security Amount</div>
           <div className="text-xl font-bold font-mono tabular-nums text-blue-700 mt-1">
-            {formatCurrency(totals.held, currency)}
+            {formatCurrency(totals.totalSecurity, currency)}
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">Security Money Currently Held</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
+            {formatCurrency(totals.heldSecurity, currency)}
           </div>
         </div>
       </div>
@@ -335,8 +289,8 @@ export function SecurityDepositView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search WO No, P.O. No, BG/FDR..."
-              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-60"
+              placeholder="Search WO, P.O., Sub-Division, C.B, MB..."
+              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-64"
             />
           </div>
 
@@ -407,12 +361,12 @@ export function SecurityDepositView({
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
                 <th className="py-3 px-4 whitespace-nowrap">Work Order & P.O.</th>
-                <th className="py-3 px-4">Instrument & Type</th>
-                <th className="py-3 px-4 whitespace-nowrap">Deposit Date</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Deposited</th>
-                <th className="py-3 px-4 whitespace-nowrap">Date of Withdrawn</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Withdrawn</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Balance Held</th>
+                <th className="py-3 px-4">Name of Sub-Division</th>
+                <th className="py-3 px-4 whitespace-nowrap">Commencement / Completion</th>
+                <th className="py-3 px-4 whitespace-nowrap">C.B No & Date</th>
+                <th className="py-3 px-4 whitespace-nowrap">MB Page No</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Total Bill Value</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">10% Security Amt</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
               </tr>
@@ -428,10 +382,9 @@ export function SecurityDepositView({
                 </tr>
               ) : (
                 filtered.map((entry) => {
-                  const balance = entry.depositedAmount - entry.withdrawnAmount;
-                  const isTerminal = entry.status === 'Withdrawn' || entry.status === 'Forfeited';
+                  const isTerminal = entry.status === 'Released' || entry.status === 'Forfeited';
                   return (
-                    <tr key={entry.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr key={entry.id} className="hover:bg-slate-50/70 transition-colors align-top">
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="font-mono text-xs font-semibold text-blue-700">
                           {entry.workOrderNo || '—'}
@@ -441,36 +394,37 @@ export function SecurityDepositView({
                         </div>
                       </td>
                       <td className="py-3 px-4">
-                        <div className="font-mono text-xs font-medium text-slate-900">
-                          {entry.instrumentNo}
+                        <div className="text-sm font-medium text-slate-900">
+                          {entry.subDivisionName || '—'}
                         </div>
-                        <div className="text-xs text-slate-500">
-                          {entry.depositType}
-                          {entry.maturityDate ? ` · Maturity ${entry.maturityDate}` : ''}
-                        </div>
+                        {entry.remarks && (
+                          <div className="text-xs text-slate-500 mt-0.5 max-w-xs truncate">
+                            {entry.remarks}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
-                        {entry.depositDate}
+                        <div>Start: {entry.commencementDate || '—'}</div>
+                        <div className="text-slate-500">End: {entry.completionDate || '—'}</div>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs whitespace-nowrap">
+                        <div className="font-medium text-slate-900">{entry.cbNo || '—'}</div>
+                        <div className="text-slate-500 tabular-nums">{entry.cbDate || '—'}</div>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
+                        {entry.mbPageNo || '—'}
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                        {formatCurrency(entry.depositedAmount, currency)}
+                        {formatCurrency(entry.totalBillValue, currency)}
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
-                        {entry.withdrawalDate || '—'}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-medium whitespace-nowrap">
-                        {formatCurrency(entry.withdrawnAmount, currency)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                        {formatCurrency(balance, currency)}
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-blue-700 whitespace-nowrap">
+                        {formatCurrency(entry.securityAmount, currency)}
                       </td>
                       <td className="py-3 px-4 text-xs whitespace-nowrap">
                         <span
                           className={`inline-flex items-center gap-1 font-medium ${
-                            entry.status === 'Withdrawn'
+                            entry.status === 'Released'
                               ? 'text-emerald-700'
-                              : entry.status === 'Partially Withdrawn'
-                              ? 'text-blue-700'
                               : entry.status === 'Held'
                               ? 'text-amber-700'
                               : 'text-red-700'
@@ -486,11 +440,14 @@ export function SecurityDepositView({
                             <>
                               <button
                                 type="button"
-                                onClick={() => openWithdrawModal(entry)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                                onClick={() =>
+                                  updateSecurityDepositStatus(entry.id, 'Released', entry.remarks)
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                                title="Mark Security Money Released"
                               >
-                                <ArrowDownLeft className="w-3.5 h-3.5" />
-                                <span>Withdraw</span>
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Release</span>
                               </button>
                               <button
                                 type="button"
@@ -527,10 +484,10 @@ export function SecurityDepositView({
         onClose={() => setModalOpen(false)}
         title={
           editingEntry
-            ? `Edit Security Money Deposit — ${editingEntry.instrumentNo}`
+            ? `Edit Security Money Deposit — ${editingEntry.workOrderNo || editingEntry.poNumber}`
             : 'Record Security Money Deposit'
         }
-        subtitle="Link to a Work Order and/or Purchase Order (P.O.) with deposit and withdrawal dates."
+        subtitle="Record bill value, auto-calculated 10% rounded security money, Sub-Division, C.B., and M.B. details."
       >
         <form onSubmit={handleSave} className="space-y-4">
           {formError && (
@@ -592,112 +549,138 @@ export function SecurityDepositView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Name of Sub-Division *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={BLUEPRINT_LIMITS.SecurityDeposit.subDivisionName.maxLength}
+              value={form.subDivisionName}
+              onChange={(e) => setForm({ ...form, subDivisionName: e.target.value })}
+              placeholder="e.g., 33/11 KV Electrical Sub-Division"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Instrument / Ref No *
+                Date of Commencement
               </label>
               <input
-                type="text"
-                required
-                maxLength={BLUEPRINT_LIMITS.SecurityDeposit.instrumentNo.maxLength}
-                value={form.instrumentNo}
-                onChange={(e) => setForm({ ...form, instrumentNo: e.target.value })}
+                type="date"
+                value={form.commencementDate}
+                onChange={(e) => setForm({ ...form, commencementDate: e.target.value })}
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Deposit Type *</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Date of Completion
+              </label>
+              <input
+                type="date"
+                value={form.completionDate}
+                onChange={(e) => setForm({ ...form, completionDate: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">C.B No</label>
+              <input
+                type="text"
+                maxLength={BLUEPRINT_LIMITS.SecurityDeposit.cbNo.maxLength}
+                value={form.cbNo}
+                onChange={(e) => setForm({ ...form, cbNo: e.target.value })}
+                placeholder="e.g., CB-1104/26"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">CB Date</label>
+              <input
+                type="date"
+                value={form.cbDate}
+                onChange={(e) => setForm({ ...form, cbDate: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">MB Page No</label>
+              <input
+                type="text"
+                maxLength={BLUEPRINT_LIMITS.SecurityDeposit.mbPageNo.maxLength}
+                value={form.mbPageNo}
+                onChange={(e) => setForm({ ...form, mbPageNo: e.target.value })}
+                placeholder="e.g., MB-14 / Pg 42"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Total Bill Value of Work *
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                required
+                value={form.totalBillValue}
+                onChange={(e) => setForm({ ...form, totalBillValue: e.target.value })}
+                placeholder="Enter total bill value"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                10% Security Amount (Round Off)
+              </label>
+              <div className="w-full px-3 py-2 text-sm font-mono font-bold tabular-nums bg-slate-50 border border-slate-200 rounded-md text-blue-700">
+                {formatCurrency(calculatedSecurityPreview, currency)}
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Auto-calculated at 10% of Total Bill Value (rounded off).
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
               <select
-                value={form.depositType}
+                value={form.status}
                 onChange={(e) =>
-                  setForm({ ...form, depositType: e.target.value as SecurityDepositType })
+                  setForm({ ...form, status: e.target.value as SecurityDepositStatus })
                 }
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                {BLUEPRINT_LIMITS.SecurityDeposit.depositTypes.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
+                {BLUEPRINT_LIMITS.SecurityDeposit.statuses.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
                   </option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Deposit Date *</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Remarks</label>
               <input
-                type="date"
-                required
-                value={form.depositDate}
-                onChange={(e) => setForm({ ...form, depositDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                type="text"
+                maxLength={BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength}
+                value={form.remarks}
+                onChange={(e) => setForm({ ...form, remarks: e.target.value })}
+                placeholder="Optional note or bill reference"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
               />
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Deposited Amount *
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                value={form.depositedAmount}
-                onChange={(e) => setForm({ ...form, depositedAmount: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Maturity / DLP Date
-              </label>
-              <input
-                type="date"
-                value={form.maturityDate}
-                onChange={(e) => setForm({ ...form, maturityDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Withdrawn Amount
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={form.withdrawnAmount}
-                onChange={(e) => setForm({ ...form, withdrawnAmount: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Date of Withdrawn
-              </label>
-              <input
-                type="date"
-                value={form.withdrawalDate}
-                onChange={(e) => setForm({ ...form, withdrawalDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Remarks</label>
-            <textarea
-              rows={2}
-              maxLength={BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength}
-              value={form.remarks}
-              onChange={(e) => setForm({ ...form, remarks: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-            />
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-2">
@@ -714,83 +697,6 @@ export function SecurityDepositView({
               className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
             >
               {saving ? 'Saving...' : editingEntry ? 'Save Changes' : 'Save Security Money Deposit'}
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Withdraw Security Money Deposit Modal */}
-      <Modal
-        open={Boolean(withdrawEntry)}
-        onClose={() => setWithdrawEntry(null)}
-        title={`Record Security Money Deposit Withdrawal — ${withdrawEntry?.instrumentNo ?? ''}`}
-        subtitle={`WO: ${withdrawEntry?.workOrderNo || '—'} · P.O.: ${
-          withdrawEntry?.poNumber || '—'
-        } · Deposited ${
-          withdrawEntry ? formatCurrency(withdrawEntry.depositedAmount, currency) : ''
-        }`}
-      >
-        <form onSubmit={handleWithdrawSubmit} className="space-y-4">
-          {formError && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
-              {formError}
-            </div>
-          )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Cumulative Withdrawn Amount *
-              </label>
-              <input
-                type="number"
-                min="0"
-                max={withdrawEntry?.depositedAmount}
-                step="0.01"
-                required
-                value={withdrawForm.withdrawnAmount}
-                onChange={(e) => setWithdrawForm({ ...withdrawForm, withdrawnAmount: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Date of Withdrawn *
-              </label>
-              <input
-                type="date"
-                required
-                value={withdrawForm.withdrawalDate}
-                onChange={(e) => setWithdrawForm({ ...withdrawForm, withdrawalDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Remarks</label>
-            <textarea
-              rows={2}
-              maxLength={BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength}
-              value={withdrawForm.remarks}
-              onChange={(e) => setWithdrawForm({ ...withdrawForm, remarks: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setWithdrawEntry(null)}
-              className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
-            >
-              {saving ? 'Updating...' : 'Confirm Withdrawal'}
             </button>
           </div>
         </form>
