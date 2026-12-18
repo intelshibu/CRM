@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth';
 import {
   ArrowRight,
@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
+import { consumeAutoLogoutNotice, recordSessionActivity } from '../lib/sessionTimeout';
 
 function formatAuthError(err: unknown): string {
   const code =
@@ -44,6 +45,13 @@ export function AuthGate() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    const autoLogoutMsg = consumeAutoLogoutNotice();
+    if (autoLogoutMsg) {
+      setNotice(autoLogoutMsg);
+    }
+  }, []);
+
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -57,6 +65,7 @@ export function AuthGate() {
 
     setSigningIn(true);
     try {
+      recordSessionActivity();
       await signInWithEmailAndPassword(auth, trimmedEmail, password);
     } catch (err) {
       setError(formatAuthError(err));

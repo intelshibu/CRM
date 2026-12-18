@@ -1,9 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
 import { FileDown, MailCheck, Menu } from 'lucide-react';
 import { auth } from './lib/firebase';
 import { useOperationsData } from './lib/firestoreService';
 import { exportExecutiveFinancialPdf } from './lib/pdfExport';
+import {
+  clearSessionActivity,
+  getLastSessionActivity,
+  IDLE_TIMEOUT_MS,
+  recordSessionActivity,
+  setAutoLogoutNotice,
+} from './lib/sessionTimeout';
 import { AuthGate } from './components/AuthGate';
 import { EarnestMoneyView } from './components/EarnestMoneyView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -44,6 +51,7 @@ function DashboardShell() {
   const [verificationStatus, setVerificationStatus] = useState<string | null>(null);
   const [sendingVerification, setSendingVerification] = useState(false);
   const [, setVerificationTick] = useState(0);
+  const lastActivityRef = useRef<number>(Date.now());
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -52,6 +60,68 @@ function DashboardShell() {
     });
     return unsub;
   }, []);
+
+  // Auto-logout after 10 minutes of inactivity
+  useEffect(() => {
+    if (!authReady || !user) return;
+
+    const now = Date.now();
+    const storedLast = getLastSessionActivity();
+    if (storedLast !== null && now - storedLast >= IDLE_TIMEOUT_MS) {
+      clearSessionActivity();
+      setAutoLogoutNotice('You were automatically signed out after 10 minutes of inactivity.');
+      void signOut(auth);
+      return;
+    }
+
+    lastActivityRef.current = now;
+    recordSessionActivity(now);
+
+    let lastWriteAt = now;
+    const handleActivity = () => {
+      const ts = Date.now();
+      lastActivityRef.current = ts;
+      if (ts - lastWriteAt >= 5000) {
+        lastWriteAt = ts;
+        recordSessionActivity(ts);
+      }
+    };
+
+    const checkIdleLogout = () => {
+      const ts = Date.now();
+      if (ts - lastActivityRef.current >= IDLE_TIMEOUT_MS) {
+        clearSessionActivity();
+        setAutoLogoutNotice('You were automatically signed out after 10 minutes of inactivity.');
+        void signOut(auth);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkIdleLogout();
+      }
+    };
+
+    const events: (keyof WindowEventMap)[] = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'scroll',
+      'touchstart',
+      'pointerdown',
+    ];
+    events.forEach((ev) => window.addEventListener(ev, handleActivity, { passive: true }));
+    window.addEventListener('focus', checkIdleLogout);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const intervalId = window.setInterval(checkIdleLogout, 5000);
+
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, handleActivity));
+      window.removeEventListener('focus', checkIdleLogout);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(intervalId);
+    };
+  }, [authReady, user?.uid]);
 
   const ops = useOperationsData(authReady, user?.uid);
 
@@ -125,7 +195,10 @@ function DashboardShell() {
           user={user}
           companyName={ops.workspace?.companyName || 'Shiv Enterprise ERP'}
           lowStockCount={lowStockCount}
-          onSignOut={() => signOut(auth)}
+          onSignOut={() => {
+            clearSessionActivity();
+            void signOut(auth);
+          }}
           mobileOpen={mobileNavOpen}
           onCloseMobile={() => setMobileNavOpen(false)}
         />
