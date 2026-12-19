@@ -818,7 +818,11 @@ service cloud.firestore {
         && isValidInvoice(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
-        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+        && (
+          incoming().workOrderId == existing().workOrderId
+          || incoming().workOrderId == ''
+          || ownsWorkOrder(incoming().workOrderId)
+        )
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly([
