@@ -493,7 +493,43 @@ service cloud.firestore {
         && data.bankIfsc is string && data.bankIfsc.size() <= 20
         && data.jurisdictionNote is string && data.jurisdictionNote.size() <= 200
         && data.certificationNote is string && data.certificationNote.size() <= 240
-        && data.status in ['Draft', 'Issued', 'Paid', 'Cancelled'];
+        && isValidInvoiceStatus(data.status);
+    }
+
+    function isValidInvoiceStatus(status) {
+      return status in ['Draft', 'Issued', 'Paid', 'Cancelled'];
+    }
+
+    function isValidInvoiceUpdate(data) {
+      return data.ownerId == existing().ownerId
+        && isValidUpdateTimestamps(data)
+        && (
+          (
+            data.diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && isValidInvoiceStatus(data.status)
+          )
+          || (
+            isValidInvoice(data)
+            && (
+              data.workOrderId == existing().workOrderId
+              || data.workOrderId == ''
+              || ownsWorkOrder(data.workOrderId)
+            )
+            && data.diff(existing()).affectedKeys().hasOnly([
+              'workOrderId', 'workOrderNo', 'invoiceNo', 'invoiceDate',
+              'supplierName', 'supplierAddress', 'supplierGstin', 'supplierPan',
+              'supplierState', 'supplierStateCode', 'supplierContact',
+              'billedToName', 'billedToAddress', 'billedToGstin', 'billedToPan',
+              'buyersOrderNo', 'buyersOrderDate', 'mbNo', 'pageNo',
+              'receiptVoucherNo', 'receiptVoucherDate', 'dateOfCompletion',
+              'poNo', 'poDate', 'items',
+              'totalTaxableAmount', 'totalCgstAmount', 'totalSgstAmount',
+              'totalInvoiceValue', 'roundedOffTotal', 'amountInWords',
+              'bankName', 'bankAccountNo', 'bankIfsc',
+              'jurisdictionNote', 'certificationNote', 'status', 'updatedAt'
+            ])
+          )
+        );
     }
 
     // -------------------------------------------------------------------------
@@ -815,30 +851,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(invoiceId)
         && isOwner(existing().ownerId)
         && !(existing().status in ['Paid', 'Cancelled'])
-        && isValidInvoice(incoming())
-        && isValidUpdateTimestamps(incoming())
-        && incoming().ownerId == existing().ownerId
-        && (
-          incoming().workOrderId == existing().workOrderId
-          || incoming().workOrderId == ''
-          || ownsWorkOrder(incoming().workOrderId)
-        )
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'workOrderId', 'workOrderNo', 'invoiceNo', 'invoiceDate',
-            'supplierName', 'supplierAddress', 'supplierGstin', 'supplierPan',
-            'supplierState', 'supplierStateCode', 'supplierContact',
-            'billedToName', 'billedToAddress', 'billedToGstin', 'billedToPan',
-            'buyersOrderNo', 'buyersOrderDate', 'mbNo', 'pageNo',
-            'receiptVoucherNo', 'receiptVoucherDate', 'dateOfCompletion',
-            'poNo', 'poDate', 'items',
-            'totalTaxableAmount', 'totalCgstAmount', 'totalSgstAmount',
-            'totalInvoiceValue', 'roundedOffTotal', 'amountInWords',
-            'bankName', 'bankAccountNo', 'bankIfsc',
-            'jurisdictionNote', 'certificationNote', 'status', 'updatedAt'
-          ])
-        );
+        && isValidInvoiceUpdate(incoming());
       allow delete: if isVerifiedUser() && isValidId(invoiceId) && isOwner(existing().ownerId);
     }
   }
