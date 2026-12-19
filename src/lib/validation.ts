@@ -11,7 +11,7 @@ export const BLUEPRINT_LIMITS = {
   WorkOrder: {
     workOrderNo: { minLength: 1, maxLength: 64 },
     poNumber: { minLength: 0, maxLength: 64 },
-    title: { minLength: 1, maxLength: 160 },
+    title: { minLength: 1, maxLength: 1000 },
     clientName: { minLength: 1, maxLength: 120 },
     statuses: ['Active', 'On Hold', 'Completed', 'Cancelled'] as const,
     notes: { minLength: 0, maxLength: 500 },

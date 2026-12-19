@@ -97,7 +97,7 @@ service cloud.firestore {
         && isValidDateString(data.workOrderDate)
         && data.poNumber is string && data.poNumber.size() <= 64
         && isValidOptionalDateString(data.poDate)
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 1000
         && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120
         && isNonNegNumber(data.contractValue)
         && isValidDateString(data.startDate)

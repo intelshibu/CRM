@@ -121,8 +121,8 @@ export function WorkOrdersView({
           title: woForm.title,
           clientName: woForm.clientName,
           contractValue: Number(woForm.contractValue || 0),
-          startDate: woForm.startDate,
-          targetDate: woForm.targetDate,
+          startDate: editingWo.startDate || woForm.workOrderDate,
+          targetDate: editingWo.targetDate || woForm.workOrderDate,
           status: woForm.status,
           notes: woForm.notes,
         });
@@ -135,8 +135,8 @@ export function WorkOrdersView({
           title: woForm.title,
           clientName: woForm.clientName,
           contractValue: Number(woForm.contractValue || 0),
-          startDate: woForm.startDate,
-          targetDate: woForm.targetDate,
+          startDate: woForm.workOrderDate,
+          targetDate: woForm.workOrderDate,
           status: woForm.status,
           notes: woForm.notes,
         });
@@ -219,7 +219,6 @@ export function WorkOrdersView({
                 <th className="py-3 px-4 whitespace-nowrap">Work Order No & Date</th>
                 <th className="py-3 px-4 whitespace-nowrap">P.O. No & Date</th>
                 <th className="py-3 px-4">Project & Client</th>
-                <th className="py-3 px-4 whitespace-nowrap">Timeline</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Contract Value</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
@@ -228,7 +227,7 @@ export function WorkOrdersView({
             <tbody className="divide-y divide-slate-100 text-sm">
               {filteredWos.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 px-4 text-center text-slate-500">
+                  <td colSpan={6} className="py-12 px-4 text-center text-slate-500">
                     No work orders match the current view. Click &ldquo;New Work Order&rdquo; to create one.
                   </td>
                 </tr>
@@ -256,9 +255,6 @@ export function WorkOrdersView({
                       <td className="py-3 px-4">
                         <div className="font-medium text-slate-900">{wo.title}</div>
                         <div className="text-xs text-slate-500">{wo.clientName}</div>
-                      </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-600 whitespace-nowrap tabular-nums">
-                        {wo.startDate} → {wo.targetDate}
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-900 whitespace-nowrap">
                         {formatCurrency(wo.contractValue, currency)}
@@ -374,8 +370,8 @@ export function WorkOrdersView({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Project / Work Title *</label>
-            <input
-              type="text"
+            <textarea
+              rows={3}
               required
               maxLength={BLUEPRINT_LIMITS.WorkOrder.title.maxLength}
               value={woForm.title}
@@ -421,29 +417,6 @@ export function WorkOrdersView({
                   </option>
                 ))}
               </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Start Date *</label>
-              <input
-                type="date"
-                required
-                value={woForm.startDate}
-                onChange={(e) => setWoForm({ ...woForm, startDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Target Completion *</label>
-              <input
-                type="date"
-                required
-                value={woForm.targetDate}
-                onChange={(e) => setWoForm({ ...woForm, targetDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-              />
             </div>
           </div>
 

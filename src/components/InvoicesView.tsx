@@ -32,6 +32,7 @@ import {
   computeInvoiceLineItem,
   computeInvoiceTotals,
   DEFAULT_INVOICE_PROFILE,
+  round2,
 } from '../lib/validation';
 import type {
   CurrencyCode,
@@ -210,13 +211,13 @@ function formFromInvoice(inv: Invoice, asDuplicate = false, allInvoices: Invoice
     invoiceNo: asDuplicate ? suggestNextInvoiceNo(allInvoices) : inv.invoiceNo,
     invoiceDate: asDuplicate ? todayIsoDate() : inv.invoiceDate,
     status: asDuplicate ? 'Draft' : inv.status,
-    supplierName: inv.supplierName,
-    supplierAddress: inv.supplierAddress,
-    supplierGstin: inv.supplierGstin,
-    supplierPan: inv.supplierPan,
-    supplierState: inv.supplierState,
-    supplierStateCode: inv.supplierStateCode,
-    supplierContact: inv.supplierContact,
+    supplierName: DEFAULT_INVOICE_PROFILE.supplierName,
+    supplierAddress: DEFAULT_INVOICE_PROFILE.supplierAddress,
+    supplierGstin: DEFAULT_INVOICE_PROFILE.supplierGstin,
+    supplierPan: DEFAULT_INVOICE_PROFILE.supplierPan,
+    supplierState: DEFAULT_INVOICE_PROFILE.supplierState,
+    supplierStateCode: DEFAULT_INVOICE_PROFILE.supplierStateCode,
+    supplierContact: DEFAULT_INVOICE_PROFILE.supplierContact,
     billedToName: preset ? preset.billedToName : inv.billedToName,
     billedToAddress: preset ? preset.billedToAddress : inv.billedToAddress,
     billedToGstin: preset ? preset.billedToGstin : inv.billedToGstin,
@@ -241,11 +242,11 @@ function formFromInvoice(inv: Invoice, asDuplicate = false, allInvoices: Invoice
       : [emptyItem()],
     amountInWords: inv.amountInWords,
     customWords: Boolean(!asDuplicate && inv.amountInWords),
-    bankName: inv.bankName,
-    bankAccountNo: inv.bankAccountNo,
-    bankIfsc: inv.bankIfsc,
-    jurisdictionNote: inv.jurisdictionNote,
-    certificationNote: inv.certificationNote,
+    bankName: DEFAULT_INVOICE_PROFILE.bankName,
+    bankAccountNo: DEFAULT_INVOICE_PROFILE.bankAccountNo,
+    bankIfsc: DEFAULT_INVOICE_PROFILE.bankIfsc,
+    jurisdictionNote: DEFAULT_INVOICE_PROFILE.jurisdictionNote,
+    certificationNote: DEFAULT_INVOICE_PROFILE.certificationNote,
   };
 }
 
@@ -664,6 +665,10 @@ export function InvoicesView({
 
   const handleSelectWorkOrder = (woId: string) => {
     const selected = workOrders.find((w) => w.id === woId);
+    const taxableExcludingGst =
+      selected && Number.isFinite(selected.contractValue) && selected.contractValue > 0
+        ? round2(selected.contractValue / 1.18).toFixed(2)
+        : '';
     setForm((prev) => ({
       ...prev,
       workOrderId: woId,
@@ -671,7 +676,17 @@ export function InvoicesView({
       poDate: selected ? selected.poDate : '',
       buyersOrderNo: selected ? selected.workOrderNo : '',
       buyersOrderDate: selected ? selected.workOrderDate : '',
-      items: prev.items.map((it) => ({ ...it, description: '' })),
+      items: prev.items.map((it, idx) =>
+        idx === 0
+          ? {
+              ...it,
+              description: selected ? selected.title : '',
+              taxableAmount: taxableExcludingGst,
+              cgstRate: String(DEFAULT_INVOICE_PROFILE.defaultCgstRate),
+              sgstRate: String(DEFAULT_INVOICE_PROFILE.defaultSgstRate),
+            }
+          : it,
+      ),
     }));
   };
 
@@ -720,13 +735,13 @@ export function InvoicesView({
         workOrderNo: wo ? wo.workOrderNo : '',
         invoiceNo: form.invoiceNo,
         invoiceDate: form.invoiceDate,
-        supplierName: form.supplierName,
-        supplierAddress: form.supplierAddress,
-        supplierGstin: form.supplierGstin,
-        supplierPan: form.supplierPan,
-        supplierState: form.supplierState,
-        supplierStateCode: form.supplierStateCode,
-        supplierContact: form.supplierContact,
+        supplierName: DEFAULT_INVOICE_PROFILE.supplierName,
+        supplierAddress: DEFAULT_INVOICE_PROFILE.supplierAddress,
+        supplierGstin: DEFAULT_INVOICE_PROFILE.supplierGstin,
+        supplierPan: DEFAULT_INVOICE_PROFILE.supplierPan,
+        supplierState: DEFAULT_INVOICE_PROFILE.supplierState,
+        supplierStateCode: DEFAULT_INVOICE_PROFILE.supplierStateCode,
+        supplierContact: DEFAULT_INVOICE_PROFILE.supplierContact,
         billedToName: circlePreset.billedToName,
         billedToAddress: circlePreset.billedToAddress,
         billedToGstin: circlePreset.billedToGstin,
@@ -742,11 +757,11 @@ export function InvoicesView({
         poDate: form.poDate,
         items: form.items,
         amountInWords: effectiveAmountInWords,
-        bankName: form.bankName,
-        bankAccountNo: form.bankAccountNo,
-        bankIfsc: form.bankIfsc,
-        jurisdictionNote: form.jurisdictionNote,
-        certificationNote: form.certificationNote,
+        bankName: DEFAULT_INVOICE_PROFILE.bankName,
+        bankAccountNo: DEFAULT_INVOICE_PROFILE.bankAccountNo,
+        bankIfsc: DEFAULT_INVOICE_PROFILE.bankIfsc,
+        jurisdictionNote: DEFAULT_INVOICE_PROFILE.jurisdictionNote,
+        certificationNote: DEFAULT_INVOICE_PROFILE.certificationNote,
         status: form.status,
       };
       if (editingInvoice) {
@@ -1077,14 +1092,14 @@ export function InvoicesView({
             </h4>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <div className="md:col-span-2">
-                <label className={labelCls}>Link Project *</label>
+                <label className={labelCls}>Client Name *</label>
                 <select
                   required
                   value={form.workOrderId}
                   onChange={(e) => handleSelectWorkOrder(e.target.value)}
                   className={inputCls}
                 >
-                  <option value="">Select Client / Department...</option>
+                  <option value="">Select Client Name...</option>
                   {workOrders.map((wo) => (
                     <option key={wo.id} value={wo.id}>
                       {wo.clientName || wo.workOrderNo}
@@ -1254,19 +1269,26 @@ export function InvoicesView({
           {/* Section 2: Supplier & Billed To */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-md p-4">
-              <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide border-b border-slate-200 pb-1.5">
-                2. Supplier Details
-              </h4>
+              <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide">
+                  2. Supplier Details
+                </h4>
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                  <Lock className="w-3 h-3" />
+                  <span>Fixed & Locked</span>
+                </span>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="col-span-2">
                   <label className={labelCls}>Supplier Name *</label>
                   <input
                     type="text"
                     required
+                    readOnly
+                    tabIndex={-1}
                     maxLength={BLUEPRINT_LIMITS.Invoice.supplierName.maxLength}
-                    value={form.supplierName}
-                    onChange={(e) => setForm((p) => ({ ...p, supplierName: e.target.value }))}
-                    className={inputCls}
+                    value={DEFAULT_INVOICE_PROFILE.supplierName}
+                    className={`${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                   />
                 </div>
                 <div className="col-span-2">
@@ -1274,10 +1296,11 @@ export function InvoicesView({
                   <input
                     type="text"
                     required
+                    readOnly
+                    tabIndex={-1}
                     maxLength={BLUEPRINT_LIMITS.Invoice.supplierAddress.maxLength}
-                    value={form.supplierAddress}
-                    onChange={(e) => setForm((p) => ({ ...p, supplierAddress: e.target.value }))}
-                    className={inputCls}
+                    value={DEFAULT_INVOICE_PROFILE.supplierAddress}
+                    className={`${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                   />
                 </div>
                 <div>
@@ -1285,10 +1308,11 @@ export function InvoicesView({
                   <input
                     type="text"
                     required
+                    readOnly
+                    tabIndex={-1}
                     maxLength={BLUEPRINT_LIMITS.Invoice.supplierGstin.maxLength}
-                    value={form.supplierGstin}
-                    onChange={(e) => setForm((p) => ({ ...p, supplierGstin: e.target.value.toUpperCase() }))}
-                    className={`${inputCls} font-mono`}
+                    value={DEFAULT_INVOICE_PROFILE.supplierGstin}
+                    className={`${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                   />
                 </div>
                 <div>
@@ -1296,10 +1320,11 @@ export function InvoicesView({
                   <input
                     type="text"
                     required
+                    readOnly
+                    tabIndex={-1}
                     maxLength={BLUEPRINT_LIMITS.Invoice.supplierPan.maxLength}
-                    value={form.supplierPan}
-                    onChange={(e) => setForm((p) => ({ ...p, supplierPan: e.target.value.toUpperCase() }))}
-                    className={`${inputCls} font-mono`}
+                    value={DEFAULT_INVOICE_PROFILE.supplierPan}
+                    className={`${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                   />
                 </div>
                 <div>
@@ -1307,10 +1332,11 @@ export function InvoicesView({
                   <input
                     type="text"
                     required
+                    readOnly
+                    tabIndex={-1}
                     maxLength={BLUEPRINT_LIMITS.Invoice.supplierState.maxLength}
-                    value={form.supplierState}
-                    onChange={(e) => setForm((p) => ({ ...p, supplierState: e.target.value }))}
-                    className={inputCls}
+                    value={DEFAULT_INVOICE_PROFILE.supplierState}
+                    className={`${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                   />
                 </div>
                 <div>
@@ -1318,10 +1344,11 @@ export function InvoicesView({
                   <input
                     type="text"
                     required
+                    readOnly
+                    tabIndex={-1}
                     maxLength={BLUEPRINT_LIMITS.Invoice.supplierStateCode.maxLength}
-                    value={form.supplierStateCode}
-                    onChange={(e) => setForm((p) => ({ ...p, supplierStateCode: e.target.value }))}
-                    className={`${inputCls} font-mono`}
+                    value={DEFAULT_INVOICE_PROFILE.supplierStateCode}
+                    className={`${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                   />
                 </div>
                 <div className="col-span-2">
@@ -1329,10 +1356,11 @@ export function InvoicesView({
                   <input
                     type="text"
                     required
+                    readOnly
+                    tabIndex={-1}
                     maxLength={BLUEPRINT_LIMITS.Invoice.supplierContact.maxLength}
-                    value={form.supplierContact}
-                    onChange={(e) => setForm((p) => ({ ...p, supplierContact: e.target.value }))}
-                    className={`${inputCls} font-mono`}
+                    value={DEFAULT_INVOICE_PROFILE.supplierContact}
+                    className={`${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                   />
                 </div>
               </div>
@@ -1585,19 +1613,26 @@ export function InvoicesView({
           {/* Section 5: Bank Details & Declarations */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="space-y-3">
-              <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide border-b border-slate-200 pb-1.5">
-                5. Bank Account Details
-              </h4>
+              <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide">
+                  5. Bank Account Details
+                </h4>
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                  <Lock className="w-3 h-3" />
+                  <span>Fixed & Locked</span>
+                </span>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-3">
                   <label className={labelCls}>Bank Name *</label>
                   <input
                     type="text"
                     required
+                    readOnly
+                    tabIndex={-1}
                     maxLength={BLUEPRINT_LIMITS.Invoice.bankName.maxLength}
-                    value={form.bankName}
-                    onChange={(e) => setForm((p) => ({ ...p, bankName: e.target.value }))}
-                    className={inputCls}
+                    value={DEFAULT_INVOICE_PROFILE.bankName}
+                    className={`${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -1605,10 +1640,11 @@ export function InvoicesView({
                   <input
                     type="text"
                     required
+                    readOnly
+                    tabIndex={-1}
                     maxLength={BLUEPRINT_LIMITS.Invoice.bankAccountNo.maxLength}
-                    value={form.bankAccountNo}
-                    onChange={(e) => setForm((p) => ({ ...p, bankAccountNo: e.target.value }))}
-                    className={`${inputCls} font-mono`}
+                    value={DEFAULT_INVOICE_PROFILE.bankAccountNo}
+                    className={`${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                   />
                 </div>
                 <div>
@@ -1616,28 +1652,36 @@ export function InvoicesView({
                   <input
                     type="text"
                     required
+                    readOnly
+                    tabIndex={-1}
                     maxLength={BLUEPRINT_LIMITS.Invoice.bankIfsc.maxLength}
-                    value={form.bankIfsc}
-                    onChange={(e) => setForm((p) => ({ ...p, bankIfsc: e.target.value.toUpperCase() }))}
-                    className={`${inputCls} font-mono`}
+                    value={DEFAULT_INVOICE_PROFILE.bankIfsc}
+                    className={`${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                   />
                 </div>
               </div>
             </div>
 
             <div className="space-y-3">
-              <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide border-b border-slate-200 pb-1.5">
-                6. Declarations
-              </h4>
+              <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide">
+                  6. Declarations
+                </h4>
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                  <Lock className="w-3 h-3" />
+                  <span>Fixed & Locked</span>
+                </span>
+              </div>
               <div>
                 <label className={labelCls}>Jurisdiction Note *</label>
                 <input
                   type="text"
                   required
+                  readOnly
+                  tabIndex={-1}
                   maxLength={BLUEPRINT_LIMITS.Invoice.jurisdictionNote.maxLength}
-                  value={form.jurisdictionNote}
-                  onChange={(e) => setForm((p) => ({ ...p, jurisdictionNote: e.target.value }))}
-                  className={inputCls}
+                  value={DEFAULT_INVOICE_PROFILE.jurisdictionNote}
+                  className={`${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                 />
               </div>
               <div>
@@ -1645,10 +1689,11 @@ export function InvoicesView({
                 <input
                   type="text"
                   required
+                  readOnly
+                  tabIndex={-1}
                   maxLength={BLUEPRINT_LIMITS.Invoice.certificationNote.maxLength}
-                  value={form.certificationNote}
-                  onChange={(e) => setForm((p) => ({ ...p, certificationNote: e.target.value }))}
-                  className={inputCls}
+                  value={DEFAULT_INVOICE_PROFILE.certificationNote}
+                  className={`${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                 />
               </div>
             </div>
