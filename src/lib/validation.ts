@@ -125,7 +125,60 @@ export const BLUEPRINT_LIMITS = {
     chunkRawBytes: 450000,
     chunkBase64MaxLength: 650000,
   },
+  Invoice: {
+    workOrderNo: { minLength: 0, maxLength: 64 },
+    invoiceNo: { minLength: 1, maxLength: 64 },
+    supplierName: { minLength: 1, maxLength: 160 },
+    supplierAddress: { minLength: 0, maxLength: 300 },
+    supplierGstin: { minLength: 0, maxLength: 32 },
+    supplierPan: { minLength: 0, maxLength: 20 },
+    supplierState: { minLength: 0, maxLength: 64 },
+    supplierStateCode: { minLength: 0, maxLength: 8 },
+    supplierContact: { minLength: 0, maxLength: 32 },
+    billedToName: { minLength: 1, maxLength: 200 },
+    billedToAddress: { minLength: 0, maxLength: 400 },
+    billedToGstin: { minLength: 0, maxLength: 32 },
+    billedToPan: { minLength: 0, maxLength: 20 },
+    buyersOrderNo: { minLength: 0, maxLength: 120 },
+    mbNo: { minLength: 0, maxLength: 64 },
+    pageNo: { minLength: 0, maxLength: 64 },
+    receiptVoucherNo: { minLength: 0, maxLength: 64 },
+    poNo: { minLength: 0, maxLength: 64 },
+    itemDescription: { minLength: 1, maxLength: 1000 },
+    itemSac: { minLength: 0, maxLength: 24 },
+    maxItems: 25,
+    amountInWords: { minLength: 0, maxLength: 300 },
+    bankName: { minLength: 0, maxLength: 120 },
+    bankAccountNo: { minLength: 0, maxLength: 48 },
+    bankIfsc: { minLength: 0, maxLength: 20 },
+    jurisdictionNote: { minLength: 0, maxLength: 200 },
+    certificationNote: { minLength: 0, maxLength: 240 },
+    statuses: ['Draft', 'Issued', 'Paid', 'Cancelled'] as const,
+  },
 } as const;
+
+export const DEFAULT_INVOICE_PROFILE = {
+  supplierName: 'M/S Shiv Enterprise',
+  supplierAddress: 'Barthakur Mill Road, Ulubari, Guwahati - 781007',
+  supplierGstin: '18ASKPM4238N1Z4',
+  supplierPan: 'ASKPM4238N',
+  supplierState: 'Assam',
+  supplierStateCode: '18',
+  supplierContact: '9864602637',
+  bankName: 'Punjab National Bank',
+  bankAccountNo: '0853050021641',
+  bankIfsc: 'PUNB0085320',
+  jurisdictionNote: 'E. & O.E. Subject to Gauhati Jurisdiction.',
+  certificationNote: 'Certified that the particulars given above are true & correct.',
+  defaultSac: '995464',
+  defaultCgstRate: 9,
+  defaultSgstRate: 9,
+} as const;
+
+export function round2(val: number): number {
+  if (!Number.isFinite(val)) return 0;
+  return Math.round(val * 100) / 100;
+}
 
 export function clampString(val: string, max: number): string {
   return val.trim().slice(0, max);
@@ -148,4 +201,51 @@ export function toNonNegNumber(val: number | string): number {
 export function calculateSecurityAmount(totalBillValue: number): number {
   if (!Number.isFinite(totalBillValue) || totalBillValue <= 0) return 0;
   return Math.round(totalBillValue * 0.1);
+}
+
+export function computeInvoiceLineItem(raw: {
+  description: string;
+  sac: string;
+  taxableAmount: number | string;
+  cgstRate: number | string;
+  sgstRate: number | string;
+}) {
+  const taxableAmount = toNonNegNumber(raw.taxableAmount);
+  const cgstRate = Math.min(100, toNonNegNumber(raw.cgstRate));
+  const sgstRate = Math.min(100, toNonNegNumber(raw.sgstRate));
+  const cgstAmount = round2((taxableAmount * cgstRate) / 100);
+  const sgstAmount = round2((taxableAmount * sgstRate) / 100);
+  const lineTotal = round2(taxableAmount + cgstAmount + sgstAmount);
+  return {
+    description: clampString(raw.description, BLUEPRINT_LIMITS.Invoice.itemDescription.maxLength),
+    sac: clampString(raw.sac, BLUEPRINT_LIMITS.Invoice.itemSac.maxLength),
+    taxableAmount,
+    cgstRate,
+    cgstAmount,
+    sgstRate,
+    sgstAmount,
+    lineTotal,
+  };
+}
+
+export function computeInvoiceTotals(
+  items: {
+    taxableAmount: number;
+    cgstAmount: number;
+    sgstAmount: number;
+    lineTotal: number;
+  }[],
+) {
+  const totalTaxableAmount = round2(items.reduce((s, it) => s + it.taxableAmount, 0));
+  const totalCgstAmount = round2(items.reduce((s, it) => s + it.cgstAmount, 0));
+  const totalSgstAmount = round2(items.reduce((s, it) => s + it.sgstAmount, 0));
+  const totalInvoiceValue = round2(totalTaxableAmount + totalCgstAmount + totalSgstAmount);
+  const roundedOffTotal = Math.round(totalInvoiceValue);
+  return {
+    totalTaxableAmount,
+    totalCgstAmount,
+    totalSgstAmount,
+    totalInvoiceValue,
+    roundedOffTotal,
+  };
 }

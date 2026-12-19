@@ -1040,6 +1040,248 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Project tax invoice with supplier, billed-to, order/MB/PO details, itemized GST services, totals, bank details, and declarations.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "invoiceNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "invoiceDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "supplierName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "supplierAddress": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "supplierGstin": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "supplierPan": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "supplierState": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "supplierStateCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 8
+        },
+        "supplierContact": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "billedToName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "billedToAddress": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "billedToGstin": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "billedToPan": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "buyersOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "buyersOrderDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "mbNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "pageNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "receiptVoucherNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "receiptVoucherDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "dateOfCompletion": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "poNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "poDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list (max 25) of service line items with description, sac, taxableAmount, cgstRate, cgstAmount, sgstRate, sgstAmount, and lineTotal."
+        },
+        "totalTaxableAmount": {
+          "type": "number"
+        },
+        "totalCgstAmount": {
+          "type": "number"
+        },
+        "totalSgstAmount": {
+          "type": "number"
+        },
+        "totalInvoiceValue": {
+          "type": "number"
+        },
+        "roundedOffTotal": {
+          "type": "number"
+        },
+        "amountInWords": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "bankName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "bankAccountNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 48
+        },
+        "bankIfsc": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "jurisdictionNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "certificationNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Issued", "Paid", "Cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderId",
+        "workOrderNo",
+        "invoiceNo",
+        "invoiceDate",
+        "supplierName",
+        "supplierAddress",
+        "supplierGstin",
+        "supplierPan",
+        "supplierState",
+        "supplierStateCode",
+        "supplierContact",
+        "billedToName",
+        "billedToAddress",
+        "billedToGstin",
+        "billedToPan",
+        "buyersOrderNo",
+        "buyersOrderDate",
+        "mbNo",
+        "pageNo",
+        "receiptVoucherNo",
+        "receiptVoucherDate",
+        "dateOfCompletion",
+        "poNo",
+        "poDate",
+        "items",
+        "totalTaxableAmount",
+        "totalCgstAmount",
+        "totalSgstAmount",
+        "totalInvoiceValue",
+        "roundedOffTotal",
+        "amountInWords",
+        "bankName",
+        "bankAccountNo",
+        "bankIfsc",
+        "jurisdictionNote",
+        "certificationNote",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1094,6 +1336,10 @@
     "/firmDocuments/{docId}/fileChunks/{chunkId}": {
       "schema": { "$ref": "#/entities/FirmDocumentChunk" },
       "description": "Chunked binary file data for official firm documents synced across browsers and devices."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Project tax invoices owned by the authenticated user."
     }
   }
 }

@@ -1,10 +1,11 @@
 import * as XLSX from 'xlsx';
-import { todayIsoDate } from './format';
+import { formatDisplayDate, todayIsoDate } from './format';
 import { BLUEPRINT_LIMITS } from './validation';
 import type {
   EarnestMoney,
   FirmDocument,
   InventoryItem,
+  Invoice,
   LabourPayment,
   Loan,
   ProjectExpense,
@@ -632,3 +633,148 @@ export function exportExecutiveFinancialExcel(params: {
     `executive-financial-audit-${todayIsoDate()}.xlsx`,
   );
 }
+
+export function exportInvoicesExcel(
+  workspace: WorkspaceProfile | null,
+  invoices: Invoice[],
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const totalTaxable = invoices.reduce((s, i) => s + i.totalTaxableAmount, 0);
+  const totalCgst = invoices.reduce((s, i) => s + i.totalCgstAmount, 0);
+  const totalSgst = invoices.reduce((s, i) => s + i.totalSgstAmount, 0);
+  const totalVal = invoices.reduce((s, i) => s + i.totalInvoiceValue, 0);
+  const totalRounded = invoices.reduce((s, i) => s + i.roundedOffTotal, 0);
+
+  const summaryRows: (string | number)[][] = [
+    [
+      'Invoice No',
+      'Invoice Date',
+      'Status',
+      'Work Order No',
+      'P.O. No',
+      'P.O. Date',
+      'Buyer Order No',
+      'Buyer Order Date',
+      'M.B No',
+      'Page No',
+      'Receipt Voucher No',
+      'Receipt Voucher Date',
+      'Date of Completion',
+      'Supplier Name',
+      'Supplier GSTIN',
+      'Billed To Name',
+      'Billed To Address',
+      'Billed To GSTIN',
+      'Billed To PAN',
+      `Taxable Amount (${currency})`,
+      `CGST (${currency})`,
+      `SGST (${currency})`,
+      `Invoice Value (${currency})`,
+      `Rounded Off (${currency})`,
+      'Amount In Words',
+      'Bank Name',
+      'Bank A/C No',
+      'Bank IFSC',
+    ],
+    ...invoices.map((inv) => [
+      inv.invoiceNo,
+      formatDisplayDate(inv.invoiceDate),
+      inv.status,
+      inv.workOrderNo || '-',
+      inv.poNo || '-',
+      formatDisplayDate(inv.poDate),
+      inv.buyersOrderNo || '-',
+      formatDisplayDate(inv.buyersOrderDate),
+      inv.mbNo || '-',
+      inv.pageNo || '-',
+      inv.receiptVoucherNo || '-',
+      formatDisplayDate(inv.receiptVoucherDate),
+      formatDisplayDate(inv.dateOfCompletion),
+      inv.supplierName,
+      inv.supplierGstin,
+      inv.billedToName,
+      inv.billedToAddress.replace(/\n/g, ', '),
+      inv.billedToGstin,
+      inv.billedToPan,
+      inv.totalTaxableAmount,
+      inv.totalCgstAmount,
+      inv.totalSgstAmount,
+      inv.totalInvoiceValue,
+      inv.roundedOffTotal,
+      inv.amountInWords,
+      inv.bankName,
+      inv.bankAccountNo,
+      inv.bankIfsc,
+    ]),
+    [
+      'TOTAL',
+      '',
+      '',
+      `${invoices.length} Invoices`,
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      totalTaxable,
+      totalCgst,
+      totalSgst,
+      totalVal,
+      totalRounded,
+      '',
+      '',
+      '',
+      '',
+    ],
+  ];
+
+  const itemRows: (string | number)[][] = [
+    [
+      'Invoice No',
+      'Invoice Date',
+      'Sl. No',
+      'Description of Services',
+      'SAC',
+      `Taxable Amount (${currency})`,
+      'CGST Rate (%)',
+      `CGST Amount (${currency})`,
+      'SGST Rate (%)',
+      `SGST Amount (${currency})`,
+      `Line Total (${currency})`,
+    ],
+    ...invoices.flatMap((inv) =>
+      inv.items.map((item, idx) => [
+        inv.invoiceNo,
+        formatDisplayDate(inv.invoiceDate),
+        idx + 1,
+        item.description,
+        item.sac,
+        item.taxableAmount,
+        item.cgstRate,
+        item.cgstAmount,
+        item.sgstRate,
+        item.sgstAmount,
+        item.lineTotal,
+      ]),
+    ),
+  ];
+
+  saveWorkbook(
+    [
+      { name: 'Tax Invoices', rows: summaryRows },
+      { name: 'Invoice Line Items', rows: itemRows },
+    ],
+    `tax-invoices-${todayIsoDate()}.xlsx`,
+  );
+}
+

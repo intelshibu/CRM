@@ -210,3 +210,58 @@ export interface FirmDocument {
   chunkCount: number;
   remarks: string;
 }
+
+export type InvoiceStatus = 'Draft' | 'Issued' | 'Paid' | 'Cancelled';
+
+export interface InvoiceItem {
+  description: string;
+  sac: string;
+  taxableAmount: number;
+  cgstRate: number;
+  cgstAmount: number;
+  sgstRate: number;
+  sgstAmount: number;
+  lineTotal: number;
+}
+
+export interface Invoice {
+  id: string;
+  ownerId: string;
+  workOrderId: string;
+  workOrderNo: string;
+  invoiceNo: string;
+  invoiceDate: string;
+  supplierName: string;
+  supplierAddress: string;
+  supplierGstin: string;
+  supplierPan: string;
+  supplierState: string;
+  supplierStateCode: string;
+  supplierContact: string;
+  billedToName: string;
+  billedToAddress: string;
+  billedToGstin: string;
+  billedToPan: string;
+  buyersOrderNo: string;
+  buyersOrderDate: string;
+  mbNo: string;
+  pageNo: string;
+  receiptVoucherNo: string;
+  receiptVoucherDate: string;
+  dateOfCompletion: string;
+  poNo: string;
+  poDate: string;
+  items: InvoiceItem[];
+  totalTaxableAmount: number;
+  totalCgstAmount: number;
+  totalSgstAmount: number;
+  totalInvoiceValue: number;
+  roundedOffTotal: number;
+  amountInWords: string;
+  bankName: string;
+  bankAccountNo: string;
+  bankIfsc: string;
+  jurisdictionNote: string;
+  certificationNote: string;
+  status: InvoiceStatus;
+}

@@ -15,6 +15,7 @@ import { AuthGate } from './components/AuthGate';
 import { EarnestMoneyView } from './components/EarnestMoneyView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { InventoryView } from './components/InventoryView';
+import { InvoicesView } from './components/InvoicesView';
 import { LabourPaymentsView } from './components/LabourPaymentsView';
 import { LoansView } from './components/LoansView';
 import { OfficialDocumentsView } from './components/OfficialDocumentsView';
@@ -31,6 +32,7 @@ import type { VendorBalanceSummary } from './types/domain';
 const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = {
   overview: { title: 'Financial Tracking Overview', breadcrumb: 'Workspace / Financial Overview' },
   'work-orders': { title: 'Work Orders & P.O. Ledger', breadcrumb: 'Workspace / Work Orders & P.O.' },
+  invoices: { title: 'Project Tax Invoices', breadcrumb: 'Workspace / Invoices' },
   'earnest-money': { title: 'Earnest Money Withdrawals', breadcrumb: 'Workspace / Earnest Money (EMD)' },
   'security-deposit': { title: 'Security Money Deposit', breadcrumb: 'Workspace / Security Money Deposit' },
   inventory: { title: 'Inventory Monitoring', breadcrumb: 'Workspace / Inventory Monitor' },
@@ -170,6 +172,7 @@ function DashboardShell() {
   const meta = SECTION_META[activeSection];
   const hasRecords =
     ops.workOrders.length > 0 ||
+    ops.invoices.length > 0 ||
     ops.securityDeposits.length > 0 ||
     ops.inventoryItems.length > 0 ||
     ops.vendors.length > 0 ||
@@ -328,6 +331,15 @@ function DashboardShell() {
               uid={user.uid}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
+            />
+          )}
+
+          {activeSection === 'invoices' && (
+            <InvoicesView
+              uid={user.uid}
+              workspace={ops.workspace}
+              workOrders={ops.workOrders}
+              invoices={ops.invoices}
             />
           )}
 

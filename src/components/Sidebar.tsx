@@ -2,6 +2,7 @@ import {
   Building2,
   ClipboardList,
   FileDown,
+  FileText,
   FolderCheck,
   HandCoins,
   HardHat,
@@ -20,6 +21,7 @@ import type { User } from 'firebase/auth';
 export type NavSection =
   | 'overview'
   | 'work-orders'
+  | 'invoices'
   | 'earnest-money'
   | 'security-deposit'
   | 'inventory'
@@ -45,6 +47,7 @@ interface SidebarProps {
 const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Financial Overview', icon: LayoutDashboard },
   { id: 'work-orders', label: 'Work Orders & P.O.', icon: ClipboardList },
+  { id: 'invoices', label: 'Invoices', icon: FileText },
   { id: 'earnest-money', label: 'Earnest Money (EMD)', icon: Landmark },
   { id: 'security-deposit', label: 'Security Money Deposit', icon: ShieldCheck },
   { id: 'inventory', label: 'Inventory Monitor', icon: Package },

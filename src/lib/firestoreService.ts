@@ -19,6 +19,8 @@ import {
   BLUEPRINT_LIMITS,
   calculateSecurityAmount,
   clampString,
+  computeInvoiceLineItem,
+  computeInvoiceTotals,
   isValidDateStr,
   isValidOptionalDateStr,
   toNonNegNumber,
@@ -31,7 +33,7 @@ import {
   saveDocumentBlob,
   saveDocumentFile,
 } from './documentStorage';
-import { todayIsoDate } from './format';
+import { numberToIndianRupeesWords, todayIsoDate } from './format';
 import type {
   BalancePaymentEntry,
   CurrencyCode,
@@ -39,6 +41,9 @@ import type {
   EarnestMoneyStatus,
   FirmDocument,
   InventoryItem,
+  Invoice,
+  InvoiceItem,
+  InvoiceStatus,
   LabourPayment,
   Loan,
   LoanPaymentMode,
@@ -77,6 +82,7 @@ export interface OperationsState {
   projectExpenses: ProjectExpense[];
   loans: Loan[];
   firmDocuments: FirmDocument[];
+  invoices: Invoice[];
 }
 
 export function useOperationsData(authReady: boolean, uid: string | undefined): OperationsState {
@@ -92,6 +98,7 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
   const [projectExpenses, setProjectExpenses] = useState<ProjectExpense[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
   const [firmDocuments, setFirmDocuments] = useState<FirmDocument[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loadedFlags, setLoadedFlags] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -108,6 +115,7 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
       setProjectExpenses([]);
       setLoans([]);
       setFirmDocuments([]);
+      setInvoices([]);
       setLoadedFlags({});
       return;
     }
@@ -408,6 +416,64 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
       remarks: String(d.remarks ?? ''),
     }));
 
+    subscribeList<Invoice>('invoices', setInvoices, (id, d) => {
+      const rawItems = Array.isArray(d.items) ? d.items : [];
+      const items: InvoiceItem[] = rawItems.map((it) => {
+        const entry = (it && typeof it === 'object' ? it : {}) as Record<string, unknown>;
+        return {
+          description: String(entry.description ?? ''),
+          sac: String(entry.sac ?? ''),
+          taxableAmount: Number(entry.taxableAmount ?? 0),
+          cgstRate: Number(entry.cgstRate ?? 0),
+          cgstAmount: Number(entry.cgstAmount ?? 0),
+          sgstRate: Number(entry.sgstRate ?? 0),
+          sgstAmount: Number(entry.sgstAmount ?? 0),
+          lineTotal: Number(entry.lineTotal ?? 0),
+        };
+      });
+      return {
+        id,
+        ownerId: String(d.ownerId ?? ''),
+        workOrderId: String(d.workOrderId ?? ''),
+        workOrderNo: String(d.workOrderNo ?? ''),
+        invoiceNo: String(d.invoiceNo ?? ''),
+        invoiceDate: String(d.invoiceDate ?? ''),
+        supplierName: String(d.supplierName ?? ''),
+        supplierAddress: String(d.supplierAddress ?? ''),
+        supplierGstin: String(d.supplierGstin ?? ''),
+        supplierPan: String(d.supplierPan ?? ''),
+        supplierState: String(d.supplierState ?? ''),
+        supplierStateCode: String(d.supplierStateCode ?? ''),
+        supplierContact: String(d.supplierContact ?? ''),
+        billedToName: String(d.billedToName ?? ''),
+        billedToAddress: String(d.billedToAddress ?? ''),
+        billedToGstin: String(d.billedToGstin ?? ''),
+        billedToPan: String(d.billedToPan ?? ''),
+        buyersOrderNo: String(d.buyersOrderNo ?? ''),
+        buyersOrderDate: String(d.buyersOrderDate ?? ''),
+        mbNo: String(d.mbNo ?? ''),
+        pageNo: String(d.pageNo ?? ''),
+        receiptVoucherNo: String(d.receiptVoucherNo ?? ''),
+        receiptVoucherDate: String(d.receiptVoucherDate ?? ''),
+        dateOfCompletion: String(d.dateOfCompletion ?? ''),
+        poNo: String(d.poNo ?? ''),
+        poDate: String(d.poDate ?? ''),
+        items,
+        totalTaxableAmount: Number(d.totalTaxableAmount ?? 0),
+        totalCgstAmount: Number(d.totalCgstAmount ?? 0),
+        totalSgstAmount: Number(d.totalSgstAmount ?? 0),
+        totalInvoiceValue: Number(d.totalInvoiceValue ?? 0),
+        roundedOffTotal: Number(d.roundedOffTotal ?? 0),
+        amountInWords: String(d.amountInWords ?? ''),
+        bankName: String(d.bankName ?? ''),
+        bankAccountNo: String(d.bankAccountNo ?? ''),
+        bankIfsc: String(d.bankIfsc ?? ''),
+        jurisdictionNote: String(d.jurisdictionNote ?? ''),
+        certificationNote: String(d.certificationNote ?? ''),
+        status: (d.status as InvoiceStatus) ?? 'Draft',
+      };
+    });
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -426,6 +492,7 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
     'projectExpenses',
     'loans',
     'firmDocuments',
+    'invoices',
   ];
   const loading = Boolean(authReady && uid && expectedKeys.some((k) => !loadedFlags[k]));
 
@@ -443,6 +510,7 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
     projectExpenses,
     loans,
     firmDocuments,
+    invoices,
   };
 }
 
@@ -1751,6 +1819,187 @@ export async function deleteFirmDocument(uid: string, id: string): Promise<void>
     await deleteChunkDocs(id, uid);
     await deleteDoc(doc(db, 'firmDocuments', id));
     await deleteDocumentFile(id);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Invoice Operations
+// -----------------------------------------------------------------------------
+export interface InvoiceInput {
+  workOrderId: string;
+  workOrderNo: string;
+  invoiceNo: string;
+  invoiceDate: string;
+  supplierName: string;
+  supplierAddress: string;
+  supplierGstin: string;
+  supplierPan: string;
+  supplierState: string;
+  supplierStateCode: string;
+  supplierContact: string;
+  billedToName: string;
+  billedToAddress: string;
+  billedToGstin: string;
+  billedToPan: string;
+  buyersOrderNo: string;
+  buyersOrderDate: string;
+  mbNo: string;
+  pageNo: string;
+  receiptVoucherNo: string;
+  receiptVoucherDate: string;
+  dateOfCompletion: string;
+  poNo: string;
+  poDate: string;
+  items: {
+    description: string;
+    sac: string;
+    taxableAmount: number | string;
+    cgstRate: number | string;
+    sgstRate: number | string;
+  }[];
+  amountInWords?: string;
+  bankName: string;
+  bankAccountNo: string;
+  bankIfsc: string;
+  jurisdictionNote: string;
+  certificationNote: string;
+  status: InvoiceStatus;
+}
+
+function buildSanitizedInvoiceFields(input: InvoiceInput) {
+  const invoiceNo = clampString(input.invoiceNo, BLUEPRINT_LIMITS.Invoice.invoiceNo.maxLength);
+  if (!invoiceNo) throw new Error('Invoice No is required.');
+  if (!isValidDateStr(input.invoiceDate)) throw new Error('Valid Invoice Date is required.');
+  const supplierName = clampString(input.supplierName, BLUEPRINT_LIMITS.Invoice.supplierName.maxLength);
+  if (!supplierName) throw new Error('Supplier Name is required.');
+  const billedToName = clampString(input.billedToName, BLUEPRINT_LIMITS.Invoice.billedToName.maxLength);
+  if (!billedToName) throw new Error('Billed To Name is required.');
+
+  const optionalDates: [string, string][] = [
+    ['Buyer\'s Order Date', input.buyersOrderDate],
+    ['Receipt Voucher Date', input.receiptVoucherDate],
+    ['Date of Completion', input.dateOfCompletion],
+    ['P.O Date', input.poDate],
+  ];
+  for (const [label, val] of optionalDates) {
+    if (!isValidOptionalDateStr(val)) {
+      throw new Error(`${label} must be a valid YYYY-MM-DD date or left blank.`);
+    }
+  }
+
+  const sanitizedItems = input.items
+    .slice(0, BLUEPRINT_LIMITS.Invoice.maxItems)
+    .map((raw) => computeInvoiceLineItem(raw))
+    .filter((item) => item.description.length > 0);
+
+  if (sanitizedItems.length === 0) {
+    throw new Error('At least one service line item with a description is required.');
+  }
+
+  const totals = computeInvoiceTotals(sanitizedItems);
+  const autoWords = numberToIndianRupeesWords(totals.roundedOffTotal);
+  const amountInWords = clampString(
+    input.amountInWords && input.amountInWords.trim().length > 0 ? input.amountInWords : autoWords,
+    BLUEPRINT_LIMITS.Invoice.amountInWords.maxLength,
+  );
+
+  const workOrderId = clampString(input.workOrderId, BLUEPRINT_LIMITS.id.maxLength);
+  const workOrderNo = workOrderId
+    ? clampString(input.workOrderNo, BLUEPRINT_LIMITS.Invoice.workOrderNo.maxLength)
+    : '';
+
+  return {
+    workOrderId,
+    workOrderNo,
+    invoiceNo,
+    invoiceDate: input.invoiceDate,
+    supplierName,
+    supplierAddress: clampString(input.supplierAddress, BLUEPRINT_LIMITS.Invoice.supplierAddress.maxLength),
+    supplierGstin: clampString(input.supplierGstin.toUpperCase(), BLUEPRINT_LIMITS.Invoice.supplierGstin.maxLength),
+    supplierPan: clampString(input.supplierPan.toUpperCase(), BLUEPRINT_LIMITS.Invoice.supplierPan.maxLength),
+    supplierState: clampString(input.supplierState, BLUEPRINT_LIMITS.Invoice.supplierState.maxLength),
+    supplierStateCode: clampString(input.supplierStateCode, BLUEPRINT_LIMITS.Invoice.supplierStateCode.maxLength),
+    supplierContact: clampString(input.supplierContact, BLUEPRINT_LIMITS.Invoice.supplierContact.maxLength),
+    billedToName,
+    billedToAddress: clampString(input.billedToAddress, BLUEPRINT_LIMITS.Invoice.billedToAddress.maxLength),
+    billedToGstin: clampString(input.billedToGstin.toUpperCase(), BLUEPRINT_LIMITS.Invoice.billedToGstin.maxLength),
+    billedToPan: clampString(input.billedToPan.toUpperCase(), BLUEPRINT_LIMITS.Invoice.billedToPan.maxLength),
+    buyersOrderNo: clampString(input.buyersOrderNo, BLUEPRINT_LIMITS.Invoice.buyersOrderNo.maxLength),
+    buyersOrderDate: input.buyersOrderDate,
+    mbNo: clampString(input.mbNo, BLUEPRINT_LIMITS.Invoice.mbNo.maxLength),
+    pageNo: clampString(input.pageNo, BLUEPRINT_LIMITS.Invoice.pageNo.maxLength),
+    receiptVoucherNo: clampString(input.receiptVoucherNo, BLUEPRINT_LIMITS.Invoice.receiptVoucherNo.maxLength),
+    receiptVoucherDate: input.receiptVoucherDate,
+    dateOfCompletion: input.dateOfCompletion,
+    poNo: clampString(input.poNo, BLUEPRINT_LIMITS.Invoice.poNo.maxLength),
+    poDate: input.poDate,
+    items: sanitizedItems,
+    totalTaxableAmount: totals.totalTaxableAmount,
+    totalCgstAmount: totals.totalCgstAmount,
+    totalSgstAmount: totals.totalSgstAmount,
+    totalInvoiceValue: totals.totalInvoiceValue,
+    roundedOffTotal: totals.roundedOffTotal,
+    amountInWords,
+    bankName: clampString(input.bankName, BLUEPRINT_LIMITS.Invoice.bankName.maxLength),
+    bankAccountNo: clampString(input.bankAccountNo, BLUEPRINT_LIMITS.Invoice.bankAccountNo.maxLength),
+    bankIfsc: clampString(input.bankIfsc.toUpperCase(), BLUEPRINT_LIMITS.Invoice.bankIfsc.maxLength),
+    jurisdictionNote: clampString(input.jurisdictionNote, BLUEPRINT_LIMITS.Invoice.jurisdictionNote.maxLength),
+    certificationNote: clampString(input.certificationNote, BLUEPRINT_LIMITS.Invoice.certificationNote.maxLength),
+    status: input.status,
+  };
+}
+
+export async function createInvoice(uid: string, input: InvoiceInput): Promise<string> {
+  const id = makeId('inv');
+  const path = `invoices/${id}`;
+  const fields = buildSanitizedInvoiceFields(input);
+
+  try {
+    await setDoc(doc(db, 'invoices', id), {
+      ownerId: uid,
+      ...fields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function updateInvoice(id: string, input: InvoiceInput): Promise<void> {
+  const path = `invoices/${id}`;
+  const fields = buildSanitizedInvoiceFields(input);
+
+  try {
+    await updateDoc(doc(db, 'invoices', id), {
+      ...fields,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateInvoiceStatus(id: string, status: InvoiceStatus): Promise<void> {
+  const path = `invoices/${id}`;
+  try {
+    await updateDoc(doc(db, 'invoices', id), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteInvoice(id: string): Promise<void> {
+  const path = `invoices/${id}`;
+  try {
+    await deleteDoc(doc(db, 'invoices', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

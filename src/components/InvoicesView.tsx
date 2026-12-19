@@ -1,0 +1,1983 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Copy,
+  Eye,
+  FileDown,
+  FileSpreadsheet,
+  Lock,
+  Pencil,
+  Plus,
+  Printer,
+  Search,
+  Send,
+  Trash2,
+} from 'lucide-react';
+import {
+  createInvoice,
+  deleteInvoice,
+  updateInvoice,
+  updateInvoiceStatus,
+} from '../lib/firestoreService';
+import { exportInvoicesExcel } from '../lib/excelExport';
+import { exportInvoicesRegisterPdf, exportTaxInvoicePdf } from '../lib/pdfExport';
+import {
+  formatCurrency,
+  formatDisplayDate,
+  numberToIndianRupeesWords,
+  todayIsoDate,
+} from '../lib/format';
+import {
+  BLUEPRINT_LIMITS,
+  computeInvoiceLineItem,
+  computeInvoiceTotals,
+  DEFAULT_INVOICE_PROFILE,
+} from '../lib/validation';
+import type {
+  CurrencyCode,
+  Invoice,
+  InvoiceStatus,
+  WorkOrder,
+  WorkspaceProfile,
+} from '../types/domain';
+import { Modal } from './Modal';
+
+interface InvoicesViewProps {
+  uid: string;
+  workspace: WorkspaceProfile | null;
+  workOrders: WorkOrder[];
+  invoices: Invoice[];
+}
+
+interface LineItemDraft {
+  description: string;
+  sac: string;
+  taxableAmount: string;
+  cgstRate: string;
+  sgstRate: string;
+}
+
+interface InvoiceFormState {
+  workOrderId: string;
+  invoiceNo: string;
+  invoiceDate: string;
+  status: InvoiceStatus;
+  supplierName: string;
+  supplierAddress: string;
+  supplierGstin: string;
+  supplierPan: string;
+  supplierState: string;
+  supplierStateCode: string;
+  supplierContact: string;
+  billedToName: string;
+  billedToAddress: string;
+  billedToGstin: string;
+  billedToPan: string;
+  buyersOrderNo: string;
+  buyersOrderDate: string;
+  mbNo: string;
+  pageNo: string;
+  receiptVoucherNo: string;
+  receiptVoucherDate: string;
+  dateOfCompletion: string;
+  poNo: string;
+  poDate: string;
+  items: LineItemDraft[];
+  amountInWords: string;
+  customWords: boolean;
+  bankName: string;
+  bankAccountNo: string;
+  bankIfsc: string;
+  jurisdictionNote: string;
+  certificationNote: string;
+}
+
+function emptyItem(): LineItemDraft {
+  return {
+    description: '',
+    sac: DEFAULT_INVOICE_PROFILE.defaultSac,
+    taxableAmount: '',
+    cgstRate: String(DEFAULT_INVOICE_PROFILE.defaultCgstRate),
+    sgstRate: String(DEFAULT_INVOICE_PROFILE.defaultSgstRate),
+  };
+}
+
+function suggestNextInvoiceNo(existing: Invoice[]): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth() + 1;
+  const fyStart = m >= 4 ? y % 100 : (y - 1) % 100;
+  const fyEnd = (fyStart + 1) % 100;
+  const prefix = `SE/${String(fyStart).padStart(2, '0')}-${String(fyEnd).padStart(2, '0')}/`;
+  let maxSeq = 0;
+  for (const inv of existing) {
+    if (inv.invoiceNo.startsWith(prefix)) {
+      const n = Number.parseInt(inv.invoiceNo.slice(prefix.length), 10);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+  return `${prefix}${String(maxSeq + 1).padStart(2, '0')}`;
+}
+
+function buildInitialForm(existing: Invoice[]): InvoiceFormState {
+  return {
+    workOrderId: '',
+    invoiceNo: suggestNextInvoiceNo(existing),
+    invoiceDate: todayIsoDate(),
+    status: 'Draft',
+    supplierName: DEFAULT_INVOICE_PROFILE.supplierName,
+    supplierAddress: DEFAULT_INVOICE_PROFILE.supplierAddress,
+    supplierGstin: DEFAULT_INVOICE_PROFILE.supplierGstin,
+    supplierPan: DEFAULT_INVOICE_PROFILE.supplierPan,
+    supplierState: DEFAULT_INVOICE_PROFILE.supplierState,
+    supplierStateCode: DEFAULT_INVOICE_PROFILE.supplierStateCode,
+    supplierContact: DEFAULT_INVOICE_PROFILE.supplierContact,
+    billedToName: '',
+    billedToAddress: '',
+    billedToGstin: '',
+    billedToPan: '',
+    buyersOrderNo: '',
+    buyersOrderDate: '',
+    mbNo: '',
+    pageNo: '',
+    receiptVoucherNo: '',
+    receiptVoucherDate: '',
+    dateOfCompletion: '',
+    poNo: '',
+    poDate: '',
+    items: [emptyItem()],
+    amountInWords: '',
+    customWords: false,
+    bankName: DEFAULT_INVOICE_PROFILE.bankName,
+    bankAccountNo: DEFAULT_INVOICE_PROFILE.bankAccountNo,
+    bankIfsc: DEFAULT_INVOICE_PROFILE.bankIfsc,
+    jurisdictionNote: DEFAULT_INVOICE_PROFILE.jurisdictionNote,
+    certificationNote: DEFAULT_INVOICE_PROFILE.certificationNote,
+  };
+}
+
+function formFromInvoice(inv: Invoice, asDuplicate = false, allInvoices: Invoice[] = []): InvoiceFormState {
+  return {
+    workOrderId: inv.workOrderId,
+    invoiceNo: asDuplicate ? suggestNextInvoiceNo(allInvoices) : inv.invoiceNo,
+    invoiceDate: asDuplicate ? todayIsoDate() : inv.invoiceDate,
+    status: asDuplicate ? 'Draft' : inv.status,
+    supplierName: inv.supplierName,
+    supplierAddress: inv.supplierAddress,
+    supplierGstin: inv.supplierGstin,
+    supplierPan: inv.supplierPan,
+    supplierState: inv.supplierState,
+    supplierStateCode: inv.supplierStateCode,
+    supplierContact: inv.supplierContact,
+    billedToName: inv.billedToName,
+    billedToAddress: inv.billedToAddress,
+    billedToGstin: inv.billedToGstin,
+    billedToPan: inv.billedToPan,
+    buyersOrderNo: inv.buyersOrderNo,
+    buyersOrderDate: inv.buyersOrderDate,
+    mbNo: inv.mbNo,
+    pageNo: inv.pageNo,
+    receiptVoucherNo: inv.receiptVoucherNo,
+    receiptVoucherDate: inv.receiptVoucherDate,
+    dateOfCompletion: inv.dateOfCompletion,
+    poNo: inv.poNo,
+    poDate: inv.poDate,
+    items: inv.items.length
+      ? inv.items.map((it) => ({
+          description: it.description,
+          sac: it.sac,
+          taxableAmount: String(it.taxableAmount),
+          cgstRate: String(it.cgstRate),
+          sgstRate: String(it.sgstRate),
+        }))
+      : [emptyItem()],
+    amountInWords: inv.amountInWords,
+    customWords: Boolean(!asDuplicate && inv.amountInWords),
+    bankName: inv.bankName,
+    bankAccountNo: inv.bankAccountNo,
+    bankIfsc: inv.bankIfsc,
+    jurisdictionNote: inv.jurisdictionNote,
+    certificationNote: inv.certificationNote,
+  };
+}
+
+function formatRateSummary(rates: number[]): string {
+  const unique = Array.from(new Set(rates.map((r) => Number(r.toFixed(2)))));
+  return unique.length === 1 ? `${unique[0]}%` : 'Mixed';
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function printInvoiceViaPortal(invoice: Invoice): void {
+  const fmt = (val: number) =>
+    `₹ ${new Intl.NumberFormat('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(Number.isFinite(val) ? val : 0)}`;
+
+  const logoUrl = `${window.location.origin}/assets/aistudio/logo_png_976eda32.png`;
+  const words = invoice.amountInWords || numberToIndianRupeesWords(invoice.roundedOffTotal);
+  const cgstLabel = formatRateSummary(invoice.items.map((i) => i.cgstRate));
+  const sgstLabel = formatRateSummary(invoice.items.map((i) => i.sgstRate));
+  const itemRowsHtml = invoice.items
+    .map(
+      (item, idx) => `
+      <tr>
+        <td class="c vm">${idx + 1}</td>
+        <td class="l vm desc">${escapeHtml(item.description).replace(/\n/g, '<br/>')}</td>
+        <td class="c vm">${escapeHtml(item.sac || '-')}</td>
+        <td class="r vm">${fmt(item.taxableAmount)}</td>
+        <td class="c vm">${item.cgstRate}%</td>
+        <td class="r vm">${fmt(item.cgstAmount)}</td>
+        <td class="c vm">${item.sgstRate}%</td>
+        <td class="r vm">${fmt(item.sgstAmount)}</td>
+        <td class="r vm bold">${fmt(item.lineTotal)}</td>
+      </tr>`,
+    )
+    .join('');
+
+  // Clean up any stale print container
+  document.getElementById('invoice-print-root')?.remove();
+  document.getElementById('invoice-print-style')?.remove();
+
+  const styleEl = document.createElement('style');
+  styleEl.id = 'invoice-print-style';
+  styleEl.textContent = `
+    #invoice-print-root { display: none; }
+    @media print {
+      @page { size: A4 portrait; margin: 10mm; }
+      body[data-printing-invoice="true"] {
+        background: #fff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      body[data-printing-invoice="true"] > *:not(#invoice-print-root) {
+        display: none !important;
+      }
+      body[data-printing-invoice="true"] #invoice-print-root {
+        display: block !important;
+        width: 100%;
+        font-family: Arial, Helvetica, sans-serif;
+        color: #0f172a;
+        font-size: 10.5px;
+        background: #fff;
+      }
+      #invoice-print-root * { box-sizing: border-box; }
+      #invoice-print-root .accent-bar { display: flex; height: 4px; width: 100%; margin-bottom: 10px; }
+      #invoice-print-root .accent-red { background: #b91c1c !important; width: 24%; }
+      #invoice-print-root .accent-navy { background: #0f172a !important; width: 76%; }
+      #invoice-print-root .letterhead { display: flex; align-items: center; gap: 16px; padding-bottom: 10px; }
+      #invoice-print-root .lh-logo { width: 74px; height: 74px; object-fit: contain; flex-shrink: 0; }
+      #invoice-print-root .lh-text { flex: 1; min-width: 0; }
+      #invoice-print-root .lh-name { font-size: 18px; font-weight: 800; color: #0f172a; line-height: 1.2; }
+      #invoice-print-root .lh-addr { font-size: 11px; color: #334155; margin-top: 2px; }
+      #invoice-print-root .lh-role { font-size: 12px; font-weight: 700; color: #b91c1c; margin-top: 2px; }
+      #invoice-print-root .lh-gst { font-size: 11px; font-weight: 700; color: #0f172a; margin-top: 2px; }
+      #invoice-print-root .lh-contact { font-size: 10.5px; color: #334155; margin-top: 2px; }
+      #invoice-print-root .lh-rule-thick { height: 2px; background: #0f172a !important; width: 100%; }
+      #invoice-print-root .lh-rule-thin { height: 1px; background: #b91c1c !important; width: 100%; margin-top: 2px; margin-bottom: 8px; }
+      #invoice-print-root .title-bar { border: 1px solid #1e293b; background: #f1f5f9 !important; text-align: center; padding: 6px; font-size: 14px; font-weight: 800; letter-spacing: 0.6px; color: #0f172a; }
+      #invoice-print-root .title-bar span { border-bottom: 1.5px solid #0f172a; padding-bottom: 1px; }
+      #invoice-print-root table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+      #invoice-print-root td, #invoice-print-root th { border: 1px solid #1e293b; padding: 5px 6px; vertical-align: middle; word-wrap: break-word; }
+      #invoice-print-root .bold { font-weight: 700; }
+      #invoice-print-root .c { text-align: center; }
+      #invoice-print-root .l { text-align: left; }
+      #invoice-print-root .r { text-align: right; }
+      #invoice-print-root .vm { vertical-align: middle; }
+      #invoice-print-root .lbl { background: #f8fafc !important; color: #334155; }
+      #invoice-print-root .sec-bar { background: #f1f5f9 !important; font-weight: 700; color: #0f172a; }
+      #invoice-print-root .total-row td { background: #e2e8f0 !important; font-weight: 800; color: #0f172a; }
+      #invoice-print-root .desc { padding: 10px 7px; line-height: 1.45; }
+      #invoice-print-root .meta-table { margin-top: -1px; }
+      #invoice-print-root .meta-table td { font-size: 10px; }
+      #invoice-print-root .items-table { margin-top: -1px; }
+      #invoice-print-root .items-table th { background: #f1f5f9 !important; color: #0f172a; font-size: 9.5px; font-weight: 700; text-align: center; padding: 6px 4px; }
+      #invoice-print-root .summary-table { margin-top: -1px; }
+      #invoice-print-root .footer-notes { margin-top: 18px; display: flex; justify-content: space-between; align-items: flex-start; font-size: 10.5px; color: #334155; }
+      #invoice-print-root .notes-left p { margin: 0 0 10px 0; font-style: italic; }
+      #invoice-print-root .sig-right { text-align: right; min-width: 190px; color: #0f172a; }
+      #invoice-print-root .sig-space { height: 48px; }
+      #invoice-print-root .sig-line { border-top: 1px solid #1e293b; padding-top: 4px; display: inline-block; min-width: 150px; text-align: center; font-weight: 700; color: #334155; }
+      #invoice-print-root .page-footer { margin-top: 24px; border-top: 1px solid #cbd5e1; padding-top: 6px; text-align: center; font-size: 9.5px; color: #475569; }
+    }
+  `;
+
+  const rootEl = document.createElement('div');
+  rootEl.id = 'invoice-print-root';
+  rootEl.innerHTML = `
+    <div class="accent-bar"><div class="accent-red"></div><div class="accent-navy"></div></div>
+    <div class="letterhead">
+      <img src="${logoUrl}" alt="M/S Shiv Enterprise Logo" class="lh-logo" />
+      <div class="lh-text">
+        <div class="lh-name">M/S Shiv Enterprise</div>
+        <div class="lh-addr">Barthakur Mill Road, Ulubari, Guwahati - 781007</div>
+        <div class="lh-role">Govt Reg Electrical Contractor and Supplier</div>
+        <div class="lh-gst">GSTIN No : 18ASKPM4238N1Z4</div>
+        <div class="lh-contact">Phone No : 9864602637 &nbsp;|&nbsp; Email : hello@shiventerprise.org</div>
+      </div>
+    </div>
+    <div class="lh-rule-thick"></div>
+    <div class="lh-rule-thin"></div>
+    <div class="title-bar"><span>TAX INVOICE</span></div>
+    <table class="meta-table">
+      <colgroup>
+        <col style="width: 20%" /><col style="width: 20%" /><col style="width: 23%" /><col style="width: 37%" />
+      </colgroup>
+      <tr>
+        <td colspan="2" class="bold">Name: ${escapeHtml(invoice.supplierName)}</td>
+        <td class="lbl">Invoice No:</td>
+        <td class="bold">${escapeHtml(invoice.invoiceNo)}</td>
+      </tr>
+      <tr>
+        <td colspan="2">Address: ${escapeHtml(invoice.supplierAddress || '-')}</td>
+        <td class="lbl">Invoice Date:</td>
+        <td class="bold">${escapeHtml(formatDisplayDate(invoice.invoiceDate))}</td>
+      </tr>
+      <tr>
+        <td colspan="2" class="bold">GSTIN: ${escapeHtml(invoice.supplierGstin || '-')}</td>
+        <td colspan="2" rowspan="2" class="bold" style="vertical-align: top;">
+          Buyer's Order No: ${escapeHtml(invoice.buyersOrderNo || '-')}<br/>
+          Dated :- ${escapeHtml(invoice.buyersOrderDate ? formatDisplayDate(invoice.buyersOrderDate) : '-')}
+        </td>
+      </tr>
+      <tr>
+        <td colspan="2" class="bold">PAN: ${escapeHtml(invoice.supplierPan || '-')}</td>
+      </tr>
+      <tr>
+        <td class="bold">State: ${escapeHtml(invoice.supplierState || '-')}</td>
+        <td class="bold">State Code: ${escapeHtml(invoice.supplierStateCode || '-')}</td>
+        <td class="lbl">M.B No:</td>
+        <td class="bold">${escapeHtml(invoice.mbNo || '')}</td>
+      </tr>
+      <tr>
+        <td colspan="2" class="bold">Contact No: ${escapeHtml(invoice.supplierContact || '-')}</td>
+        <td class="lbl">Page No:</td>
+        <td class="bold">${escapeHtml(invoice.pageNo || '')}</td>
+      </tr>
+      <tr>
+        <td colspan="2" class="sec-bar">Billed to:</td>
+        <td class="lbl">Receipt Voucher No:</td>
+        <td class="bold">${escapeHtml(invoice.receiptVoucherNo || '')}</td>
+      </tr>
+      <tr>
+        <td colspan="2" class="bold">${escapeHtml(invoice.billedToName)}</td>
+        <td class="lbl">Receipt Voucher Date:</td>
+        <td class="bold">${escapeHtml(invoice.receiptVoucherDate ? formatDisplayDate(invoice.receiptVoucherDate) : '')}</td>
+      </tr>
+      <tr>
+        <td colspan="2" rowspan="2" style="vertical-align: top;">${escapeHtml(invoice.billedToAddress || '-').replace(/\n/g, '<br/>')}</td>
+        <td rowspan="2" class="lbl">Date of Completion:</td>
+        <td rowspan="2" class="bold">${escapeHtml(invoice.dateOfCompletion ? formatDisplayDate(invoice.dateOfCompletion) : '')}</td>
+      </tr>
+      <tr></tr>
+      <tr>
+        <td colspan="2" class="bold">GSTIN No : ${escapeHtml(invoice.billedToGstin || '-')}</td>
+        <td class="lbl">P.O No:</td>
+        <td class="bold">${escapeHtml(invoice.poNo || '')}</td>
+      </tr>
+      <tr>
+        <td colspan="2" class="bold l">PAN No: ${escapeHtml(invoice.billedToPan || '-')}</td>
+        <td class="lbl">P.O Date:</td>
+        <td class="bold">${escapeHtml(invoice.poDate ? formatDisplayDate(invoice.poDate) : '')}</td>
+      </tr>
+    </table>
+    <table class="items-table">
+      <colgroup>
+        <col style="width: 5%" /><col style="width: 26%" /><col style="width: 8%" />
+        <col style="width: 13%" /><col style="width: 7%" /><col style="width: 11%" />
+        <col style="width: 7%" /><col style="width: 10%" /><col style="width: 13%" />
+      </colgroup>
+      <thead>
+        <tr>
+          <th>Sl.No</th>
+          <th>Description of Services</th>
+          <th>SAC</th>
+          <th>Taxable Amount (Rs)</th>
+          <th>CGST Rate (%)</th>
+          <th>CGST Amount</th>
+          <th>SGST Rate (%)</th>
+          <th>SGST Amount</th>
+          <th>Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${itemRowsHtml}
+      </tbody>
+    </table>
+    <table class="summary-table">
+      <colgroup>
+        <col style="width: 40%" /><col style="width: 37%" /><col style="width: 23%" />
+      </colgroup>
+      <tr>
+        <td rowspan="2" style="vertical-align: top;">
+          <div style="color:#475569;">Total Invoice Amount (In Words) :</div>
+          <div class="bold" style="margin-top: 4px; line-height: 1.35;">${escapeHtml(words)}</div>
+        </td>
+        <td class="c bold lbl" style="padding: 8px; font-size: 11.5px;">TOTAL</td>
+        <td class="lbl"></td>
+      </tr>
+      <tr>
+        <td class="bold" style="color:#334155;">Total Taxable Amount</td>
+        <td class="r bold">${fmt(invoice.totalTaxableAmount)}</td>
+      </tr>
+      <tr>
+        <td class="sec-bar">Bank Account Details:</td>
+        <td class="bold" style="color:#334155;">Add CGST ${escapeHtml(cgstLabel)}</td>
+        <td class="r">${fmt(invoice.totalCgstAmount)}</td>
+      </tr>
+      <tr>
+        <td class="bold">Bank Name: ${escapeHtml(invoice.bankName || '-')}</td>
+        <td class="bold" style="color:#334155;">Add SGST ${escapeHtml(sgstLabel)}</td>
+        <td class="r">${fmt(invoice.totalSgstAmount)}</td>
+      </tr>
+      <tr>
+        <td class="bold">Bank A/C No: ${escapeHtml(invoice.bankAccountNo || '-')}</td>
+        <td class="bold" style="color:#334155;">Total Invoice Value</td>
+        <td class="r bold">${fmt(invoice.totalInvoiceValue)}</td>
+      </tr>
+      <tr class="total-row">
+        <td style="background:#fff !important; font-weight:700;">Bank IFSC: ${escapeHtml(invoice.bankIfsc || '-')}</td>
+        <td>Rounded Off</td>
+        <td class="r">${fmt(invoice.roundedOffTotal)}</td>
+      </tr>
+    </table>
+    <div class="footer-notes">
+      <div class="notes-left">
+        <p>${escapeHtml(invoice.jurisdictionNote || 'E. & O.E. Subject to Gauhati Jurisdiction.')}</p>
+        <p>${escapeHtml(invoice.certificationNote || 'Certified that the particulars given above are true & correct.')}</p>
+      </div>
+      <div class="sig-right">
+        <div class="bold">For ${escapeHtml(invoice.supplierName)}</div>
+        <div class="sig-space"></div>
+        <div class="sig-line">Authorized Signatory</div>
+      </div>
+    </div>
+    <div class="page-footer">
+      Barthakur Mill Road, Ulubari, Guwahati - 781007 &nbsp;|&nbsp; Phone: 9864602637 &nbsp;|&nbsp; Email: hello@shiventerprise.org
+    </div>
+    <div class="accent-bar" style="margin-top:8px; margin-bottom:0;"><div class="accent-red"></div><div class="accent-navy"></div></div>
+  `;
+
+  document.head.appendChild(styleEl);
+  document.body.appendChild(rootEl);
+  document.body.setAttribute('data-printing-invoice', 'true');
+
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    document.body.removeAttribute('data-printing-invoice');
+    rootEl.remove();
+    styleEl.remove();
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+
+  const runPrint = () => {
+    window.focus();
+    window.print();
+    // Fallback cleanup in case afterprint does not fire in embedded browsers
+    window.setTimeout(cleanup, 60000);
+  };
+
+  const img = rootEl.querySelector('img');
+  if (img && !img.complete) {
+    img.addEventListener('load', () => window.setTimeout(runPrint, 60), { once: true });
+    img.addEventListener('error', () => window.setTimeout(runPrint, 60), { once: true });
+  } else {
+    window.setTimeout(runPrint, 60);
+  }
+}
+
+const STATUS_BADGE_CLASS: Record<InvoiceStatus, string> = {
+  Draft: 'bg-slate-100 text-slate-700 border-slate-200',
+  Issued: 'bg-blue-50 text-blue-700 border-blue-200',
+  Paid: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  Cancelled: 'bg-rose-50 text-rose-700 border-rose-200',
+};
+
+export function InvoicesView({
+  uid,
+  workspace,
+  workOrders,
+  invoices,
+}: InvoicesViewProps) {
+  const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [woFilter, setWoFilter] = useState<string>('ALL');
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
+  const [form, setForm] = useState<InvoiceFormState>(() => buildInitialForm(invoices));
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Invoice | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const sortedInvoices = useMemo(
+    () =>
+      [...invoices].sort((a, b) => {
+        const dCmp = b.invoiceDate.localeCompare(a.invoiceDate);
+        if (dCmp !== 0) return dCmp;
+        return b.invoiceNo.localeCompare(a.invoiceNo);
+      }),
+    [invoices],
+  );
+
+  const filteredInvoices = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return sortedInvoices.filter((inv) => {
+      if (statusFilter !== 'ALL' && inv.status !== statusFilter) return false;
+      if (woFilter === 'UNLINKED' && inv.workOrderId) return false;
+      if (woFilter !== 'ALL' && woFilter !== 'UNLINKED' && inv.workOrderId !== woFilter) return false;
+      if (!q) return true;
+      return (
+        inv.invoiceNo.toLowerCase().includes(q) ||
+        inv.billedToName.toLowerCase().includes(q) ||
+        inv.buyersOrderNo.toLowerCase().includes(q) ||
+        inv.poNo.toLowerCase().includes(q) ||
+        inv.mbNo.toLowerCase().includes(q) ||
+        inv.workOrderNo.toLowerCase().includes(q) ||
+        inv.items.some((i) => i.description.toLowerCase().includes(q))
+      );
+    });
+  }, [sortedInvoices, search, statusFilter, woFilter]);
+
+  const metrics = useMemo(() => {
+    const active = invoices.filter((i) => i.status !== 'Cancelled');
+    const totalBilled = active.reduce((s, i) => s + i.roundedOffTotal, 0);
+    const paidValue = invoices
+      .filter((i) => i.status === 'Paid')
+      .reduce((s, i) => s + i.roundedOffTotal, 0);
+    const pendingValue = invoices
+      .filter((i) => i.status === 'Issued' || i.status === 'Draft')
+      .reduce((s, i) => s + i.roundedOffTotal, 0);
+    const totalGst = active.reduce((s, i) => s + i.totalCgstAmount + i.totalSgstAmount, 0);
+    return { totalCount: invoices.length, totalBilled, paidValue, pendingValue, totalGst };
+  }, [invoices]);
+
+  // Live computed line items & totals in the form
+  const computedItems = useMemo(
+    () => form.items.map((it) => computeInvoiceLineItem(it)),
+    [form.items],
+  );
+  const computedTotals = useMemo(() => computeInvoiceTotals(computedItems), [computedItems]);
+  const autoAmountInWords = useMemo(
+    () => numberToIndianRupeesWords(computedTotals.roundedOffTotal),
+    [computedTotals.roundedOffTotal],
+  );
+  const effectiveAmountInWords = form.customWords ? form.amountInWords : autoAmountInWords;
+
+  const openCreateModal = () => {
+    setEditingInvoice(null);
+    setForm(buildInitialForm(invoices));
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (inv: Invoice) => {
+    setEditingInvoice(inv);
+    setForm(formFromInvoice(inv, false, invoices));
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const openDuplicateModal = (inv: Invoice) => {
+    setEditingInvoice(null);
+    setForm(formFromInvoice(inv, true, invoices));
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleSelectWorkOrder = (woId: string) => {
+    const selected = workOrders.find((w) => w.id === woId);
+    setForm((prev) => {
+      const nextItems = [...prev.items];
+      if (selected && nextItems.length > 0 && !nextItems[0].description.trim()) {
+        nextItems[0] = { ...nextItems[0], description: selected.title };
+      }
+      return {
+        ...prev,
+        workOrderId: woId,
+        poNo: selected?.poNumber && !prev.poNo ? selected.poNumber : prev.poNo,
+        poDate: selected?.poDate && !prev.poDate ? selected.poDate : prev.poDate,
+        billedToName: selected?.clientName && !prev.billedToName ? selected.clientName : prev.billedToName,
+        buyersOrderNo: selected?.workOrderNo && !prev.buyersOrderNo ? selected.workOrderNo : prev.buyersOrderNo,
+        buyersOrderDate: selected?.workOrderDate && !prev.buyersOrderDate ? selected.workOrderDate : prev.buyersOrderDate,
+        items: nextItems,
+      };
+    });
+  };
+
+  const handleUpdateItem = (index: number, patch: Partial<LineItemDraft>) => {
+    setForm((prev) => ({
+      ...prev,
+      items: prev.items.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+    }));
+  };
+
+  const handleAddItem = () => {
+    if (form.items.length >= BLUEPRINT_LIMITS.Invoice.maxItems) return;
+    setForm((prev) => ({ ...prev, items: [...prev.items, emptyItem()] }));
+  };
+
+  const handleRemoveItem = (index: number) => {
+    if (form.items.length <= 1) return;
+    setForm((prev) => ({ ...prev, items: prev.items.filter((_, i) => i !== index) }));
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    const wo = workOrders.find((w) => w.id === form.workOrderId);
+    setSaving(true);
+    try {
+      const payload = {
+        workOrderId: wo ? wo.id : '',
+        workOrderNo: wo ? wo.workOrderNo : '',
+        invoiceNo: form.invoiceNo,
+        invoiceDate: form.invoiceDate,
+        supplierName: form.supplierName,
+        supplierAddress: form.supplierAddress,
+        supplierGstin: form.supplierGstin,
+        supplierPan: form.supplierPan,
+        supplierState: form.supplierState,
+        supplierStateCode: form.supplierStateCode,
+        supplierContact: form.supplierContact,
+        billedToName: form.billedToName,
+        billedToAddress: form.billedToAddress,
+        billedToGstin: form.billedToGstin,
+        billedToPan: form.billedToPan,
+        buyersOrderNo: form.buyersOrderNo,
+        buyersOrderDate: form.buyersOrderDate,
+        mbNo: form.mbNo,
+        pageNo: form.pageNo,
+        receiptVoucherNo: form.receiptVoucherNo,
+        receiptVoucherDate: form.receiptVoucherDate,
+        dateOfCompletion: form.dateOfCompletion,
+        poNo: form.poNo,
+        poDate: form.poDate,
+        items: form.items,
+        amountInWords: effectiveAmountInWords,
+        bankName: form.bankName,
+        bankAccountNo: form.bankAccountNo,
+        bankIfsc: form.bankIfsc,
+        jurisdictionNote: form.jurisdictionNote,
+        certificationNote: form.certificationNote,
+        status: form.status,
+      };
+      if (editingInvoice) {
+        await updateInvoice(editingInvoice.id, payload);
+      } else {
+        await createInvoice(uid, payload);
+      }
+      setModalOpen(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to save invoice.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleStatusChange = async (inv: Invoice, status: InvoiceStatus) => {
+    setActionError(null);
+    try {
+      await updateInvoiceStatus(inv.id, status);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update invoice status.');
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await deleteInvoice(deleteTarget.id);
+      if (previewInvoice?.id === deleteTarget.id) setPreviewInvoice(null);
+      setDeleteTarget(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete invoice.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const inputCls =
+    'w-full px-3 py-2 text-xs border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600';
+  const labelCls = 'block text-xs font-medium text-slate-700 mb-1';
+
+  return (
+    <div className="space-y-5">
+      {/* KPI Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
+          <div className="text-xs font-medium text-slate-500">Total Invoices</div>
+          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
+            {metrics.totalCount}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            GST Collected: <span className="font-mono tabular-nums font-medium">{formatCurrency(metrics.totalGst, currency)}</span>
+          </div>
+        </div>
+        <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
+          <div className="text-xs font-medium text-slate-500">Total Billed Value</div>
+          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
+            {formatCurrency(metrics.totalBilled, currency)}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">Excluding cancelled invoices</div>
+        </div>
+        <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
+          <div className="text-xs font-medium text-slate-500">Paid Invoices</div>
+          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
+            {formatCurrency(metrics.paidValue, currency)}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {invoices.filter((i) => i.status === 'Paid').length} invoice(s) settled
+          </div>
+        </div>
+        <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
+          <div className="text-xs font-medium text-slate-500">Draft & Issued Value</div>
+          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-blue-700">
+            {formatCurrency(metrics.pendingValue, currency)}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {invoices.filter((i) => i.status === 'Issued' || i.status === 'Draft').length} awaiting settlement
+          </div>
+        </div>
+      </div>
+
+      {actionError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-md px-4 py-2.5 text-xs text-rose-800">
+          {actionError}
+        </div>
+      )}
+
+      {/* Main Ledger Card */}
+      <div className="bg-white/95 border border-slate-200 rounded-lg overflow-hidden">
+        <div className="p-4 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
+            <div className="relative flex-1 max-w-sm">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search invoice no, client, P.O., M.B. no..."
+                className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 text-xs border border-slate-300 rounded-md bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+            >
+              <option value="ALL">All Statuses</option>
+              {BLUEPRINT_LIMITS.Invoice.statuses.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <select
+              value={woFilter}
+              onChange={(e) => setWoFilter(e.target.value)}
+              className="px-3 py-2 text-xs border border-slate-300 rounded-md bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 max-w-[220px]"
+            >
+              <option value="ALL">All Projects</option>
+              <option value="UNLINKED">Unlinked / Standalone</option>
+              {workOrders.map((wo) => (
+                <option key={wo.id} value={wo.id}>
+                  {wo.workOrderNo} — {wo.title}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={filteredInvoices.length === 0}
+              onClick={() => exportInvoicesExcel(workspace, filteredInvoices)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Export Excel</span>
+            </button>
+            <button
+              type="button"
+              disabled={filteredInvoices.length === 0}
+              onClick={() => exportInvoicesRegisterPdf(workspace, filteredInvoices)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5 text-slate-700" />
+              <span>Register PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Create Tax Invoice</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                <th className="px-4 py-3 whitespace-nowrap">Invoice No & Date</th>
+                <th className="px-4 py-3 whitespace-nowrap">Project / P.O. / M.B.</th>
+                <th className="px-4 py-3">Billed To</th>
+                <th className="px-4 py-3 text-right whitespace-nowrap">Taxable / GST</th>
+                <th className="px-4 py-3 text-right whitespace-nowrap">Rounded Total</th>
+                <th className="px-4 py-3 whitespace-nowrap">Status</th>
+                <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 text-xs">
+              {filteredInvoices.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                    {invoices.length === 0
+                      ? 'No tax invoices created yet. Click "Create Tax Invoice" to generate your first GST project invoice.'
+                      : 'No invoices match your current search or filter.'}
+                  </td>
+                </tr>
+              ) : (
+                filteredInvoices.map((inv) => {
+                  const isLocked = inv.status === 'Paid' || inv.status === 'Cancelled';
+                  const gstTotal = inv.totalCgstAmount + inv.totalSgstAmount;
+                  return (
+                    <tr key={inv.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="px-4 py-3 align-top whitespace-nowrap">
+                        <div className="font-semibold text-slate-900 font-mono">{inv.invoiceNo}</div>
+                        <div className="text-slate-500 mt-0.5">{formatDisplayDate(inv.invoiceDate)}</div>
+                      </td>
+                      <td className="px-4 py-3 align-top">
+                        <div className="text-slate-800 font-medium">
+                          {inv.workOrderNo || 'Standalone'}
+                        </div>
+                        <div className="text-slate-500 mt-0.5">
+                          {inv.poNo ? `P.O.: ${inv.poNo}` : 'P.O.: -'}
+                          {inv.mbNo ? ` · M.B.: ${inv.mbNo}` : ''}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 align-top">
+                        <div className="font-medium text-slate-900">{inv.billedToName}</div>
+                        <div className="text-slate-500 mt-0.5 font-mono">
+                          {inv.billedToGstin ? `GSTIN: ${inv.billedToGstin}` : 'GSTIN: -'}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 align-top text-right whitespace-nowrap">
+                        <div className="font-mono tabular-nums text-slate-800">
+                          {formatCurrency(inv.totalTaxableAmount, currency)}
+                        </div>
+                        <div className="font-mono tabular-nums text-slate-500 mt-0.5">
+                          + {formatCurrency(gstTotal, currency)} GST
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 align-top text-right whitespace-nowrap">
+                        <div className="font-bold font-mono tabular-nums text-slate-900">
+                          {formatCurrency(inv.roundedOffTotal, currency)}
+                        </div>
+                        <div className="text-slate-500 mt-0.5">
+                          {inv.items.length} item{inv.items.length === 1 ? '' : 's'}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 align-top whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-xs font-medium ${STATUS_BADGE_CLASS[inv.status]}`}
+                        >
+                          {isLocked && <Lock className="w-3 h-3" />}
+                          {inv.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 align-top text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewInvoice(inv)}
+                            title="Preview & Print Tax Invoice"
+                            className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void exportTaxInvoicePdf(inv);
+                            }}
+                            title="Download Tax Invoice PDF"
+                            className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
+                          >
+                            <FileDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDuplicateModal(inv)}
+                            title="Duplicate Invoice"
+                            className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          {inv.status === 'Draft' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleStatusChange(inv, 'Issued')}
+                              title="Mark Issued"
+                              className="p-1.5 text-blue-600 hover:bg-blue-50 rounded cursor-pointer"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {!isLocked && (
+                            <button
+                              type="button"
+                              onClick={() => void handleStatusChange(inv, 'Paid')}
+                              title="Mark Paid (locks invoice)"
+                              className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {!isLocked && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(inv)}
+                              title="Edit Invoice"
+                              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(inv)}
+                            title="Delete Invoice"
+                            className="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Create / Edit Tax Invoice Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        maxWidth="max-w-5xl"
+        title={editingInvoice ? `Edit Tax Invoice ${editingInvoice.invoiceNo}` : 'Create Tax Invoice'}
+        subtitle="All GST invoice fields, automatic CGST/SGST calculation, and Indian rupees-in-words generation."
+      >
+        <form onSubmit={handleSave} className="max-h-[76vh] overflow-y-auto pr-1 space-y-6">
+          {formError && (
+            <div className="bg-rose-50 border border-rose-200 rounded-md px-3 py-2 text-xs text-rose-800">
+              {formError}
+            </div>
+          )}
+
+          {/* Section 1: Invoice & Order Details */}
+          <div className="space-y-3">
+            <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide border-b border-slate-200 pb-1.5">
+              1. Invoice & Order Details
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="md:col-span-2">
+                <label className={labelCls}>Link Project (Work Order — optional auto-fill)</label>
+                <select
+                  value={form.workOrderId}
+                  onChange={(e) => handleSelectWorkOrder(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">Standalone / No Linked Project</option>
+                  {workOrders.map((wo) => (
+                    <option key={wo.id} value={wo.id}>
+                      {wo.workOrderNo} — {wo.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={labelCls}>Invoice No *</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={BLUEPRINT_LIMITS.Invoice.invoiceNo.maxLength}
+                  value={form.invoiceNo}
+                  onChange={(e) => setForm((p) => ({ ...p, invoiceNo: e.target.value }))}
+                  placeholder="SE/26-27/01"
+                  className={`${inputCls} font-mono`}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Invoice Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={form.invoiceDate}
+                  onChange={(e) => setForm((p) => ({ ...p, invoiceDate: e.target.value }))}
+                  className={inputCls}
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className={labelCls}>Buyer's Order No</label>
+                <input
+                  type="text"
+                  maxLength={BLUEPRINT_LIMITS.Invoice.buyersOrderNo.maxLength}
+                  value={form.buyersOrderNo}
+                  onChange={(e) => setForm((p) => ({ ...p, buyersOrderNo: e.target.value }))}
+                  placeholder="CEO/GEC-1/Acctt-62/2025-26/2403"
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Buyer's Order Date</label>
+                <input
+                  type="date"
+                  value={form.buyersOrderDate}
+                  onChange={(e) => setForm((p) => ({ ...p, buyersOrderDate: e.target.value }))}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Status</label>
+                <select
+                  value={form.status}
+                  onChange={(e) => setForm((p) => ({ ...p, status: e.target.value as InvoiceStatus }))}
+                  className={inputCls}
+                >
+                  {BLUEPRINT_LIMITS.Invoice.statuses.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+                {(form.status === 'Paid' || form.status === 'Cancelled') && (
+                  <p className="text-[11px] text-amber-700 mt-1">
+                    Paid/Cancelled invoices lock further edits.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className={labelCls}>M.B No</label>
+                <input
+                  type="text"
+                  maxLength={BLUEPRINT_LIMITS.Invoice.mbNo.maxLength}
+                  value={form.mbNo}
+                  onChange={(e) => setForm((p) => ({ ...p, mbNo: e.target.value }))}
+                  placeholder="CESD - 455"
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Page No</label>
+                <input
+                  type="text"
+                  maxLength={BLUEPRINT_LIMITS.Invoice.pageNo.maxLength}
+                  value={form.pageNo}
+                  onChange={(e) => setForm((p) => ({ ...p, pageNo: e.target.value }))}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Receipt Voucher No</label>
+                <input
+                  type="text"
+                  maxLength={BLUEPRINT_LIMITS.Invoice.receiptVoucherNo.maxLength}
+                  value={form.receiptVoucherNo}
+                  onChange={(e) => setForm((p) => ({ ...p, receiptVoucherNo: e.target.value }))}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Receipt Voucher Date</label>
+                <input
+                  type="date"
+                  value={form.receiptVoucherDate}
+                  onChange={(e) => setForm((p) => ({ ...p, receiptVoucherDate: e.target.value }))}
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>Date of Completion</label>
+                <input
+                  type="date"
+                  value={form.dateOfCompletion}
+                  onChange={(e) => setForm((p) => ({ ...p, dateOfCompletion: e.target.value }))}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>P.O No</label>
+                <input
+                  type="text"
+                  maxLength={BLUEPRINT_LIMITS.Invoice.poNo.maxLength}
+                  value={form.poNo}
+                  onChange={(e) => setForm((p) => ({ ...p, poNo: e.target.value }))}
+                  placeholder="5600022179"
+                  className={`${inputCls} font-mono`}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>P.O Date</label>
+                <input
+                  type="date"
+                  value={form.poDate}
+                  onChange={(e) => setForm((p) => ({ ...p, poDate: e.target.value }))}
+                  className={inputCls}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Section 2: Supplier & Billed To */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-md p-4">
+              <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide border-b border-slate-200 pb-1.5">
+                2. Supplier Details
+              </h4>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="col-span-2">
+                  <label className={labelCls}>Supplier Name *</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={BLUEPRINT_LIMITS.Invoice.supplierName.maxLength}
+                    value={form.supplierName}
+                    onChange={(e) => setForm((p) => ({ ...p, supplierName: e.target.value }))}
+                    className={inputCls}
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className={labelCls}>Address</label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.Invoice.supplierAddress.maxLength}
+                    value={form.supplierAddress}
+                    onChange={(e) => setForm((p) => ({ ...p, supplierAddress: e.target.value }))}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>GSTIN</label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.Invoice.supplierGstin.maxLength}
+                    value={form.supplierGstin}
+                    onChange={(e) => setForm((p) => ({ ...p, supplierGstin: e.target.value.toUpperCase() }))}
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>PAN</label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.Invoice.supplierPan.maxLength}
+                    value={form.supplierPan}
+                    onChange={(e) => setForm((p) => ({ ...p, supplierPan: e.target.value.toUpperCase() }))}
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>State</label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.Invoice.supplierState.maxLength}
+                    value={form.supplierState}
+                    onChange={(e) => setForm((p) => ({ ...p, supplierState: e.target.value }))}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>State Code</label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.Invoice.supplierStateCode.maxLength}
+                    value={form.supplierStateCode}
+                    onChange={(e) => setForm((p) => ({ ...p, supplierStateCode: e.target.value }))}
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className={labelCls}>Contact No</label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.Invoice.supplierContact.maxLength}
+                    value={form.supplierContact}
+                    onChange={(e) => setForm((p) => ({ ...p, supplierContact: e.target.value }))}
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-md p-4">
+              <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide border-b border-slate-200 pb-1.5">
+                3. Billed To (Buyer) Details
+              </h4>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="col-span-2">
+                  <label className={labelCls}>Billed To Name *</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={BLUEPRINT_LIMITS.Invoice.billedToName.maxLength}
+                    value={form.billedToName}
+                    onChange={(e) => setForm((p) => ({ ...p, billedToName: e.target.value }))}
+                    placeholder="Chief Executive Officer, GEC-1"
+                    className={inputCls}
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className={labelCls}>Address</label>
+                  <textarea
+                    rows={3}
+                    maxLength={BLUEPRINT_LIMITS.Invoice.billedToAddress.maxLength}
+                    value={form.billedToAddress}
+                    onChange={(e) => setForm((p) => ({ ...p, billedToAddress: e.target.value }))}
+                    placeholder={'Guwahati Electrical Circle - I, APDCL, LAR\nUlubari, Guwahati - 781007'}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>GSTIN No</label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.Invoice.billedToGstin.maxLength}
+                    value={form.billedToGstin}
+                    onChange={(e) => setForm((p) => ({ ...p, billedToGstin: e.target.value.toUpperCase() }))}
+                    placeholder="18AABCL1354J1Z..."
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>PAN No</label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.Invoice.billedToPan.maxLength}
+                    value={form.billedToPan}
+                    onChange={(e) => setForm((p) => ({ ...p, billedToPan: e.target.value.toUpperCase() }))}
+                    placeholder="AABCL1354J"
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 4: Service Line Items */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+              <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide">
+                4. Description of Services & GST Calculation ({form.items.length}/{BLUEPRINT_LIMITS.Invoice.maxItems})
+              </h4>
+              <button
+                type="button"
+                onClick={handleAddItem}
+                disabled={form.items.length >= BLUEPRINT_LIMITS.Invoice.maxItems}
+                className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-medium rounded cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Add Row</span>
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {form.items.map((item, idx) => {
+                const calc = computedItems[idx];
+                return (
+                  <div
+                    key={idx}
+                    className="border border-slate-200 rounded-md p-3 bg-white space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex-1">
+                        <label className={labelCls}>Sl. No {idx + 1} — Description of Services *</label>
+                        <textarea
+                          rows={2}
+                          required
+                          maxLength={BLUEPRINT_LIMITS.Invoice.itemDescription.maxLength}
+                          value={item.description}
+                          onChange={(e) => handleUpdateItem(idx, { description: e.target.value })}
+                          placeholder="Construction of 11 KV line and 11/0.4 KV, 1x200 KVA substation..."
+                          className={inputCls}
+                        />
+                      </div>
+                      {form.items.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveItem(idx)}
+                          title="Remove row"
+                          className="mt-6 p-1.5 text-slate-400 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
+                      <div>
+                        <label className={labelCls}>SAC</label>
+                        <input
+                          type="text"
+                          maxLength={BLUEPRINT_LIMITS.Invoice.itemSac.maxLength}
+                          value={item.sac}
+                          onChange={(e) => handleUpdateItem(idx, { sac: e.target.value })}
+                          placeholder="995464"
+                          className={`${inputCls} font-mono`}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>Taxable Amt (Rs) *</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          required
+                          value={item.taxableAmount}
+                          onChange={(e) => handleUpdateItem(idx, { taxableAmount: e.target.value })}
+                          placeholder="0.00"
+                          className={`${inputCls} font-mono text-right`}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>CGST Rate (%)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="100"
+                          value={item.cgstRate}
+                          onChange={(e) => handleUpdateItem(idx, { cgstRate: e.target.value })}
+                          className={`${inputCls} font-mono text-right`}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>SGST Rate (%)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="100"
+                          value={item.sgstRate}
+                          onChange={(e) => handleUpdateItem(idx, { sgstRate: e.target.value })}
+                          className={`${inputCls} font-mono text-right`}
+                        />
+                      </div>
+                      <div className="text-right text-xs text-slate-600 pb-2">
+                        <div>CGST: <span className="font-mono">{formatCurrency(calc.cgstAmount, currency)}</span></div>
+                        <div>SGST: <span className="font-mono">{formatCurrency(calc.sgstAmount, currency)}</span></div>
+                      </div>
+                      <div className="text-right pb-2">
+                        <div className="text-[11px] text-slate-500">Line Total</div>
+                        <div className="font-bold font-mono tabular-nums text-slate-900">
+                          {formatCurrency(calc.lineTotal, currency)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Live Totals & Amount in Words */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 bg-slate-50 border border-slate-200 rounded-md p-4">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-medium text-slate-700">
+                    Total Invoice Amount (In Words)
+                  </label>
+                  {form.customWords && (
+                    <button
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, customWords: false, amountInWords: '' }))}
+                      className="text-[11px] text-blue-700 hover:underline cursor-pointer"
+                    >
+                      Reset to Auto
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={3}
+                  maxLength={BLUEPRINT_LIMITS.Invoice.amountInWords.maxLength}
+                  value={effectiveAmountInWords}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, customWords: true, amountInWords: e.target.value }))
+                  }
+                  className={inputCls}
+                />
+              </div>
+
+              <div className="space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Total Taxable Amount</span>
+                  <span className="font-mono tabular-nums font-medium text-slate-900">
+                    {formatCurrency(computedTotals.totalTaxableAmount, currency)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Add CGST</span>
+                  <span className="font-mono tabular-nums text-slate-900">
+                    {formatCurrency(computedTotals.totalCgstAmount, currency)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Add SGST</span>
+                  <span className="font-mono tabular-nums text-slate-900">
+                    {formatCurrency(computedTotals.totalSgstAmount, currency)}
+                  </span>
+                </div>
+                <div className="flex justify-between pt-1.5 border-t border-slate-200">
+                  <span className="font-semibold text-slate-800">Total Invoice Value</span>
+                  <span className="font-mono tabular-nums font-semibold text-slate-900">
+                    {formatCurrency(computedTotals.totalInvoiceValue, currency)}
+                  </span>
+                </div>
+                <div className="flex justify-between pt-1 border-t border-slate-300 text-sm">
+                  <span className="font-bold text-slate-900">Rounded Off</span>
+                  <span className="font-mono tabular-nums font-bold text-blue-800">
+                    {formatCurrency(computedTotals.roundedOffTotal, currency)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 5: Bank Details & Declarations */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="space-y-3">
+              <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide border-b border-slate-200 pb-1.5">
+                5. Bank Account Details
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-3">
+                  <label className={labelCls}>Bank Name</label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.Invoice.bankName.maxLength}
+                    value={form.bankName}
+                    onChange={(e) => setForm((p) => ({ ...p, bankName: e.target.value }))}
+                    className={inputCls}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className={labelCls}>Bank A/C No</label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.Invoice.bankAccountNo.maxLength}
+                    value={form.bankAccountNo}
+                    onChange={(e) => setForm((p) => ({ ...p, bankAccountNo: e.target.value }))}
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Bank IFSC</label>
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.Invoice.bankIfsc.maxLength}
+                    value={form.bankIfsc}
+                    onChange={(e) => setForm((p) => ({ ...p, bankIfsc: e.target.value.toUpperCase() }))}
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wide border-b border-slate-200 pb-1.5">
+                6. Declarations
+              </h4>
+              <div>
+                <label className={labelCls}>Jurisdiction Note</label>
+                <input
+                  type="text"
+                  maxLength={BLUEPRINT_LIMITS.Invoice.jurisdictionNote.maxLength}
+                  value={form.jurisdictionNote}
+                  onChange={(e) => setForm((p) => ({ ...p, jurisdictionNote: e.target.value }))}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Certification Note</label>
+                <input
+                  type="text"
+                  maxLength={BLUEPRINT_LIMITS.Invoice.certificationNote.maxLength}
+                  value={form.certificationNote}
+                  onChange={(e) => setForm((p) => ({ ...p, certificationNote: e.target.value }))}
+                  className={inputCls}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2 sticky bottom-0 bg-white pb-1">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="px-4 py-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-md cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+            >
+              {saving ? 'Saving...' : editingInvoice ? 'Save Changes' : 'Create Tax Invoice'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Printable TAX INVOICE Preview Modal */}
+      <Modal
+        open={Boolean(previewInvoice)}
+        onClose={() => setPreviewInvoice(null)}
+        maxWidth="max-w-4xl"
+        title={previewInvoice ? `TAX INVOICE — ${previewInvoice.invoiceNo}` : 'TAX INVOICE'}
+        subtitle={
+          previewInvoice
+            ? `Dated ${formatDisplayDate(previewInvoice.invoiceDate)} · Status: ${previewInvoice.status}`
+            : undefined
+        }
+      >
+        {previewInvoice && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => printInvoiceViaPortal(previewInvoice)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-md cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Invoice</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void exportTaxInvoicePdf(previewInvoice);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-md cursor-pointer"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                <span>Download PDF</span>
+              </button>
+            </div>
+
+            <div className="max-h-[68vh] overflow-y-auto bg-white border border-slate-200 p-6 shadow-inner">
+              {/* Top Accent Bar */}
+              <div className="flex h-1 w-full mb-3">
+                <div className="w-[24%] bg-red-700" />
+                <div className="w-[76%] bg-slate-900" />
+              </div>
+
+              {/* Branded Letterhead */}
+              <div className="flex items-center gap-4 pb-3">
+                <img
+                  src="/assets/aistudio/logo_png_976eda32.png"
+                  alt="M/S Shiv Enterprise Logo"
+                  className="w-[72px] h-[72px] object-contain shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="text-lg font-extrabold text-slate-900 leading-tight">
+                    M/S Shiv Enterprise
+                  </div>
+                  <div className="text-xs text-slate-700 mt-0.5">
+                    Barthakur Mill Road, Ulubari, Guwahati - 781007
+                  </div>
+                  <div className="text-xs font-bold text-red-700 mt-0.5">
+                    Govt Reg Electrical Contractor and Supplier
+                  </div>
+                  <div className="text-xs font-bold text-slate-900 mt-0.5">
+                    GSTIN No : 18ASKPM4238N1Z4
+                  </div>
+                  <div className="text-[11px] text-slate-700 mt-0.5">
+                    Phone No : 9864602637 &nbsp;|&nbsp; Email : hello@shiventerprise.org
+                  </div>
+                </div>
+              </div>
+              <div className="h-0.5 bg-slate-900 w-full" />
+              <div className="h-px bg-red-700 w-full mt-0.5 mb-2" />
+
+              {/* TAX INVOICE Title Bar */}
+              <div className="border border-slate-800 bg-slate-100 text-center py-1.5 font-extrabold text-sm tracking-wide text-slate-900">
+                <span className="border-b-2 border-slate-900 pb-0.5">TAX INVOICE</span>
+              </div>
+
+              {/* Header Grid */}
+              <table className="w-full border-collapse table-fixed text-[11px] text-slate-900 -mt-px">
+                <colgroup>
+                  <col className="w-[20%]" />
+                  <col className="w-[20%]" />
+                  <col className="w-[23%]" />
+                  <col className="w-[37%]" />
+                </colgroup>
+                <tbody>
+                  <tr>
+                    <td colSpan={2} className="border border-slate-800 px-2 py-1 font-bold">
+                      Name: {previewInvoice.supplierName}
+                    </td>
+                    <td className="border border-slate-800 bg-slate-50 text-slate-700 px-2 py-1">
+                      Invoice No:
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold font-mono">
+                      {previewInvoice.invoiceNo}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan={2} className="border border-slate-800 px-2 py-1">
+                      Address: {previewInvoice.supplierAddress || '-'}
+                    </td>
+                    <td className="border border-slate-800 bg-slate-50 text-slate-700 px-2 py-1">
+                      Invoice Date:
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      {formatDisplayDate(previewInvoice.invoiceDate)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan={2} className="border border-slate-800 px-2 py-1 font-bold">
+                      GSTIN: {previewInvoice.supplierGstin || '-'}
+                    </td>
+                    <td
+                      colSpan={2}
+                      rowSpan={2}
+                      className="border border-slate-800 px-2 py-1 font-bold align-top"
+                    >
+                      <div>Buyer's Order No: {previewInvoice.buyersOrderNo || '-'}</div>
+                      <div className="mt-0.5">
+                        Dated :-{' '}
+                        {previewInvoice.buyersOrderDate
+                          ? formatDisplayDate(previewInvoice.buyersOrderDate)
+                          : '-'}
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan={2} className="border border-slate-800 px-2 py-1 font-bold">
+                      PAN: {previewInvoice.supplierPan || '-'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      State: {previewInvoice.supplierState || '-'}
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      State Code: {previewInvoice.supplierStateCode || '-'}
+                    </td>
+                    <td className="border border-slate-800 bg-slate-50 text-slate-700 px-2 py-1">
+                      M.B No:
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      {previewInvoice.mbNo}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan={2} className="border border-slate-800 px-2 py-1 font-bold">
+                      Contact No: {previewInvoice.supplierContact || '-'}
+                    </td>
+                    <td className="border border-slate-800 bg-slate-50 text-slate-700 px-2 py-1">
+                      Page No:
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      {previewInvoice.pageNo}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan={2} className="border border-slate-800 bg-slate-100 px-2 py-1 font-bold">
+                      Billed to:
+                    </td>
+                    <td className="border border-slate-800 bg-slate-50 text-slate-700 px-2 py-1">
+                      Receipt Voucher No:
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      {previewInvoice.receiptVoucherNo}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan={2} className="border border-slate-800 px-2 py-1 font-bold">
+                      {previewInvoice.billedToName}
+                    </td>
+                    <td className="border border-slate-800 bg-slate-50 text-slate-700 px-2 py-1">
+                      Receipt Voucher Date:
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      {previewInvoice.receiptVoucherDate
+                        ? formatDisplayDate(previewInvoice.receiptVoucherDate)
+                        : ''}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td
+                      colSpan={2}
+                      className="border border-slate-800 px-2 py-1 whitespace-pre-line align-top"
+                    >
+                      {previewInvoice.billedToAddress || '-'}
+                    </td>
+                    <td className="border border-slate-800 bg-slate-50 text-slate-700 px-2 py-1">
+                      Date of Completion:
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      {previewInvoice.dateOfCompletion
+                        ? formatDisplayDate(previewInvoice.dateOfCompletion)
+                        : ''}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan={2} className="border border-slate-800 px-2 py-1 font-bold">
+                      GSTIN No : {previewInvoice.billedToGstin || '-'}
+                    </td>
+                    <td className="border border-slate-800 bg-slate-50 text-slate-700 px-2 py-1">
+                      P.O No:
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold font-mono">
+                      {previewInvoice.poNo}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td colSpan={2} className="border border-slate-800 px-2 py-1 font-bold text-left">
+                      PAN No: {previewInvoice.billedToPan || '-'}
+                    </td>
+                    <td className="border border-slate-800 bg-slate-50 text-slate-700 px-2 py-1">
+                      P.O Date:
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      {previewInvoice.poDate ? formatDisplayDate(previewInvoice.poDate) : ''}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              {/* Line Items Table */}
+              <table className="w-full border-collapse table-fixed text-[11px] text-slate-900 -mt-px">
+                <colgroup>
+                  <col className="w-[5%]" />
+                  <col className="w-[26%]" />
+                  <col className="w-[8%]" />
+                  <col className="w-[13%]" />
+                  <col className="w-[7%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[7%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[13%]" />
+                </colgroup>
+                <thead>
+                  <tr className="bg-slate-100 font-bold text-center text-[10px]">
+                    <th className="border border-slate-800 px-1 py-2">Sl.No</th>
+                    <th className="border border-slate-800 px-1 py-2">Description of Services</th>
+                    <th className="border border-slate-800 px-1 py-2">SAC</th>
+                    <th className="border border-slate-800 px-1 py-2">Taxable Amount (Rs)</th>
+                    <th className="border border-slate-800 px-1 py-2">CGST Rate (%)</th>
+                    <th className="border border-slate-800 px-1 py-2">CGST Amount</th>
+                    <th className="border border-slate-800 px-1 py-2">SGST Rate (%)</th>
+                    <th className="border border-slate-800 px-1 py-2">SGST Amount</th>
+                    <th className="border border-slate-800 px-1 py-2">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewInvoice.items.map((item, idx) => (
+                    <tr key={idx}>
+                      <td className="border border-slate-800 px-1 py-2.5 text-center align-middle">
+                        {idx + 1}
+                      </td>
+                      <td className="border border-slate-800 px-2 py-2.5 text-left whitespace-pre-line align-middle leading-relaxed">
+                        {item.description}
+                      </td>
+                      <td className="border border-slate-800 px-1 py-2.5 text-center font-mono align-middle">
+                        {item.sac || '-'}
+                      </td>
+                      <td className="border border-slate-800 px-1.5 py-2.5 text-right font-mono tabular-nums align-middle">
+                        {formatCurrency(item.taxableAmount, 'INR')}
+                      </td>
+                      <td className="border border-slate-800 px-1 py-2.5 text-center font-mono align-middle">
+                        {item.cgstRate}%
+                      </td>
+                      <td className="border border-slate-800 px-1.5 py-2.5 text-right font-mono tabular-nums align-middle">
+                        {formatCurrency(item.cgstAmount, 'INR')}
+                      </td>
+                      <td className="border border-slate-800 px-1 py-2.5 text-center font-mono align-middle">
+                        {item.sgstRate}%
+                      </td>
+                      <td className="border border-slate-800 px-1.5 py-2.5 text-right font-mono tabular-nums align-middle">
+                        {formatCurrency(item.sgstAmount, 'INR')}
+                      </td>
+                      <td className="border border-slate-800 px-1.5 py-2.5 text-right font-mono tabular-nums font-bold align-middle">
+                        {formatCurrency(item.lineTotal, 'INR')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              {/* Totals & Bank Account Block */}
+              <table className="w-full border-collapse table-fixed text-[11px] text-slate-900 -mt-px">
+                <colgroup>
+                  <col className="w-[40%]" />
+                  <col className="w-[37%]" />
+                  <col className="w-[23%]" />
+                </colgroup>
+                <tbody>
+                  <tr>
+                    <td rowSpan={2} className="border border-slate-800 px-2 py-1.5 align-top">
+                      <div className="text-slate-600">Total Invoice Amount (In Words) :</div>
+                      <div className="font-bold mt-1 leading-snug">
+                        {previewInvoice.amountInWords ||
+                          numberToIndianRupeesWords(previewInvoice.roundedOffTotal)}
+                      </div>
+                    </td>
+                    <td className="border border-slate-800 bg-slate-50 px-2 py-2 text-center font-bold">
+                      TOTAL
+                    </td>
+                    <td className="border border-slate-800 bg-slate-50 px-2 py-2" />
+                  </tr>
+                  <tr>
+                    <td className="border border-slate-800 px-2 py-1 font-bold text-slate-700">
+                      Total Taxable Amount
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 text-right font-mono tabular-nums font-bold">
+                      {formatCurrency(previewInvoice.totalTaxableAmount, 'INR')}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="border border-slate-800 bg-slate-100 px-2 py-1 font-bold">
+                      Bank Account Details:
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold text-slate-700">
+                      Add CGST {formatRateSummary(previewInvoice.items.map((i) => i.cgstRate))}
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 text-right font-mono tabular-nums">
+                      {formatCurrency(previewInvoice.totalCgstAmount, 'INR')}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      Bank Name: {previewInvoice.bankName || '-'}
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold text-slate-700">
+                      Add SGST {formatRateSummary(previewInvoice.items.map((i) => i.sgstRate))}
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 text-right font-mono tabular-nums">
+                      {formatCurrency(previewInvoice.totalSgstAmount, 'INR')}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      Bank A/C No: {previewInvoice.bankAccountNo || '-'}
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 font-bold text-slate-700">
+                      Total Invoice Value
+                    </td>
+                    <td className="border border-slate-800 px-2 py-1 text-right font-mono tabular-nums font-bold">
+                      {formatCurrency(previewInvoice.totalInvoiceValue, 'INR')}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="border border-slate-800 px-2 py-1 font-bold">
+                      Bank IFSC: {previewInvoice.bankIfsc || '-'}
+                    </td>
+                    <td className="border border-slate-800 bg-slate-200 px-2 py-1.5 font-extrabold">
+                      Rounded Off
+                    </td>
+                    <td className="border border-slate-800 bg-slate-200 px-2 py-1.5 text-right font-mono tabular-nums font-extrabold">
+                      {formatCurrency(previewInvoice.roundedOffTotal, 'INR')}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div className="mt-5 flex items-start justify-between gap-4 text-[11px] text-slate-700">
+                <div className="space-y-2 italic">
+                  <p>{previewInvoice.jurisdictionNote || 'E. & O.E. Subject to Gauhati Jurisdiction.'}</p>
+                  <p>
+                    {previewInvoice.certificationNote ||
+                      'Certified that the particulars given above are true & correct.'}
+                  </p>
+                </div>
+                <div className="text-right shrink-0 text-slate-900">
+                  <div className="font-bold">For {previewInvoice.supplierName}</div>
+                  <div className="h-12" />
+                  <div className="border-t border-slate-800 pt-1 px-5 text-center font-bold text-slate-700">
+                    Authorized Signatory
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-6 pt-2 border-t border-slate-300 text-center text-[10px] text-slate-600">
+                Barthakur Mill Road, Ulubari, Guwahati - 781007 &nbsp;|&nbsp; Phone: 9864602637 &nbsp;|&nbsp; Email: hello@shiventerprise.org
+              </div>
+              <div className="flex h-1 w-full mt-2">
+                <div className="w-[24%] bg-red-700" />
+                <div className="w-[76%] bg-slate-900" />
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Delete Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        maxWidth="max-w-md"
+        title="Delete Tax Invoice"
+        subtitle="This action removes the invoice record permanently from cloud storage."
+      >
+        {deleteTarget && (
+          <div className="space-y-4 text-xs text-slate-700">
+            <p>
+              Are you sure you want to delete invoice{' '}
+              <span className="font-semibold font-mono text-slate-900">{deleteTarget.invoiceNo}</span>{' '}
+              billed to <span className="font-semibold text-slate-900">{deleteTarget.billedToName}</span>?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="px-3.5 py-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded-md font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="px-3.5 py-2 bg-rose-700 hover:bg-rose-600 disabled:opacity-60 text-white rounded-md font-semibold cursor-pointer"
+              >
+                {deleting ? 'Deleting...' : 'Delete Invoice'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

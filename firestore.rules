@@ -404,6 +404,98 @@ service cloud.firestore {
         && data.data is string && data.data.size() >= 1 && data.data.size() <= 650000;
     }
 
+    function isValidInvoiceItem(entry) {
+      return entry is map
+        && entry.keys().hasAll([
+          'description', 'sac', 'taxableAmount', 'cgstRate', 'cgstAmount',
+          'sgstRate', 'sgstAmount', 'lineTotal'
+        ])
+        && entry.keys().hasOnly([
+          'description', 'sac', 'taxableAmount', 'cgstRate', 'cgstAmount',
+          'sgstRate', 'sgstAmount', 'lineTotal'
+        ])
+        && entry.description is string && entry.description.size() >= 1 && entry.description.size() <= 1000
+        && entry.sac is string && entry.sac.size() <= 24
+        && isNonNegNumber(entry.taxableAmount)
+        && isNonNegNumber(entry.cgstRate) && entry.cgstRate <= 100
+        && isNonNegNumber(entry.cgstAmount)
+        && isNonNegNumber(entry.sgstRate) && entry.sgstRate <= 100
+        && isNonNegNumber(entry.sgstAmount)
+        && isNonNegNumber(entry.lineTotal);
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderId', 'workOrderNo', 'invoiceNo', 'invoiceDate',
+          'supplierName', 'supplierAddress', 'supplierGstin', 'supplierPan',
+          'supplierState', 'supplierStateCode', 'supplierContact',
+          'billedToName', 'billedToAddress', 'billedToGstin', 'billedToPan',
+          'buyersOrderNo', 'buyersOrderDate', 'mbNo', 'pageNo',
+          'receiptVoucherNo', 'receiptVoucherDate', 'dateOfCompletion',
+          'poNo', 'poDate', 'items',
+          'totalTaxableAmount', 'totalCgstAmount', 'totalSgstAmount',
+          'totalInvoiceValue', 'roundedOffTotal', 'amountInWords',
+          'bankName', 'bankAccountNo', 'bankIfsc',
+          'jurisdictionNote', 'certificationNote', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderId', 'workOrderNo', 'invoiceNo', 'invoiceDate',
+          'supplierName', 'supplierAddress', 'supplierGstin', 'supplierPan',
+          'supplierState', 'supplierStateCode', 'supplierContact',
+          'billedToName', 'billedToAddress', 'billedToGstin', 'billedToPan',
+          'buyersOrderNo', 'buyersOrderDate', 'mbNo', 'pageNo',
+          'receiptVoucherNo', 'receiptVoucherDate', 'dateOfCompletion',
+          'poNo', 'poDate', 'items',
+          'totalTaxableAmount', 'totalCgstAmount', 'totalSgstAmount',
+          'totalInvoiceValue', 'roundedOffTotal', 'amountInWords',
+          'bankName', 'bankAccountNo', 'bankIfsc',
+          'jurisdictionNote', 'certificationNote', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidOptionalId(data.workOrderId)
+        && data.workOrderNo is string && data.workOrderNo.size() <= 64
+        && data.invoiceNo is string && data.invoiceNo.size() >= 1 && data.invoiceNo.size() <= 64
+        && isValidDateString(data.invoiceDate)
+        && data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 160
+        && data.supplierAddress is string && data.supplierAddress.size() <= 300
+        && data.supplierGstin is string && data.supplierGstin.size() <= 32
+        && data.supplierPan is string && data.supplierPan.size() <= 20
+        && data.supplierState is string && data.supplierState.size() <= 64
+        && data.supplierStateCode is string && data.supplierStateCode.size() <= 8
+        && data.supplierContact is string && data.supplierContact.size() <= 32
+        && data.billedToName is string && data.billedToName.size() >= 1 && data.billedToName.size() <= 200
+        && data.billedToAddress is string && data.billedToAddress.size() <= 400
+        && data.billedToGstin is string && data.billedToGstin.size() <= 32
+        && data.billedToPan is string && data.billedToPan.size() <= 20
+        && data.buyersOrderNo is string && data.buyersOrderNo.size() <= 120
+        && isValidOptionalDateString(data.buyersOrderDate)
+        && data.mbNo is string && data.mbNo.size() <= 64
+        && data.pageNo is string && data.pageNo.size() <= 64
+        && data.receiptVoucherNo is string && data.receiptVoucherNo.size() <= 64
+        && isValidOptionalDateString(data.receiptVoucherDate)
+        && isValidOptionalDateString(data.dateOfCompletion)
+        && data.poNo is string && data.poNo.size() <= 64
+        && isValidOptionalDateString(data.poDate)
+        && data.items is list
+        && data.items.size() >= 1 && data.items.size() <= 25
+        && isValidInvoiceItem(data.items[0])
+        && isNonNegNumber(data.totalTaxableAmount)
+        && isNonNegNumber(data.totalCgstAmount)
+        && isNonNegNumber(data.totalSgstAmount)
+        && isNonNegNumber(data.totalInvoiceValue)
+        && isNonNegNumber(data.roundedOffTotal)
+        && data.amountInWords is string && data.amountInWords.size() <= 300
+        && data.bankName is string && data.bankName.size() <= 120
+        && data.bankAccountNo is string && data.bankAccountNo.size() <= 48
+        && data.bankIfsc is string && data.bankIfsc.size() <= 20
+        && data.jurisdictionNote is string && data.jurisdictionNote.size() <= 200
+        && data.certificationNote is string && data.certificationNote.size() <= 240
+        && data.status in ['Draft', 'Issued', 'Paid', 'Cancelled'];
+    }
+
     // -------------------------------------------------------------------------
     // Relational Ownership Helpers
     // -------------------------------------------------------------------------
@@ -711,6 +803,39 @@ service cloud.firestore {
           && isOwner(existing().ownerId)
           && ownsFirmDocument(docId);
       }
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(invoiceId)
+        && isValidInvoice(incoming())
+        && isValidCreateTimestamps(incoming())
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
+      allow update: if isVerifiedUser() && isValidId(invoiceId)
+        && isOwner(existing().ownerId)
+        && !(existing().status in ['Paid', 'Cancelled'])
+        && isValidInvoice(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'workOrderId', 'workOrderNo', 'invoiceNo', 'invoiceDate',
+            'supplierName', 'supplierAddress', 'supplierGstin', 'supplierPan',
+            'supplierState', 'supplierStateCode', 'supplierContact',
+            'billedToName', 'billedToAddress', 'billedToGstin', 'billedToPan',
+            'buyersOrderNo', 'buyersOrderDate', 'mbNo', 'pageNo',
+            'receiptVoucherNo', 'receiptVoucherDate', 'dateOfCompletion',
+            'poNo', 'poDate', 'items',
+            'totalTaxableAmount', 'totalCgstAmount', 'totalSgstAmount',
+            'totalInvoiceValue', 'roundedOffTotal', 'amountInWords',
+            'bankName', 'bankAccountNo', 'bankIfsc',
+            'jurisdictionNote', 'certificationNote', 'status', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(invoiceId) && isOwner(existing().ownerId);
     }
   }
 }
