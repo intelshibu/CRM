@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react';
 import { Database, FileDown, FileSpreadsheet, ArrowUpRight } from 'lucide-react';
-import { formatCurrency, formatNumber } from '../lib/format';
+import { formatCurrency, formatDisplayDate, formatNumber } from '../lib/format';
 import { seedSampleOperationsData } from '../lib/firestoreService';
 import { exportExecutiveFinancialExcel } from '../lib/excelExport';
 import { exportExecutiveFinancialPdf } from '../lib/pdfExport';
+import { CostAnalysisPieChart } from './CostAnalysisPieChart';
 import type {
   CurrencyCode,
   EarnestMoney,
   InventoryItem,
+  Invoice,
   LabourPayment,
   Loan,
   ProjectExpense,
@@ -34,6 +36,7 @@ interface OverviewViewProps {
   vendorTransactions: VendorTransaction[];
   projectExpenses: ProjectExpense[];
   loans: Loan[];
+  invoices: Invoice[];
   onNavigate: (section: NavSection) => void;
 }
 
@@ -51,6 +54,7 @@ export function OverviewView({
   vendorTransactions,
   projectExpenses,
   loans,
+  invoices,
   onNavigate,
 }: OverviewViewProps) {
   const [seeding, setSeeding] = useState(false);
@@ -83,6 +87,19 @@ export function OverviewView({
     const loanPaid = loans.reduce((s, l) => s + l.paidAmount, 0);
     const loanRemaining = loanTotal - loanPaid;
 
+    const activeInvoices = invoices.filter((inv) => inv.status !== 'Cancelled');
+    const invoiceBilled = activeInvoices.reduce((s, inv) => s + inv.roundedOffTotal, 0);
+    const invoicePaid = invoices
+      .filter((inv) => inv.status === 'Paid')
+      .reduce((s, inv) => s + inv.roundedOffTotal, 0);
+    const invoicePending = invoices
+      .filter((inv) => inv.status === 'Issued' || inv.status === 'Draft')
+      .reduce((s, inv) => s + inv.roundedOffTotal, 0);
+    const invoiceGstTotal = activeInvoices.reduce(
+      (s, inv) => s + inv.totalCgstAmount + inv.totalSgstAmount,
+      0,
+    );
+
     return {
       totalContract,
       activeCount,
@@ -104,8 +121,12 @@ export function OverviewView({
       loanTotal,
       loanPaid,
       loanRemaining,
+      invoiceBilled,
+      invoicePaid,
+      invoicePending,
+      invoiceGstTotal,
     };
-  }, [workOrders, purchaseOrders, earnestMoney, securityDeposits, inventoryItems, labourPayments, vendorSummaries, projectExpenses, loans]);
+  }, [workOrders, purchaseOrders, earnestMoney, securityDeposits, inventoryItems, labourPayments, vendorSummaries, projectExpenses, loans, invoices]);
 
   const workOrderRollup = useMemo(() => {
     return workOrders.map((wo) => {
@@ -127,12 +148,16 @@ export function OverviewView({
       const labourSum = labourPayments
         .filter((l) => l.workOrderId === wo.id || l.workOrderNo === wo.workOrderNo)
         .reduce((s, l) => s + l.netPaid, 0);
-      const vendorSpend = vendorTransactions
-        .filter((t) => t.txType === 'Purchase' && t.workOrderNo === wo.workOrderNo)
-        .reduce((s, t) => s + t.amount, 0);
       const expenseSum = projectExpenses
         .filter((ex) => ex.workOrderId === wo.id || ex.workOrderNo === wo.workOrderNo)
         .reduce((s, ex) => s + ex.amount, 0);
+      const invoicedSum = invoices
+        .filter(
+          (inv) =>
+            inv.status !== 'Cancelled' &&
+            (inv.workOrderId === wo.id || (Boolean(wo.workOrderNo) && inv.workOrderNo === wo.workOrderNo)),
+        )
+        .reduce((s, inv) => s + inv.roundedOffTotal, 0);
 
       return {
         wo,
@@ -141,11 +166,21 @@ export function OverviewView({
         emdWithdrawn,
         sdHeld,
         labourSum,
-        vendorSpend,
         expenseSum,
+        invoicedSum,
       };
     });
-  }, [workOrders, purchaseOrders, earnestMoney, securityDeposits, labourPayments, vendorTransactions, projectExpenses]);
+  }, [workOrders, purchaseOrders, earnestMoney, securityDeposits, labourPayments, projectExpenses, invoices]);
+
+  const sortedInvoices = useMemo(
+    () =>
+      [...invoices].sort((a, b) => {
+        const dCmp = b.invoiceDate.localeCompare(a.invoiceDate);
+        if (dCmp !== 0) return dCmp;
+        return b.invoiceNo.localeCompare(a.invoiceNo);
+      }),
+    [invoices],
+  );
 
   const hasAnyData =
     workOrders.length > 0 ||
@@ -153,7 +188,8 @@ export function OverviewView({
     inventoryItems.length > 0 ||
     vendorSummaries.length > 0 ||
     projectExpenses.length > 0 ||
-    loans.length > 0;
+    loans.length > 0 ||
+    invoices.length > 0;
 
   const handleLoadSample = async () => {
     setSeeding(true);
@@ -279,8 +315,28 @@ export function OverviewView({
         </div>
       </section>
 
-      {/* Project Expenses & Loans Quick Summary */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {/* Project Expenses, Loans & Invoices Quick Summary */}
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white border border-slate-200 rounded-lg p-5 flex items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs text-slate-500">Tax Invoices Billed</div>
+            <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
+              {formatCurrency(metrics.invoiceBilled, currency)}
+            </div>
+            <div className="text-xs text-slate-500 font-mono tabular-nums">
+              Paid: {formatCurrency(metrics.invoicePaid, currency)} · {invoices.length} Invoices
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('invoices')}
+            className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <span>Open Invoices</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
         <div className="bg-white border border-slate-200 rounded-lg p-5 flex items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="text-xs text-slate-500">Project Expenses Logged</div>
@@ -323,6 +379,17 @@ export function OverviewView({
         </div>
       </section>
 
+      {/* Cost Analysis Pie Chart */}
+      <CostAnalysisPieChart
+        currency={currency}
+        workOrders={workOrders}
+        earnestMoney={earnestMoney}
+        securityDeposits={securityDeposits}
+        labourPayments={labourPayments}
+        projectExpenses={projectExpenses}
+        inventoryItems={inventoryItems}
+      />
+
       {/* Work Order Financial Tracking Matrix */}
       <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -331,7 +398,7 @@ export function OverviewView({
               Work Order Financial Tracking Breakdown
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Contract value vs. P.O. value, earnest money withdrawn, security deposits held, labour paid, project expenses, and vendor purchases
+              Contract value vs. invoiced amount, earnest money withdrawn, security deposits held, labour paid, and project expenses
             </p>
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
@@ -393,11 +460,11 @@ export function OverviewView({
                 <th className="py-3 px-4">Client Name</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Contract Value</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Invoiced</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">EMD Withdrawn</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Security Money Held</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Labour Paid</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Project Exp.</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Vendor Spend</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
@@ -408,7 +475,7 @@ export function OverviewView({
                   </td>
                 </tr>
               ) : (
-                workOrderRollup.map(({ wo, emdWithdrawn, sdHeld, labourSum, expenseSum, vendorSpend }) => (
+                workOrderRollup.map(({ wo, emdWithdrawn, sdHeld, labourSum, expenseSum, invoicedSum }) => (
                   <tr key={wo.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3 px-4 whitespace-nowrap">
                       <div className="font-mono text-xs font-medium text-blue-700">{wo.workOrderNo}</div>
@@ -445,6 +512,9 @@ export function OverviewView({
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
                       {formatCurrency(wo.contractValue, currency)}
                     </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700 font-medium whitespace-nowrap">
+                      {formatCurrency(invoicedSum, currency)}
+                    </td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                       {formatCurrency(emdWithdrawn, currency)}
                     </td>
@@ -457,11 +527,114 @@ export function OverviewView({
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                       {formatCurrency(expenseSum, currency)}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                      {formatCurrency(vendorSpend, currency)}
-                    </td>
                   </tr>
                 ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Invoice Details Section */}
+      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Invoice Details</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              GST tax invoices summary — Total GST: {formatCurrency(metrics.invoiceGstTotal, currency)} · Pending (Draft/Issued): {formatCurrency(metrics.invoicePending, currency)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('invoices')}
+            className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <span>Open Invoices</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                <th className="py-3 px-4 whitespace-nowrap">Invoice No & Date</th>
+                <th className="py-3 px-4">Client Name</th>
+                <th className="py-3 px-4 whitespace-nowrap">P.O. / M.B. No</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Taxable Amt</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">GST (CGST + SGST)</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Total Amount</th>
+                <th className="py-3 px-4 whitespace-nowrap">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {sortedInvoices.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 px-4 text-center text-sm text-slate-500">
+                    No tax invoices created yet. Create an invoice to track billing details here.
+                  </td>
+                </tr>
+              ) : (
+                sortedInvoices.map((inv) => {
+                  const linkedWo = workOrders.find(
+                    (w) =>
+                      w.id === inv.workOrderId ||
+                      (Boolean(inv.workOrderNo) && w.workOrderNo === inv.workOrderNo),
+                  );
+                  const gstSum = inv.totalCgstAmount + inv.totalSgstAmount;
+                  const statusCls =
+                    inv.status === 'Paid'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : inv.status === 'Issued'
+                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : inv.status === 'Cancelled'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : 'bg-slate-100 text-slate-700 border-slate-200';
+                  return (
+                    <tr key={inv.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="font-mono text-xs font-medium text-blue-700">
+                          {inv.invoiceNo}
+                        </div>
+                        <div className="font-mono text-xs text-slate-500 tabular-nums">
+                          {formatDisplayDate(inv.invoiceDate)}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-medium text-slate-900">
+                          {linkedWo?.clientName || inv.billedToName}
+                        </div>
+                        {linkedWo?.clientName && inv.billedToName && (
+                          <div className="text-xs text-slate-500">{inv.billedToName}</div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="font-mono text-xs text-slate-800">
+                          {inv.poNo ? `P.O.: ${inv.poNo}` : 'P.O.: —'}
+                        </div>
+                        <div className="font-mono text-xs text-slate-500">
+                          {inv.mbNo ? `M.B.: ${inv.mbNo}` : 'M.B.: —'}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        {formatCurrency(inv.totalTaxableAmount, currency)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        {formatCurrency(gstSum, currency)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                        {formatCurrency(inv.roundedOffTotal, currency)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded border text-xs font-medium ${statusCls}`}
+                        >
+                          {inv.status}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

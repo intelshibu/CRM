@@ -322,6 +322,7 @@ function DashboardShell() {
               vendorTransactions={ops.vendorTransactions}
               projectExpenses={ops.projectExpenses}
               loans={ops.loans}
+              invoices={ops.invoices}
               onNavigate={setActiveSection}
             />
           )}
