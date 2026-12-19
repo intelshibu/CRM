@@ -425,8 +425,7 @@ export function OverviewView({
                       </div>
                     </td>
                     <td className="py-3 px-4">
-                      <div className="font-medium text-slate-900">{wo.title}</div>
-                      <div className="text-xs text-slate-500">{wo.clientName}</div>
+                      <div className="font-medium text-slate-900">{wo.clientName}</div>
                     </td>
                     <td className="py-3 px-4 text-xs whitespace-nowrap">
                       <span
