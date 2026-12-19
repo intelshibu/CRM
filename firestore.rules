@@ -500,38 +500,6 @@ service cloud.firestore {
       return status in ['Draft', 'Issued', 'Paid', 'Cancelled'];
     }
 
-    function isValidInvoiceUpdate(data) {
-      return data.ownerId == existing().ownerId
-        && isValidUpdateTimestamps(data)
-        && (
-          (
-            data.diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-            && isValidInvoiceStatus(data.status)
-          )
-          || (
-            isValidInvoice(data)
-            && (
-              data.workOrderId == existing().workOrderId
-              || data.workOrderId == ''
-              || ownsWorkOrder(data.workOrderId)
-            )
-            && data.diff(existing()).affectedKeys().hasOnly([
-              'workOrderId', 'workOrderNo', 'invoiceNo', 'invoiceDate',
-              'supplierName', 'supplierAddress', 'supplierGstin', 'supplierPan',
-              'supplierState', 'supplierStateCode', 'supplierContact',
-              'billedToName', 'billedToAddress', 'billedToGstin', 'billedToPan',
-              'buyersOrderNo', 'buyersOrderDate', 'mbNo', 'pageNo',
-              'receiptVoucherNo', 'receiptVoucherDate', 'dateOfCompletion',
-              'poNo', 'poDate', 'items',
-              'totalTaxableAmount', 'totalCgstAmount', 'totalSgstAmount',
-              'totalInvoiceValue', 'roundedOffTotal', 'amountInWords',
-              'bankName', 'bankAccountNo', 'bankIfsc',
-              'jurisdictionNote', 'certificationNote', 'status', 'updatedAt'
-            ])
-          )
-        );
-    }
-
     // -------------------------------------------------------------------------
     // Relational Ownership Helpers
     // -------------------------------------------------------------------------
@@ -851,7 +819,15 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(invoiceId)
         && isOwner(existing().ownerId)
         && !(existing().status in ['Paid', 'Cancelled'])
-        && isValidInvoiceUpdate(incoming());
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidInvoice(incoming())
+        && (
+          incoming().workOrderId == existing().workOrderId
+          || incoming().workOrderId == ''
+          || ownsWorkOrder(incoming().workOrderId)
+        );
       allow delete: if isVerifiedUser() && isValidId(invoiceId) && isOwner(existing().ownerId);
     }
   }
