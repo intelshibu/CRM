@@ -252,7 +252,16 @@ function printInvoiceViaPortal(invoice: Invoice): void {
   styleEl.textContent = `
     #invoice-print-root { display: none; }
     @media print {
-      @page { size: A4 portrait; margin: 10mm; }
+      @page {
+        size: A4 portrait;
+        margin: 0;
+        @top-left { content: none; }
+        @top-center { content: none; }
+        @top-right { content: none; }
+        @bottom-left { content: none; }
+        @bottom-center { content: none; }
+        @bottom-right { content: none; }
+      }
       body[data-printing-invoice="true"] {
         background: #fff !important;
         margin: 0 !important;
@@ -265,7 +274,9 @@ function printInvoiceViaPortal(invoice: Invoice): void {
       }
       body[data-printing-invoice="true"] #invoice-print-root {
         display: block !important;
+        box-sizing: border-box;
         width: 100%;
+        padding: 10mm;
         font-family: Arial, Helvetica, sans-serif;
         color: #0f172a;
         font-size: 10.5px;
