@@ -1131,25 +1131,34 @@ export function InvoicesView({
               </div>
 
               <div className="md:col-span-2">
-                <label className={labelCls}>Buyer's Order No *</label>
+                <label className={`${labelCls} flex items-center justify-between`}>
+                  <span>Buyer&apos;s Order No *</span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-normal text-slate-500">
+                    <Lock className="w-2.5 h-2.5" />
+                    Auto-filled
+                  </span>
+                </label>
                 <input
                   type="text"
-                  required
+                  readOnly
+                  tabIndex={-1}
                   maxLength={BLUEPRINT_LIMITS.Invoice.buyersOrderNo.maxLength}
                   value={form.buyersOrderNo}
-                  onChange={(e) => setForm((p) => ({ ...p, buyersOrderNo: e.target.value }))}
-                  placeholder="CEO/GEC-1/Acctt-62/2025-26/2403"
-                  className={inputCls}
+                  placeholder="Auto-filled from Client Name"
+                  className={`${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                 />
               </div>
               <div>
-                <label className={labelCls}>Buyer's Order Date *</label>
+                <label className={`${labelCls} flex items-center justify-between`}>
+                  <span>Buyer&apos;s Order Date *</span>
+                  <Lock className="w-2.5 h-2.5 text-slate-400" />
+                </label>
                 <input
                   type="date"
-                  required
+                  readOnly
+                  tabIndex={-1}
                   value={form.buyersOrderDate}
-                  onChange={(e) => setForm((p) => ({ ...p, buyersOrderDate: e.target.value }))}
-                  className={inputCls}
+                  className={`${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed pointer-events-none focus:ring-0 focus:border-slate-300`}
                 />
               </div>
               <div>
@@ -1229,25 +1238,34 @@ export function InvoicesView({
                 />
               </div>
               <div>
-                <label className={labelCls}>P.O No *</label>
+                <label className={`${labelCls} flex items-center justify-between`}>
+                  <span>P.O No *</span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-normal text-slate-500">
+                    <Lock className="w-2.5 h-2.5" />
+                    Auto-filled
+                  </span>
+                </label>
                 <input
                   type="text"
-                  required
+                  readOnly
+                  tabIndex={-1}
                   maxLength={BLUEPRINT_LIMITS.Invoice.poNo.maxLength}
                   value={form.poNo}
-                  onChange={(e) => setForm((p) => ({ ...p, poNo: e.target.value }))}
-                  placeholder="5600022179"
-                  className={`${inputCls} font-mono`}
+                  placeholder="Auto-filled"
+                  className={`${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`}
                 />
               </div>
               <div>
-                <label className={labelCls}>P.O Date *</label>
+                <label className={`${labelCls} flex items-center justify-between`}>
+                  <span>P.O Date *</span>
+                  <Lock className="w-2.5 h-2.5 text-slate-400" />
+                </label>
                 <input
                   type="date"
-                  required
+                  readOnly
+                  tabIndex={-1}
                   value={form.poDate}
-                  onChange={(e) => setForm((p) => ({ ...p, poDate: e.target.value }))}
-                  className={inputCls}
+                  className={`${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed pointer-events-none focus:ring-0 focus:border-slate-300`}
                 />
               </div>
               <div>
