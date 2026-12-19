@@ -390,7 +390,7 @@ export function OverviewView({
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
                 <th className="py-3 px-4 whitespace-nowrap">Work Order & Date</th>
                 <th className="py-3 px-4 whitespace-nowrap">P.O. No & Date</th>
-                <th className="py-3 px-4">Project & Client</th>
+                <th className="py-3 px-4">Client Name</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Contract Value</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">EMD Withdrawn</th>
