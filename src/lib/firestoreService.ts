@@ -23,6 +23,8 @@ import {
   clampString,
   computeInvoiceLineItem,
   computeInvoiceTotals,
+  computeVendorPurchaseGst,
+  deriveVendorPurchaseBreakdown,
   isValidDateStr,
   isValidOptionalDateStr,
   toNonNegNumber,
@@ -325,19 +327,31 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
       openingBalance: Number(d.openingBalance ?? 0),
     }));
 
-    subscribeList<VendorTransaction>('vendorTransactions', setVendorTransactions, (id, d) => ({
-      id,
-      ownerId: String(d.ownerId ?? ''),
-      vendorId: String(d.vendorId ?? ''),
-      vendorName: String(d.vendorName ?? ''),
-      workOrderNo: String(d.workOrderNo ?? ''),
-      txType: (d.txType as VendorTxType) ?? 'Purchase',
-      txDate: String(d.txDate ?? ''),
-      amount: Number(d.amount ?? 0),
-      referenceNo: String(d.referenceNo ?? ''),
-      paymentMode: String(d.paymentMode ?? 'Credit'),
-      description: String(d.description ?? ''),
-    }));
+    subscribeList<VendorTransaction>('vendorTransactions', setVendorTransactions, (id, d) => {
+      const txType = (d.txType as VendorTxType) ?? 'Purchase';
+      const rawAmount = Number(d.amount ?? 0);
+      const breakdown = deriveVendorPurchaseBreakdown({
+        txType,
+        amount: rawAmount,
+        baseAmount: typeof d.baseAmount === 'number' ? d.baseAmount : null,
+        gstAmount: typeof d.gstAmount === 'number' ? d.gstAmount : null,
+      });
+      return {
+        id,
+        ownerId: String(d.ownerId ?? ''),
+        vendorId: String(d.vendorId ?? ''),
+        vendorName: String(d.vendorName ?? ''),
+        workOrderNo: String(d.workOrderNo ?? ''),
+        txType,
+        txDate: String(d.txDate ?? ''),
+        amount: breakdown.totalAmount,
+        baseAmount: breakdown.baseAmount,
+        gstAmount: breakdown.gstAmount,
+        referenceNo: String(d.referenceNo ?? ''),
+        paymentMode: String(d.paymentMode ?? 'Credit'),
+        description: String(d.description ?? ''),
+      };
+    });
 
     subscribeList<ProjectExpense>('projectExpenses', setProjectExpenses, (id, d) => ({
       id,
@@ -1214,7 +1228,13 @@ export async function createVendorTransaction(
 ): Promise<string> {
   const id = makeId('vtx');
   const path = `vendorTransactions/${id}`;
-  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const isPurchase = input.txType === 'Purchase';
+  const purchaseGst = isPurchase
+    ? computeVendorPurchaseGst(input.baseAmount > 0 ? input.baseAmount : input.amount / 1.18)
+    : null;
+  const amount = Math.max(0.01, toNonNegNumber(isPurchase ? purchaseGst!.totalAmount : input.amount));
+  const baseAmount = isPurchase ? purchaseGst!.baseAmount : 0;
+  const gstAmount = isPurchase ? purchaseGst!.gstAmount : 0;
   try {
     await setDoc(doc(db, 'vendorTransactions', id), {
       ownerId: uid,
@@ -1224,6 +1244,8 @@ export async function createVendorTransaction(
       txType: input.txType,
       txDate: input.txDate,
       amount,
+      baseAmount,
+      gstAmount,
       referenceNo: clampString(input.referenceNo, BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
       paymentMode: clampString(input.paymentMode, BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
       description: clampString(input.description, BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
@@ -1238,16 +1260,35 @@ export async function createVendorTransaction(
 
 export async function updateVendorTransaction(
   id: string,
-  input: Pick<VendorTransaction, 'workOrderNo' | 'txType' | 'txDate' | 'amount' | 'referenceNo' | 'paymentMode' | 'description'>,
+  input: Pick<
+    VendorTransaction,
+    | 'workOrderNo'
+    | 'txType'
+    | 'txDate'
+    | 'amount'
+    | 'baseAmount'
+    | 'gstAmount'
+    | 'referenceNo'
+    | 'paymentMode'
+    | 'description'
+  >,
 ): Promise<void> {
   const path = `vendorTransactions/${id}`;
-  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const isPurchase = input.txType === 'Purchase';
+  const purchaseGst = isPurchase
+    ? computeVendorPurchaseGst(input.baseAmount > 0 ? input.baseAmount : input.amount / 1.18)
+    : null;
+  const amount = Math.max(0.01, toNonNegNumber(isPurchase ? purchaseGst!.totalAmount : input.amount));
+  const baseAmount = isPurchase ? purchaseGst!.baseAmount : 0;
+  const gstAmount = isPurchase ? purchaseGst!.gstAmount : 0;
   try {
     await updateDoc(doc(db, 'vendorTransactions', id), {
       workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.VendorTransaction.workOrderNo.maxLength),
       txType: input.txType,
       txDate: input.txDate,
       amount,
+      baseAmount,
+      gstAmount,
       referenceNo: clampString(input.referenceNo, BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
       paymentMode: clampString(input.paymentMode, BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
       description: clampString(input.description, BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
@@ -2571,6 +2612,8 @@ export async function seedSampleOperationsData(uid: string, workspaceExists: boo
       workOrderNo: 'WO-2026-101',
       txType: 'Purchase',
       txDate: '2026-11-18',
+      baseAmount: 210169.49,
+      gstAmount: 37830.51,
       amount: 248000,
       referenceNo: 'INV-SC-8821',
       paymentMode: 'Credit',
@@ -2586,6 +2629,8 @@ export async function seedSampleOperationsData(uid: string, workspaceExists: boo
       workOrderNo: 'WO-2026-101',
       txType: 'Payment',
       txDate: '2026-12-05',
+      baseAmount: 0,
+      gstAmount: 0,
       amount: 180000,
       referenceNo: 'UTR-991048271',
       paymentMode: 'NEFT',
@@ -2601,6 +2646,8 @@ export async function seedSampleOperationsData(uid: string, workspaceExists: boo
       workOrderNo: 'WO-2026-101',
       txType: 'Purchase',
       txDate: '2026-11-26',
+      baseAmount: 317796.61,
+      gstAmount: 57203.39,
       amount: 375000,
       referenceNo: 'INV-VS-3019',
       paymentMode: 'Credit',
@@ -2616,6 +2663,8 @@ export async function seedSampleOperationsData(uid: string, workspaceExists: boo
       workOrderNo: 'WO-2026-101',
       txType: 'Payment',
       txDate: '2026-12-10',
+      baseAmount: 0,
+      gstAmount: 0,
       amount: 200000,
       referenceNo: 'CHQ-550192',
       paymentMode: 'Cheque',

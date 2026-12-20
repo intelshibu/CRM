@@ -131,17 +131,24 @@ function DashboardShell() {
     return ops.vendors
       .map((vendor) => {
         const txs = ops.vendorTransactions.filter((t) => t.vendorId === vendor.id);
-        const totalPurchased = txs
-          .filter((t) => t.txType === 'Purchase')
-          .reduce((s, t) => s + t.amount, 0);
-        const totalPaid = txs
-          .filter((t) => t.txType === 'Payment')
-          .reduce((s, t) => s + t.amount, 0);
+        const purchaseTxs = txs.filter((t) => t.txType === 'Purchase');
+        const totalBasePurchased =
+          Math.round(purchaseTxs.reduce((s, t) => s + t.baseAmount, 0) * 100) / 100;
+        const totalGstAmount =
+          Math.round(purchaseTxs.reduce((s, t) => s + t.gstAmount, 0) * 100) / 100;
+        const totalPurchased =
+          Math.round(purchaseTxs.reduce((s, t) => s + t.amount, 0) * 100) / 100;
+        const totalPaid =
+          Math.round(
+            txs.filter((t) => t.txType === 'Payment').reduce((s, t) => s + t.amount, 0) * 100,
+          ) / 100;
         const remainingBalance =
           Math.round((vendor.openingBalance + totalPurchased - totalPaid) * 100) / 100;
         const sortedDates = txs.map((t) => t.txDate).sort();
         return {
           vendor,
+          totalBasePurchased,
+          totalGstAmount,
           totalPurchased,
           totalPaid,
           remainingBalance,

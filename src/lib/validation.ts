@@ -249,3 +249,47 @@ export function computeInvoiceTotals(
     roundedOffTotal,
   };
 }
+
+export const VENDOR_GST_RATE = 0.18;
+
+export function computeVendorPurchaseGst(baseValue: number | string): {
+  baseAmount: number;
+  gstAmount: number;
+  totalAmount: number;
+} {
+  const baseAmount = toNonNegNumber(baseValue);
+  const gstAmount = round2(baseAmount * VENDOR_GST_RATE);
+  const totalAmount = round2(baseAmount + gstAmount);
+  return { baseAmount, gstAmount, totalAmount };
+}
+
+export function deriveVendorPurchaseBreakdown(tx: {
+  txType: 'Purchase' | 'Payment';
+  amount: number;
+  baseAmount?: number | null;
+  gstAmount?: number | null;
+}): {
+  baseAmount: number;
+  gstAmount: number;
+  totalAmount: number;
+} {
+  const totalAmount = round2(Number.isFinite(tx.amount) ? tx.amount : 0);
+  if (tx.txType !== 'Purchase') {
+    return { baseAmount: 0, gstAmount: 0, totalAmount };
+  }
+  if (
+    typeof tx.baseAmount === 'number' &&
+    Number.isFinite(tx.baseAmount) &&
+    typeof tx.gstAmount === 'number' &&
+    Number.isFinite(tx.gstAmount)
+  ) {
+    return {
+      baseAmount: round2(tx.baseAmount),
+      gstAmount: round2(tx.gstAmount),
+      totalAmount,
+    };
+  }
+  const baseAmount = round2(totalAmount / (1 + VENDOR_GST_RATE));
+  const gstAmount = round2(totalAmount - baseAmount);
+  return { baseAmount, gstAmount, totalAmount };
+}

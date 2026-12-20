@@ -142,6 +142,8 @@ export interface VendorTransaction {
   txType: VendorTxType;
   txDate: string;
   amount: number;
+  baseAmount: number;
+  gstAmount: number;
   referenceNo: string;
   paymentMode: string;
   description: string;
@@ -149,6 +151,8 @@ export interface VendorTransaction {
 
 export interface VendorBalanceSummary {
   vendor: Vendor;
+  totalBasePurchased: number;
+  totalGstAmount: number;
   totalPurchased: number;
   totalPaid: number;
   remainingBalance: number;

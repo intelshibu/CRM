@@ -423,18 +423,24 @@ export function exportVendorLedgerPdf(
   });
 
   const totOpening = summaries.reduce((s, v) => s + v.vendor.openingBalance, 0);
+  const totBase = summaries.reduce((s, v) => s + v.totalBasePurchased, 0);
+  const totGst = summaries.reduce((s, v) => s + v.totalGstAmount, 0);
   const totPurchased = summaries.reduce((s, v) => s + v.totalPurchased, 0);
   const totPaid = summaries.reduce((s, v) => s + v.totalPaid, 0);
   const totRemaining = summaries.reduce((s, v) => s + v.remainingBalance, 0);
 
   autoTable(doc, {
     startY,
-    head: [['Vendor Name', 'Category', 'Opening Bal.', 'Total Purchased', 'Payments Done', 'Remaining Bal.']],
+    head: [
+      ['Vendor Name', 'Category', 'Opening Bal.', 'Base Value', 'GST 18%', 'Total Amount', 'Payments Done', 'Remaining Bal.'],
+    ],
     body: [
       ...summaries.map((s) => [
         s.vendor.vendorName,
         s.vendor.category,
         formatPdfCurrency(s.vendor.openingBalance, currency),
+        formatPdfCurrency(s.totalBasePurchased, currency),
+        formatPdfCurrency(s.totalGstAmount, currency),
         formatPdfCurrency(s.totalPurchased, currency),
         formatPdfCurrency(s.totalPaid, currency),
         formatPdfCurrency(s.remainingBalance, currency),
@@ -443,18 +449,22 @@ export function exportVendorLedgerPdf(
         'TOTAL',
         '',
         formatPdfCurrency(totOpening, currency),
+        formatPdfCurrency(totBase, currency),
+        formatPdfCurrency(totGst, currency),
         formatPdfCurrency(totPurchased, currency),
         formatPdfCurrency(totPaid, currency),
         formatPdfCurrency(totRemaining, currency),
       ],
     ],
-    styles: { fontSize: 8.5, cellPadding: 5 },
+    styles: { fontSize: 7.5, cellPadding: 4 },
     headStyles: { fillColor: [15, 23, 42], textColor: 255 },
     columnStyles: {
       2: { halign: 'right' },
       3: { halign: 'right' },
       4: { halign: 'right' },
       5: { halign: 'right' },
+      6: { halign: 'right' },
+      7: { halign: 'right' },
     },
   });
 
@@ -468,22 +478,27 @@ export function exportVendorLedgerPdf(
 
   autoTable(doc, {
     startY: txStartY + 10,
-    head: [['Date', 'Vendor', 'Type', 'Ref / Bill No', 'WO Ref', 'Mode', 'Purchase (+)', 'Payment (-)']],
+    head: [
+      ['Date', 'Vendor', 'Type', 'Ref / Bill No', 'WO Ref', 'Base Value', 'GST 18%', 'Total Amt (+)', 'Payment (-)'],
+    ],
     body: sortedTx.map((t) => [
       t.txDate,
       t.vendorName,
       t.txType,
       t.referenceNo,
       t.workOrderNo || '-',
-      t.paymentMode,
+      t.txType === 'Purchase' ? formatPdfCurrency(t.baseAmount, currency) : '-',
+      t.txType === 'Purchase' ? formatPdfCurrency(t.gstAmount, currency) : '-',
       t.txType === 'Purchase' ? formatPdfCurrency(t.amount, currency) : '-',
       t.txType === 'Payment' ? formatPdfCurrency(t.amount, currency) : '-',
     ]),
-    styles: { fontSize: 8, cellPadding: 4.5 },
+    styles: { fontSize: 7.2, cellPadding: 4 },
     headStyles: { fillColor: [29, 78, 216], textColor: 255 },
     columnStyles: {
+      5: { halign: 'right' },
       6: { halign: 'right' },
       7: { halign: 'right' },
+      8: { halign: 'right' },
     },
   });
 
@@ -770,21 +785,25 @@ export function exportExecutiveFinancialPdf(params: {
   doc.text('3. Vendor Accounts & Remaining Balances', 40, y);
   autoTable(doc, {
     startY: y + 8,
-    head: [['Vendor', 'Opening Bal.', 'Purchases', 'Payments Done', 'Remaining Bal.']],
+    head: [['Vendor', 'Opening Bal.', 'Base Value', 'GST 18%', 'Total Amount', 'Payments Done', 'Remaining Bal.']],
     body: params.vendorSummaries.map((s) => [
       s.vendor.vendorName,
       formatPdfCurrency(s.vendor.openingBalance, currency),
+      formatPdfCurrency(s.totalBasePurchased, currency),
+      formatPdfCurrency(s.totalGstAmount, currency),
       formatPdfCurrency(s.totalPurchased, currency),
       formatPdfCurrency(s.totalPaid, currency),
       formatPdfCurrency(s.remainingBalance, currency),
     ]),
-    styles: { fontSize: 8, cellPadding: 4 },
+    styles: { fontSize: 7.5, cellPadding: 4 },
     headStyles: { fillColor: [29, 78, 216], textColor: 255 },
     columnStyles: {
       1: { halign: 'right' },
       2: { halign: 'right' },
       3: { halign: 'right' },
       4: { halign: 'right' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
     },
   });
 

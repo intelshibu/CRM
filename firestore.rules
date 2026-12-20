@@ -251,8 +251,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'vendorId', 'vendorName', 'workOrderNo', 'txType',
-          'txDate', 'amount', 'referenceNo', 'paymentMode', 'description',
-          'createdAt', 'updatedAt'
+          'txDate', 'amount', 'baseAmount', 'gstAmount', 'referenceNo',
+          'paymentMode', 'description', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
@@ -262,6 +262,8 @@ service cloud.firestore {
         && data.txType in ['Purchase', 'Payment']
         && isValidDateString(data.txDate)
         && isPosNumber(data.amount)
+        && (!('baseAmount' in data) || isNonNegNumber(data.baseAmount))
+        && (!('gstAmount' in data) || isNonNegNumber(data.gstAmount))
         && data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 64
         && data.paymentMode is string && data.paymentMode.size() >= 1 && data.paymentMode.size() <= 32
         && data.description is string && data.description.size() <= 300;
@@ -678,7 +680,8 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().vendorId == existing().vendorId
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'workOrderNo', 'txType', 'txDate', 'amount', 'referenceNo', 'paymentMode', 'description', 'updatedAt'
+          'workOrderNo', 'txType', 'txDate', 'amount', 'baseAmount', 'gstAmount',
+          'referenceNo', 'paymentMode', 'description', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(txId) && isOwner(existing().ownerId);
     }
