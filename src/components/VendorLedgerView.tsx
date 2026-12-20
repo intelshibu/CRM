@@ -86,6 +86,14 @@ export function VendorLedgerView({
     });
   }, [vendorSummaries, search]);
 
+  const workOrderByNo = useMemo(() => {
+    const map = new Map<string, WorkOrder>();
+    for (const w of workOrders) {
+      map.set(w.workOrderNo, w);
+    }
+    return map;
+  }, [workOrders]);
+
   const filteredTransactions = useMemo(() => {
     const q = search.trim().toLowerCase();
     return vendorTransactions
@@ -93,15 +101,17 @@ export function VendorLedgerView({
         if (selectedVendorId !== 'ALL' && t.vendorId !== selectedVendorId) return false;
         if (txTypeFilter !== 'ALL' && t.txType !== txTypeFilter) return false;
         if (!q) return true;
+        const clientName = t.workOrderNo ? (workOrderByNo.get(t.workOrderNo)?.clientName ?? '') : '';
         return (
           t.vendorName.toLowerCase().includes(q) ||
           t.referenceNo.toLowerCase().includes(q) ||
           t.description.toLowerCase().includes(q) ||
-          t.workOrderNo.toLowerCase().includes(q)
+          t.workOrderNo.toLowerCase().includes(q) ||
+          clientName.toLowerCase().includes(q)
         );
       })
       .sort((a, b) => b.txDate.localeCompare(a.txDate));
-  }, [vendorTransactions, selectedVendorId, txTypeFilter, search]);
+  }, [vendorTransactions, workOrderByNo, selectedVendorId, txTypeFilter, search]);
 
   const totals = useMemo(() => {
     const opening = round2(filteredSummaries.reduce((s, v) => s + v.vendor.openingBalance, 0));
@@ -1132,7 +1142,7 @@ export function VendorLedgerView({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Work Order No</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Client Name</label>
               <select
                 value={txForm.workOrderNo}
                 onChange={(e) => setTxForm({ ...txForm, workOrderNo: e.target.value })}
@@ -1141,7 +1151,7 @@ export function VendorLedgerView({
                 <option value="">General / Unallocated</option>
                 {workOrders.map((w) => (
                   <option key={w.id} value={w.workOrderNo}>
-                    {w.workOrderNo} — {w.title}
+                    {w.clientName ? `${w.clientName} (${w.workOrderNo})` : `${w.workOrderNo} — ${w.title}`}
                   </option>
                 ))}
               </select>

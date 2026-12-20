@@ -110,6 +110,14 @@ export function SecurityDepositView({
     return matching.length > 0 ? matching : opts;
   }, [purchaseOrders, workOrders, form.workOrderId]);
 
+  const workOrderById = useMemo(() => {
+    const map = new Map<string, WorkOrder>();
+    for (const w of workOrders) {
+      map.set(w.id, w);
+    }
+    return map;
+  }, [workOrders]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return securityDeposits
@@ -117,8 +125,10 @@ export function SecurityDepositView({
         if (statusFilter !== 'ALL' && e.status !== statusFilter) return false;
         if (woFilter !== 'ALL' && e.workOrderNo !== woFilter) return false;
         if (!q) return true;
+        const clientName = e.workOrderId ? (workOrderById.get(e.workOrderId)?.clientName ?? '') : '';
         return (
           e.workOrderNo.toLowerCase().includes(q) ||
+          clientName.toLowerCase().includes(q) ||
           e.poNumber.toLowerCase().includes(q) ||
           e.subDivisionName.toLowerCase().includes(q) ||
           e.cbNo.toLowerCase().includes(q) ||
@@ -131,7 +141,7 @@ export function SecurityDepositView({
           a.cbDate || a.commencementDate || a.completionDate,
         ),
       );
-  }, [securityDeposits, search, statusFilter, woFilter]);
+  }, [securityDeposits, workOrderById, search, statusFilter, woFilter]);
 
   const totals = useMemo(() => {
     const totalBill = filtered.reduce((s, e) => s + e.totalBillValue, 0);
@@ -499,7 +509,7 @@ export function SecurityDepositView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Work Order Option
+                Client Name
               </label>
               <select
                 value={form.workOrderId}
@@ -523,7 +533,7 @@ export function SecurityDepositView({
                 <option value="">None (Link by P.O. Only)</option>
                 {workOrders.map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.workOrderNo} — {w.title}
+                    {w.clientName ? `${w.clientName} (${w.workOrderNo})` : `${w.workOrderNo} — ${w.title}`}
                   </option>
                 ))}
               </select>
