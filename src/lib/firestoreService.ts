@@ -16,7 +16,60 @@ import {
   limit,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
+import { IS_MARIADB_MODE } from './backendConfig';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import {
+  adjustInventoryQuantityMaria,
+  createEarnestMoneyMaria,
+  createFirmDocumentMaria,
+  createGstPaymentMaria,
+  createInventoryItemMaria,
+  createInvoiceMaria,
+  createLabourPaymentMaria,
+  createLoanMaria,
+  createProjectExpenseMaria,
+  createPurchaseOrderMaria,
+  createSecurityDepositMaria,
+  createVendorMaria,
+  createVendorTransactionMaria,
+  createWorkOrderMaria,
+  deleteEarnestMoneyMaria,
+  deleteFirmDocumentMaria,
+  deleteGstPaymentMaria,
+  deleteInventoryItemMaria,
+  deleteInvoiceMaria,
+  deleteLabourPaymentMaria,
+  deleteLoanMaria,
+  deleteProjectExpenseMaria,
+  deletePurchaseOrderMaria,
+  deleteSecurityDepositMaria,
+  deleteVendorMaria,
+  deleteVendorTransactionMaria,
+  deleteWorkOrderMaria,
+  downloadDocumentFromMaria,
+  recordEarnestWithdrawalMaria,
+  recordLoanPaymentMaria,
+  seedSampleOperationsDataMaria,
+  syncLocalDocumentToMaria,
+  updateFirmDocumentMaria,
+  updateGstPaymentMaria,
+  updateInventoryItemMaria,
+  updateInvoiceMaria,
+  updateInvoiceStatusMaria,
+  updateLabourPaymentMaria,
+  updateLoanMaria,
+  updateProjectExpenseMaria,
+  updatePurchaseOrderMaria,
+  updatePurchaseOrderStatusMaria,
+  updateSecurityDepositMaria,
+  updateSecurityDepositStatusMaria,
+  updateVendorMaria,
+  updateVendorTransactionMaria,
+  updateWorkOrderMaria,
+  updateWorkOrderStatusMaria,
+  upsertWorkspaceProfileMaria,
+  useMariaOperationsData,
+} from './mariadbService';
 import {
   BLUEPRINT_LIMITS,
   calculateSecurityAmount,
@@ -92,6 +145,15 @@ export interface OperationsState {
 }
 
 export function useOperationsData(authReady: boolean, uid: string | undefined): OperationsState {
+  const mariaState = useMariaOperationsData(IS_MARIADB_MODE, authReady, uid);
+  const firebaseState = useFirebaseOperationsData(
+    authReady && !IS_MARIADB_MODE,
+    IS_MARIADB_MODE ? undefined : uid,
+  );
+  return IS_MARIADB_MODE ? mariaState : firebaseState;
+}
+
+function useFirebaseOperationsData(authReady: boolean, uid: string | undefined): OperationsState {
   const [workspace, setWorkspace] = useState<WorkspaceProfile | null>(null);
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
@@ -556,6 +618,9 @@ export async function upsertWorkspaceProfile(
   exists: boolean,
   input: { companyName: string; companyAddress: string; currencyCode: CurrencyCode; seeded?: boolean },
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return upsertWorkspaceProfileMaria(input);
+  }
   const path = `workspaces/${uid}`;
   const payload = {
     ownerId: uid,
@@ -592,6 +657,9 @@ export async function createWorkOrder(
   uid: string,
   input: Omit<WorkOrder, 'id' | 'ownerId'>,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createWorkOrderMaria(input);
+  }
   const id = makeId('wo');
   const path = `workOrders/${id}`;
   if (!isValidDateStr(input.workOrderDate) || !isValidDateStr(input.startDate) || !isValidDateStr(input.targetDate)) {
@@ -639,6 +707,9 @@ export async function updateWorkOrder(
     | 'notes'
   >,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateWorkOrderMaria(id, input);
+  }
   const path = `workOrders/${id}`;
   if (!isValidDateStr(input.workOrderDate) || !isValidDateStr(input.startDate) || !isValidDateStr(input.targetDate)) {
     throw new Error('Work Order Date, Start Date, and Target Date must use YYYY-MM-DD format.');
@@ -666,6 +737,9 @@ export async function updateWorkOrder(
 }
 
 export async function updateWorkOrderStatus(id: string, status: WorkOrderStatus): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateWorkOrderStatusMaria(id, status);
+  }
   const path = `workOrders/${id}`;
   try {
     await updateDoc(doc(db, 'workOrders', id), {
@@ -678,6 +752,9 @@ export async function updateWorkOrderStatus(id: string, status: WorkOrderStatus)
 }
 
 export async function deleteWorkOrder(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteWorkOrderMaria(id);
+  }
   const path = `workOrders/${id}`;
   try {
     await deleteDoc(doc(db, 'workOrders', id));
@@ -693,6 +770,9 @@ export async function createPurchaseOrder(
   uid: string,
   input: Omit<PurchaseOrder, 'id' | 'ownerId'>,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createPurchaseOrderMaria(input);
+  }
   const id = makeId('po');
   const path = `purchaseOrders/${id}`;
   try {
@@ -718,6 +798,9 @@ export async function updatePurchaseOrder(
   id: string,
   input: Pick<PurchaseOrder, 'poNumber' | 'poDate' | 'poAmount' | 'description' | 'status'>,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updatePurchaseOrderMaria(id, input);
+  }
   const path = `purchaseOrders/${id}`;
   try {
     await updateDoc(doc(db, 'purchaseOrders', id), {
@@ -734,6 +817,9 @@ export async function updatePurchaseOrder(
 }
 
 export async function updatePurchaseOrderStatus(id: string, status: PurchaseOrderStatus): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updatePurchaseOrderStatusMaria(id, status);
+  }
   const path = `purchaseOrders/${id}`;
   try {
     await updateDoc(doc(db, 'purchaseOrders', id), {
@@ -746,6 +832,9 @@ export async function updatePurchaseOrderStatus(id: string, status: PurchaseOrde
 }
 
 export async function deletePurchaseOrder(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deletePurchaseOrderMaria(id);
+  }
   const path = `purchaseOrders/${id}`;
   try {
     await deleteDoc(doc(db, 'purchaseOrders', id));
@@ -761,6 +850,9 @@ export async function createEarnestMoney(
   uid: string,
   input: Omit<EarnestMoney, 'id' | 'ownerId'>,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createEarnestMoneyMaria(input);
+  }
   const id = makeId('emd');
   const path = `earnestMoney/${id}`;
   const deposited = toNonNegNumber(input.depositedAmount);
@@ -798,6 +890,9 @@ export async function recordEarnestWithdrawal(
     remarks: string;
   },
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return recordEarnestWithdrawalMaria(id, input);
+  }
   const path = `earnestMoney/${id}`;
   try {
     await updateDoc(doc(db, 'earnestMoney', id), {
@@ -813,6 +908,9 @@ export async function recordEarnestWithdrawal(
 }
 
 export async function deleteEarnestMoney(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteEarnestMoneyMaria(id);
+  }
   const path = `earnestMoney/${id}`;
   try {
     await deleteDoc(doc(db, 'earnestMoney', id));
@@ -828,6 +926,9 @@ export async function createSecurityDeposit(
   uid: string,
   input: Omit<SecurityDeposit, 'id' | 'ownerId' | 'securityAmount'>,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createSecurityDepositMaria(input);
+  }
   const id = makeId('sd');
   const path = `securityDeposits/${id}`;
   const totalBillValue = toNonNegNumber(input.totalBillValue);
@@ -873,6 +974,9 @@ export async function updateSecurityDepositStatus(
   status: SecurityDepositStatus,
   remarks: string,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateSecurityDepositStatusMaria(id, status, remarks);
+  }
   const path = `securityDeposits/${id}`;
   try {
     await updateDoc(doc(db, 'securityDeposits', id), {
@@ -889,6 +993,9 @@ export async function updateSecurityDeposit(
   id: string,
   input: Omit<SecurityDeposit, 'id' | 'ownerId' | 'securityAmount'>,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateSecurityDepositMaria(id, input);
+  }
   const path = `securityDeposits/${id}`;
   const totalBillValue = toNonNegNumber(input.totalBillValue);
   const securityAmount = calculateSecurityAmount(totalBillValue);
@@ -933,6 +1040,9 @@ export async function updateSecurityDeposit(
 }
 
 export async function deleteSecurityDeposit(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteSecurityDepositMaria(id);
+  }
   const path = `securityDeposits/${id}`;
   try {
     await deleteDoc(doc(db, 'securityDeposits', id));
@@ -948,6 +1058,9 @@ export async function createInventoryItem(
   uid: string,
   input: Omit<InventoryItem, 'id' | 'ownerId'>,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createInventoryItemMaria(input);
+  }
   const id = makeId('inv');
   const path = `inventoryItems/${id}`;
   try {
@@ -975,6 +1088,9 @@ export async function updateInventoryItem(
   id: string,
   input: Omit<InventoryItem, 'id' | 'ownerId'>,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateInventoryItemMaria(id, input);
+  }
   const path = `inventoryItems/${id}`;
   try {
     await updateDoc(doc(db, 'inventoryItems', id), {
@@ -995,6 +1111,9 @@ export async function updateInventoryItem(
 }
 
 export async function adjustInventoryQuantity(id: string, nextQuantity: number): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return adjustInventoryQuantityMaria(id, nextQuantity);
+  }
   const path = `inventoryItems/${id}`;
   try {
     await updateDoc(doc(db, 'inventoryItems', id), {
@@ -1008,6 +1127,9 @@ export async function adjustInventoryQuantity(id: string, nextQuantity: number):
 }
 
 export async function deleteInventoryItem(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteInventoryItemMaria(id);
+  }
   const path = `inventoryItems/${id}`;
   try {
     await deleteDoc(doc(db, 'inventoryItems', id));
@@ -1079,6 +1201,9 @@ export async function createLabourPayment(
   uid: string,
   input: Omit<LabourPayment, 'id' | 'ownerId'>,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createLabourPaymentMaria(input);
+  }
   if (!isValidDateStr(input.paymentDate)) {
     throw new Error('Payment Date must be a valid YYYY-MM-DD date.');
   }
@@ -1132,6 +1257,9 @@ export async function updateLabourPayment(
   id: string,
   input: Omit<LabourPayment, 'id' | 'ownerId' | 'workOrderId' | 'workOrderNo'>,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateLabourPaymentMaria(id, input);
+  }
   if (!isValidDateStr(input.paymentDate)) {
     throw new Error('Payment Date must be a valid YYYY-MM-DD date.');
   }
@@ -1176,6 +1304,9 @@ export async function updateLabourPayment(
 }
 
 export async function deleteLabourPayment(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteLabourPaymentMaria(id);
+  }
   const path = `labourPayments/${id}`;
   try {
     await deleteDoc(doc(db, 'labourPayments', id));
@@ -1191,6 +1322,9 @@ export async function createVendor(
   uid: string,
   input: Omit<Vendor, 'id' | 'ownerId'>,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createVendorMaria(input);
+  }
   const id = makeId('ven');
   const path = `vendors/${id}`;
   try {
@@ -1215,6 +1349,9 @@ export async function updateVendor(
   id: string,
   input: Omit<Vendor, 'id' | 'ownerId'>,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateVendorMaria(id, input);
+  }
   const path = `vendors/${id}`;
   try {
     await updateDoc(doc(db, 'vendors', id), {
@@ -1232,6 +1369,9 @@ export async function updateVendor(
 }
 
 export async function deleteVendor(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteVendorMaria(id);
+  }
   const path = `vendors/${id}`;
   try {
     await deleteDoc(doc(db, 'vendors', id));
@@ -1244,6 +1384,9 @@ export async function createVendorTransaction(
   uid: string,
   input: Omit<VendorTransaction, 'id' | 'ownerId'>,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createVendorTransactionMaria(input);
+  }
   const id = makeId('vtx');
   const path = `vendorTransactions/${id}`;
   const isPurchase = input.txType === 'Purchase';
@@ -1291,6 +1434,9 @@ export async function updateVendorTransaction(
     | 'description'
   >,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateVendorTransactionMaria(id, input);
+  }
   const path = `vendorTransactions/${id}`;
   const isPurchase = input.txType === 'Purchase';
   const purchaseGst = isPurchase
@@ -1318,6 +1464,9 @@ export async function updateVendorTransaction(
 }
 
 export async function deleteVendorTransaction(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteVendorTransactionMaria(id);
+  }
   const path = `vendorTransactions/${id}`;
   try {
     await deleteDoc(doc(db, 'vendorTransactions', id));
@@ -1333,6 +1482,9 @@ export async function createProjectExpense(
   uid: string,
   input: Omit<ProjectExpense, 'id' | 'ownerId'>,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createProjectExpenseMaria(input);
+  }
   const id = makeId('exp');
   const path = `projectExpenses/${id}`;
   if (!isValidDateStr(input.expenseDate)) {
@@ -1365,6 +1517,9 @@ export async function updateProjectExpense(
   id: string,
   input: Omit<ProjectExpense, 'id' | 'ownerId'>,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateProjectExpenseMaria(id, input);
+  }
   const path = `projectExpenses/${id}`;
   if (!isValidDateStr(input.expenseDate)) {
     throw new Error('Expense Date must use YYYY-MM-DD format.');
@@ -1390,6 +1545,9 @@ export async function updateProjectExpense(
 }
 
 export async function deleteProjectExpense(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteProjectExpenseMaria(id);
+  }
   const path = `projectExpenses/${id}`;
   try {
     await deleteDoc(doc(db, 'projectExpenses', id));
@@ -1405,6 +1563,9 @@ export async function createGstPayment(
   uid: string,
   input: Omit<GstPayment, 'id' | 'ownerId'>,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createGstPaymentMaria(input);
+  }
   const id = makeId('gstp');
   const path = `gstPayments/${id}`;
   if (!isValidDateStr(input.paymentDate)) {
@@ -1434,6 +1595,9 @@ export async function updateGstPayment(
   id: string,
   input: Omit<GstPayment, 'id' | 'ownerId'>,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateGstPaymentMaria(id, input);
+  }
   const path = `gstPayments/${id}`;
   if (!isValidDateStr(input.paymentDate)) {
     throw new Error('Payment Date must use YYYY-MM-DD format.');
@@ -1456,6 +1620,9 @@ export async function updateGstPayment(
 }
 
 export async function deleteGstPayment(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteGstPaymentMaria(id);
+  }
   const path = `gstPayments/${id}`;
   try {
     await deleteDoc(doc(db, 'gstPayments', id));
@@ -1520,6 +1687,9 @@ export async function createLoan(
   uid: string,
   input: Omit<Loan, 'id' | 'ownerId'>,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createLoanMaria(input);
+  }
   const id = makeId('ln');
   const path = `loans/${id}`;
   if (!isValidDateStr(input.loanDate)) {
@@ -1560,6 +1730,9 @@ export async function updateLoan(
   id: string,
   input: Omit<Loan, 'id' | 'ownerId'>,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateLoanMaria(id, input);
+  }
   const path = `loans/${id}`;
   if (!isValidDateStr(input.loanDate)) {
     throw new Error('Loan Date must use YYYY-MM-DD format.');
@@ -1600,6 +1773,9 @@ export async function recordLoanPayment(
     paymentDetails: string;
   },
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return recordLoanPaymentMaria(id, loanAmount, input);
+  }
   const path = `loans/${id}`;
   const safeLoanAmount = Math.max(0.01, toNonNegNumber(loanAmount));
   const { repayments, paidAmount, paidDate, paymentMode, status } = sanitizeLoanRepayments(
@@ -1622,6 +1798,9 @@ export async function recordLoanPayment(
 }
 
 export async function deleteLoan(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteLoanMaria(id);
+  }
   const path = `loans/${id}`;
   try {
     await deleteDoc(doc(db, 'loans', id));
@@ -1718,6 +1897,9 @@ export async function downloadDocumentFromCloud(
   uid: string,
   docItem: Pick<FirmDocument, 'id' | 'fileName' | 'fileType'>,
 ): Promise<{ fileName: string; fileType: string; blob: Blob } | null> {
+  if (IS_MARIADB_MODE) {
+    return downloadDocumentFromMaria(docItem);
+  }
   const path = `firmDocuments/${docItem.id}/fileChunks`;
   try {
     const q = query(
@@ -1769,6 +1951,9 @@ export async function syncLocalDocumentToCloud(
   docId: string,
   blob: Blob,
 ): Promise<number> {
+  if (IS_MARIADB_MODE) {
+    return syncLocalDocumentToMaria(docId, blob);
+  }
   const path = `firmDocuments/${docId}`;
   try {
     const { chunkCount, previousChunkIds } = await uploadDocumentChunks(uid, docId, blob);
@@ -1791,6 +1976,9 @@ export async function createFirmDocument(
   input: Omit<FirmDocument, 'id' | 'ownerId' | 'hasCloudFile' | 'chunkCount'>,
   file?: File | null,
 ): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createFirmDocumentMaria(input, file);
+  }
   const normalizedType = clampString(
     input.documentType,
     BLUEPRINT_LIMITS.FirmDocument.documentType.maxLength,
@@ -1870,6 +2058,9 @@ export async function updateFirmDocument(
   input: Omit<FirmDocument, 'id' | 'ownerId'>,
   file?: File | null,
 ): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateFirmDocumentMaria(id, input, file);
+  }
   const normalizedType = clampString(
     input.documentType,
     BLUEPRINT_LIMITS.FirmDocument.documentType.maxLength,
@@ -1941,6 +2132,9 @@ export async function updateFirmDocument(
 }
 
 export async function deleteFirmDocument(uid: string, id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteFirmDocumentMaria(id);
+  }
   const path = `firmDocuments/${id}`;
   try {
     await deleteChunkDocs(id, uid);
@@ -2079,6 +2273,9 @@ function buildSanitizedInvoiceFields(input: InvoiceInput) {
 }
 
 export async function createInvoice(uid: string, input: InvoiceInput): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createInvoiceMaria(input);
+  }
   const id = makeId('inv');
   const path = `invoices/${id}`;
   const fields = buildSanitizedInvoiceFields(input);
@@ -2316,6 +2513,9 @@ function valuesEqual(a: unknown, b: unknown): boolean {
 }
 
 export async function updateInvoice(id: string, input: InvoiceInput): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateInvoiceMaria(id, input);
+  }
   const path = `invoices/${id}`;
   const fields = buildSanitizedInvoiceFields(input);
 
@@ -2409,6 +2609,9 @@ export async function updateInvoice(id: string, input: InvoiceInput): Promise<vo
 }
 
 export async function updateInvoiceStatus(id: string, status: InvoiceStatus): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateInvoiceStatusMaria(id, status);
+  }
   const path = `invoices/${id}`;
 
   let cleanup: Record<string, unknown> = {};
@@ -2436,6 +2639,9 @@ export async function updateInvoiceStatus(id: string, status: InvoiceStatus): Pr
 }
 
 export async function deleteInvoice(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteInvoiceMaria(id);
+  }
   const path = `invoices/${id}`;
   try {
     await deleteDoc(doc(db, 'invoices', id));
@@ -2448,6 +2654,9 @@ export async function deleteInvoice(id: string): Promise<void> {
 // Explicit Sample Dataset Seeding (3 sequential batches so parent exists() passes)
 // -----------------------------------------------------------------------------
 export async function seedSampleOperationsData(uid: string, workspaceExists: boolean): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return seedSampleOperationsDataMaria();
+  }
   const wo1Id = makeId('wo');
   const wo2Id = makeId('wo');
   const ven1Id = makeId('ven');

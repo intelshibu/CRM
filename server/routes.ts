@@ -1,0 +1,2373 @@
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { getMariaPool, parseJsonArray } from './db.ts';
+import {
+  hashPassword,
+  requireAuth,
+  signAuthToken,
+  verifyPassword,
+  type AuthedRequest,
+} from './auth.ts';
+import {
+  BLUEPRINT_LIMITS,
+  calculateSecurityAmount,
+  clampString,
+  computeInvoiceLineItem,
+  computeInvoiceTotals,
+  computeVendorPurchaseGst,
+  deriveVendorPurchaseBreakdown,
+  isValidDateStr,
+  isValidOptionalDateStr,
+  toNonNegNumber,
+} from '../src/lib/validation.ts';
+import { numberToIndianRupeesWords, todayIsoDate } from '../src/lib/format.ts';
+import type {
+  BalancePaymentEntry,
+  CurrencyCode,
+  EarnestMoney,
+  EarnestMoneyStatus,
+  FirmDocument,
+  GstPayment,
+  InventoryItem,
+  Invoice,
+  InvoiceItem,
+  InvoiceStatus,
+  LabourPayment,
+  Loan,
+  LoanPaymentMode,
+  LoanRepaymentEntry,
+  LoanStatus,
+  PaymentMode,
+  ProjectExpense,
+  PurchaseOrder,
+  PurchaseOrderStatus,
+  SecurityDeposit,
+  SecurityDepositStatus,
+  Vendor,
+  VendorTransaction,
+  VendorTxType,
+  WorkOrder,
+  WorkOrderStatus,
+  WorkspaceProfile,
+} from '../src/types/domain.ts';
+
+function makeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}_${Date.now()}_${rand}`;
+}
+
+function asyncHandler(
+  fn: (req: AuthedRequest, res: Response, next: NextFunction) => Promise<void>,
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    void fn(req as AuthedRequest, res, next).catch(next);
+  };
+}
+
+function coerceLoanPaymentMode(val: unknown): PaymentMode {
+  return BLUEPRINT_LIMITS.Loan.paymentModes.includes(val as PaymentMode)
+    ? (val as PaymentMode)
+    : 'Bank Transfer';
+}
+
+function coercePaymentMode(val: unknown, fallback: PaymentMode = 'Bank Transfer'): PaymentMode {
+  return BLUEPRINT_LIMITS.LabourPayment.paymentModes.includes(val as PaymentMode)
+    ? (val as PaymentMode)
+    : fallback;
+}
+
+function sanitizeBalancePayments(
+  rawEntries: BalancePaymentEntry[],
+  maxBalancePayable: number,
+): {
+  balancePayments: BalancePaymentEntry[];
+  balancePaidAmount: number;
+  balancePaymentDate: string;
+  balanceVoucherNo: string;
+} {
+  if (rawEntries.length > BLUEPRINT_LIMITS.LabourPayment.maxBalancePayments) {
+    throw Object.assign(
+      new Error(
+        `At most ${BLUEPRINT_LIMITS.LabourPayment.maxBalancePayments} balance payment entries are allowed per record.`,
+      ),
+      { status: 400 },
+    );
+  }
+  const balancePayments: BalancePaymentEntry[] = [];
+  for (const entry of rawEntries) {
+    const amount = toNonNegNumber(entry.amount);
+    if (amount <= 0) {
+      throw Object.assign(
+        new Error('Each balance payment amount must be greater than zero.'),
+        { status: 400 },
+      );
+    }
+    if (!isValidDateStr(String(entry.paymentDate || ''))) {
+      throw Object.assign(
+        new Error('Each balance payment must have a valid YYYY-MM-DD date.'),
+        { status: 400 },
+      );
+    }
+    balancePayments.push({
+      amount,
+      paymentDate: String(entry.paymentDate),
+      voucherNo: clampString(
+        String(entry.voucherNo || ''),
+        BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength,
+      ),
+    });
+  }
+  const balancePaidAmount =
+    Math.round(balancePayments.reduce((sum, e) => sum + e.amount, 0) * 100) / 100;
+  if (balancePaidAmount > maxBalancePayable + 0.001) {
+    throw Object.assign(new Error('Total balance payments cannot exceed remaining balance.'), {
+      status: 400,
+    });
+  }
+  const clampedBalancePaid = Math.min(maxBalancePayable, balancePaidAmount);
+  const balancePaymentDate =
+    balancePayments.length > 0 ? balancePayments[balancePayments.length - 1].paymentDate : '';
+  const balanceVoucherNo = clampString(
+    balancePayments
+      .map((e) => e.voucherNo)
+      .filter(Boolean)
+      .join(', '),
+    BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength,
+  );
+  return {
+    balancePayments,
+    balancePaidAmount: clampedBalancePaid,
+    balancePaymentDate,
+    balanceVoucherNo,
+  };
+}
+
+function sanitizeLoanRepayments(
+  rawEntries: LoanRepaymentEntry[],
+  loanAmount: number,
+): {
+  repayments: LoanRepaymentEntry[];
+  paidAmount: number;
+  paidDate: string;
+  paymentMode: LoanPaymentMode;
+  status: LoanStatus;
+} {
+  if (rawEntries.length > BLUEPRINT_LIMITS.Loan.maxRepayments) {
+    throw Object.assign(
+      new Error(`At most ${BLUEPRINT_LIMITS.Loan.maxRepayments} repayment entries are allowed per loan.`),
+      { status: 400 },
+    );
+  }
+  const repayments: LoanRepaymentEntry[] = [];
+  for (const entry of rawEntries) {
+    const amount = toNonNegNumber(entry.amount);
+    if (amount <= 0) {
+      throw Object.assign(new Error('Each Amount Paid Back must be greater than zero.'), {
+        status: 400,
+      });
+    }
+    if (!isValidDateStr(String(entry.paidDate || ''))) {
+      throw Object.assign(
+        new Error('Each Date Loan Amount Paid must be a valid YYYY-MM-DD date.'),
+        { status: 400 },
+      );
+    }
+    repayments.push({
+      amount,
+      paidDate: String(entry.paidDate),
+      paymentMode: coerceLoanPaymentMode(entry.paymentMode),
+    });
+  }
+  const paidSum = Math.round(repayments.reduce((s, r) => s + r.amount, 0) * 100) / 100;
+  if (paidSum > loanAmount + 0.001) {
+    throw Object.assign(
+      new Error('Total Amount Paid Back cannot exceed the total Loan Amount.'),
+      { status: 400 },
+    );
+  }
+  const paidAmount = Math.min(loanAmount, paidSum);
+  const paidDate = repayments.length > 0 ? repayments[repayments.length - 1].paidDate : '';
+  const paymentMode =
+    repayments.length > 0 ? repayments[repayments.length - 1].paymentMode : 'Bank Transfer';
+  const status: LoanStatus =
+    paidAmount <= 0 ? 'Pending' : paidAmount >= loanAmount ? 'Paid' : 'Partially Paid';
+  return { repayments, paidAmount, paidDate, paymentMode, status };
+}
+
+function buildSanitizedInvoiceFields(input: Record<string, unknown>) {
+  const invoiceNo = clampString(
+    String(input.invoiceNo ?? ''),
+    BLUEPRINT_LIMITS.Invoice.invoiceNo.maxLength,
+  );
+  if (!invoiceNo) throw Object.assign(new Error('Invoice No is required.'), { status: 400 });
+  const invoiceDate = String(input.invoiceDate ?? '');
+  if (!isValidDateStr(invoiceDate)) {
+    throw Object.assign(new Error('Valid Invoice Date is required.'), { status: 400 });
+  }
+  const supplierName = clampString(
+    String(input.supplierName ?? ''),
+    BLUEPRINT_LIMITS.Invoice.supplierName.maxLength,
+  );
+  if (!supplierName) throw Object.assign(new Error('Supplier Name is required.'), { status: 400 });
+  const billedToName = clampString(
+    String(input.billedToName ?? ''),
+    BLUEPRINT_LIMITS.Invoice.billedToName.maxLength,
+  );
+  if (!billedToName) {
+    throw Object.assign(new Error('Billed To Name is required.'), { status: 400 });
+  }
+
+  const buyersOrderDate = String(input.buyersOrderDate ?? '');
+  const receiptVoucherDate = String(input.receiptVoucherDate ?? '');
+  const dateOfCompletion = String(input.dateOfCompletion ?? '');
+  const poDate = String(input.poDate ?? '');
+  const optionalDates: [string, string][] = [
+    ["Buyer's Order Date", buyersOrderDate],
+    ['Receipt Voucher Date', receiptVoucherDate],
+    ['Date of Completion', dateOfCompletion],
+    ['P.O Date', poDate],
+  ];
+  for (const [label, val] of optionalDates) {
+    if (!isValidOptionalDateStr(val)) {
+      throw Object.assign(
+        new Error(`${label} must be a valid YYYY-MM-DD date or left blank.`),
+        { status: 400 },
+      );
+    }
+  }
+
+  const rawItems = Array.isArray(input.items) ? input.items : [];
+  const sanitizedItems = rawItems
+    .slice(0, BLUEPRINT_LIMITS.Invoice.maxItems)
+    .map((raw) => {
+      const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+      return computeInvoiceLineItem({
+        description: String(r.description ?? ''),
+        sac: String(r.sac ?? ''),
+        taxableAmount: typeof r.taxableAmount === 'number' || typeof r.taxableAmount === 'string' ? r.taxableAmount : 0,
+        cgstRate: typeof r.cgstRate === 'number' || typeof r.cgstRate === 'string' ? r.cgstRate : 0,
+        sgstRate: typeof r.sgstRate === 'number' || typeof r.sgstRate === 'string' ? r.sgstRate : 0,
+      });
+    })
+    .filter((item) => item.description.length > 0);
+
+  if (sanitizedItems.length === 0) {
+    throw Object.assign(
+      new Error('At least one service line item with a description is required.'),
+      { status: 400 },
+    );
+  }
+
+  const totals = computeInvoiceTotals(sanitizedItems);
+  const autoWords = numberToIndianRupeesWords(totals.roundedOffTotal);
+  const rawWords = String(input.amountInWords ?? '');
+  const amountInWords = clampString(
+    rawWords.trim().length > 0 ? rawWords : autoWords,
+    BLUEPRINT_LIMITS.Invoice.amountInWords.maxLength,
+  );
+
+  const workOrderId = clampString(String(input.workOrderId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const workOrderNo = workOrderId
+    ? clampString(String(input.workOrderNo ?? ''), BLUEPRINT_LIMITS.Invoice.workOrderNo.maxLength)
+    : '';
+  const status = BLUEPRINT_LIMITS.Invoice.statuses.includes(input.status as InvoiceStatus)
+    ? (input.status as InvoiceStatus)
+    : 'Draft';
+
+  return {
+    workOrderId,
+    workOrderNo,
+    invoiceNo,
+    invoiceDate,
+    supplierName,
+    supplierAddress: clampString(
+      String(input.supplierAddress ?? ''),
+      BLUEPRINT_LIMITS.Invoice.supplierAddress.maxLength,
+    ),
+    supplierGstin: clampString(
+      String(input.supplierGstin ?? '').toUpperCase(),
+      BLUEPRINT_LIMITS.Invoice.supplierGstin.maxLength,
+    ),
+    supplierPan: clampString(
+      String(input.supplierPan ?? '').toUpperCase(),
+      BLUEPRINT_LIMITS.Invoice.supplierPan.maxLength,
+    ),
+    supplierState: clampString(
+      String(input.supplierState ?? ''),
+      BLUEPRINT_LIMITS.Invoice.supplierState.maxLength,
+    ),
+    supplierStateCode: clampString(
+      String(input.supplierStateCode ?? ''),
+      BLUEPRINT_LIMITS.Invoice.supplierStateCode.maxLength,
+    ),
+    supplierContact: clampString(
+      String(input.supplierContact ?? ''),
+      BLUEPRINT_LIMITS.Invoice.supplierContact.maxLength,
+    ),
+    billedToName,
+    billedToAddress: clampString(
+      String(input.billedToAddress ?? ''),
+      BLUEPRINT_LIMITS.Invoice.billedToAddress.maxLength,
+    ),
+    billedToGstin: clampString(
+      String(input.billedToGstin ?? '').toUpperCase(),
+      BLUEPRINT_LIMITS.Invoice.billedToGstin.maxLength,
+    ),
+    billedToPan: clampString(
+      String(input.billedToPan ?? '').toUpperCase(),
+      BLUEPRINT_LIMITS.Invoice.billedToPan.maxLength,
+    ),
+    buyersOrderNo: clampString(
+      String(input.buyersOrderNo ?? ''),
+      BLUEPRINT_LIMITS.Invoice.buyersOrderNo.maxLength,
+    ),
+    buyersOrderDate,
+    mbNo: clampString(String(input.mbNo ?? ''), BLUEPRINT_LIMITS.Invoice.mbNo.maxLength),
+    pageNo: clampString(String(input.pageNo ?? ''), BLUEPRINT_LIMITS.Invoice.pageNo.maxLength),
+    receiptVoucherNo: clampString(
+      String(input.receiptVoucherNo ?? ''),
+      BLUEPRINT_LIMITS.Invoice.receiptVoucherNo.maxLength,
+    ),
+    receiptVoucherDate,
+    dateOfCompletion,
+    poNo: clampString(String(input.poNo ?? ''), BLUEPRINT_LIMITS.Invoice.poNo.maxLength),
+    poDate,
+    items: sanitizedItems,
+    totalTaxableAmount: totals.totalTaxableAmount,
+    totalCgstAmount: totals.totalCgstAmount,
+    totalSgstAmount: totals.totalSgstAmount,
+    totalInvoiceValue: totals.totalInvoiceValue,
+    roundedOffTotal: totals.roundedOffTotal,
+    amountInWords,
+    bankName: clampString(String(input.bankName ?? ''), BLUEPRINT_LIMITS.Invoice.bankName.maxLength),
+    bankAccountNo: clampString(
+      String(input.bankAccountNo ?? ''),
+      BLUEPRINT_LIMITS.Invoice.bankAccountNo.maxLength,
+    ),
+    bankIfsc: clampString(
+      String(input.bankIfsc ?? '').toUpperCase(),
+      BLUEPRINT_LIMITS.Invoice.bankIfsc.maxLength,
+    ),
+    jurisdictionNote: clampString(
+      String(input.jurisdictionNote ?? ''),
+      BLUEPRINT_LIMITS.Invoice.jurisdictionNote.maxLength,
+    ),
+    certificationNote: clampString(
+      String(input.certificationNote ?? ''),
+      BLUEPRINT_LIMITS.Invoice.certificationNote.maxLength,
+    ),
+    status,
+  };
+}
+
+export function createApiRouter(): Router {
+  const router = Router();
+  const pool = getMariaPool();
+
+  // ---------------------------------------------------------------------------
+  // Health & Authentication
+  // ---------------------------------------------------------------------------
+  router.get(
+    '/health',
+    asyncHandler(async (_req, res) => {
+      await pool.query('SELECT 1');
+      res.json({ ok: true, backend: 'mariadb' });
+    }),
+  );
+
+  router.get(
+    '/auth/status',
+    asyncHandler(async (_req, res) => {
+      const [rows] = await pool.query<RowDataPacket[]>('SELECT COUNT(*) AS cnt FROM users');
+      const count = Number(rows[0]?.cnt ?? 0);
+      res.json({ hasUsers: count > 0 });
+    }),
+  );
+
+  router.post(
+    '/auth/bootstrap',
+    asyncHandler(async (req, res) => {
+      const email = String(req.body?.email ?? '').trim().toLowerCase();
+      const password = String(req.body?.password ?? '');
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({ error: 'Please provide a valid email address.' });
+        return;
+      }
+      if (password.length < 8) {
+        res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+        return;
+      }
+
+      const [existingRows] = await pool.query<RowDataPacket[]>(
+        'SELECT COUNT(*) AS cnt FROM users',
+      );
+      if (Number(existingRows[0]?.cnt ?? 0) > 0) {
+        res.status(409).json({
+          error: 'An account already exists in MariaDB. Please sign in with your credentials.',
+        });
+        return;
+      }
+
+      const uid = makeId('usr');
+      const passwordHash = hashPassword(password);
+      await pool.query(
+        'INSERT INTO users (id, email, password_hash, email_verified) VALUES (?, ?, ?, 1)',
+        [uid, email, passwordHash],
+      );
+
+      const user = { uid, email, emailVerified: true };
+      const token = signAuthToken(user);
+      res.status(201).json({ token, user });
+    }),
+  );
+
+  router.post(
+    '/auth/login',
+    asyncHandler(async (req, res) => {
+      const email = String(req.body?.email ?? '').trim().toLowerCase();
+      const password = String(req.body?.password ?? '');
+      if (!email || !password) {
+        res.status(400).json({ error: 'Please enter both your email address and password.' });
+        return;
+      }
+
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT id, email, password_hash, email_verified FROM users WHERE LOWER(email) = ? LIMIT 1',
+        [email],
+      );
+      const userRow = rows[0];
+      if (!userRow || !verifyPassword(password, String(userRow.password_hash ?? ''))) {
+        res.status(401).json({ error: 'Invalid email or password.' });
+        return;
+      }
+
+      const user = {
+        uid: String(userRow.id),
+        email: String(userRow.email),
+        emailVerified: Boolean(userRow.email_verified),
+      };
+      const token = signAuthToken(user);
+      res.json({ token, user });
+    }),
+  );
+
+  router.get(
+    '/auth/me',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      res.json({ user: req.authUser });
+    }),
+  );
+
+  router.post(
+    '/auth/change-password',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const currentPassword = String(req.body?.currentPassword ?? '');
+      const newPassword = String(req.body?.newPassword ?? '');
+      if (newPassword.length < 8) {
+        res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+        return;
+      }
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT password_hash FROM users WHERE id = ? LIMIT 1',
+        [uid],
+      );
+      if (!rows[0] || !verifyPassword(currentPassword, String(rows[0].password_hash ?? ''))) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+      await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [
+        hashPassword(newPassword),
+        uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // All data endpoints require valid Bearer auth
+  router.use(requireAuth);
+
+  // ---------------------------------------------------------------------------
+  // Full Operations Snapshot (used by useOperationsData hook in MariaDB mode)
+  // ---------------------------------------------------------------------------
+  router.get(
+    '/operations',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+
+      const [
+        [wsRows],
+        [woRows],
+        [poRows],
+        [emdRows],
+        [sdRows],
+        [invItemRows],
+        [labourRows],
+        [vendorRows],
+        [vtxRows],
+        [expRows],
+        [gstRows],
+        [loanRows],
+        [docRows],
+        [invoiceRows],
+      ] = await Promise.all([
+        pool.query<RowDataPacket[]>('SELECT * FROM workspaces WHERE owner_id = ? LIMIT 1', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM work_orders WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM purchase_orders WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM earnest_money WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM security_deposits WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM inventory_items WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM labour_payments WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM vendors WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM vendor_transactions WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM project_expenses WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM gst_payments WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM firm_documents WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM invoices WHERE owner_id = ?', [uid]),
+      ]);
+
+      const workspace: WorkspaceProfile | null = wsRows[0]
+        ? {
+            id: String(wsRows[0].id),
+            ownerId: String(wsRows[0].owner_id),
+            companyName: String(wsRows[0].company_name ?? 'Shiv Enterprise ERP'),
+            companyAddress: String(wsRows[0].company_address ?? ''),
+            currencyCode: (wsRows[0].currency_code as CurrencyCode) ?? 'INR',
+            seeded: Boolean(wsRows[0].seeded),
+          }
+        : null;
+
+      const workOrders: WorkOrder[] = woRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderNo: String(d.work_order_no ?? ''),
+        workOrderDate: String(d.work_order_date ?? ''),
+        poNumber: String(d.po_number ?? ''),
+        poDate: String(d.po_date ?? ''),
+        title: String(d.title ?? ''),
+        clientName: String(d.client_name ?? ''),
+        contractValue: Number(d.contract_value ?? 0),
+        startDate: String(d.start_date ?? ''),
+        targetDate: String(d.target_date ?? ''),
+        status: (d.status as WorkOrderStatus) ?? 'Active',
+        notes: String(d.notes ?? ''),
+      }));
+
+      const purchaseOrders: PurchaseOrder[] = poRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        poNumber: String(d.po_number ?? ''),
+        poDate: String(d.po_date ?? ''),
+        poAmount: Number(d.po_amount ?? 0),
+        description: String(d.description ?? ''),
+        status: (d.status as PurchaseOrderStatus) ?? 'Issued',
+      }));
+
+      const earnestMoney: EarnestMoney[] = emdRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        instrumentNo: String(d.instrument_no ?? ''),
+        depositedAmount: Number(d.deposited_amount ?? 0),
+        depositDate: String(d.deposit_date ?? ''),
+        withdrawnAmount: Number(d.withdrawn_amount ?? 0),
+        withdrawalDate: String(d.withdrawal_date ?? ''),
+        status: (d.status as EarnestMoneyStatus) ?? 'Held',
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const securityDeposits: SecurityDeposit[] = sdRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        poId: String(d.po_id ?? ''),
+        poNumber: String(d.po_number ?? ''),
+        subDivisionName: String(d.sub_division_name ?? ''),
+        commencementDate: String(d.commencement_date ?? ''),
+        completionDate: String(d.completion_date ?? ''),
+        cbNo: String(d.cb_no ?? ''),
+        cbDate: String(d.cb_date ?? ''),
+        mbPageNo: String(d.mb_page_no ?? ''),
+        totalBillValue: Number(d.total_bill_value ?? 0),
+        securityAmount: Number(d.security_amount ?? 0),
+        status: (d.status as SecurityDepositStatus) ?? 'Held',
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const inventoryItems: InventoryItem[] = invItemRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        sku: String(d.sku ?? ''),
+        name: String(d.name ?? ''),
+        category: String(d.category ?? ''),
+        unit: String(d.unit ?? ''),
+        quantity: Number(d.quantity ?? 0),
+        minThreshold: Number(d.min_threshold ?? 0),
+        unitCost: Number(d.unit_cost ?? 0),
+        workOrderNo: String(d.work_order_no ?? ''),
+        lastUpdatedDate: String(d.last_updated_date ?? ''),
+      }));
+
+      const labourPayments: LabourPayment[] = labourRows.map((d) => {
+        const balancePayments = parseJsonArray<Record<string, unknown>>(d.balance_payments).map(
+          (item) => ({
+            amount: Number(item.amount ?? 0),
+            paymentDate: String(item.paymentDate ?? ''),
+            voucherNo: String(item.voucherNo ?? ''),
+          }),
+        );
+        return {
+          id: String(d.id),
+          ownerId: String(d.owner_id),
+          workOrderId: String(d.work_order_id ?? ''),
+          workOrderNo: String(d.work_order_no ?? ''),
+          workerName: String(d.worker_name ?? ''),
+          trade: String(d.trade ?? ''),
+          paymentDate: String(d.payment_date ?? ''),
+          daysWorked: Number(d.days_worked ?? 0),
+          dailyRate: Number(d.daily_rate ?? 0),
+          deductions: Number(d.deductions ?? 0),
+          totalAmount: Number(d.total_amount ?? 0),
+          initialPaid: Number(d.initial_paid ?? 0),
+          balancePaidAmount: Number(d.balance_paid_amount ?? 0),
+          balancePaymentDate: String(d.balance_payment_date ?? ''),
+          balanceVoucherNo: String(d.balance_voucher_no ?? ''),
+          balancePayments,
+          netPaid: Number(d.net_paid ?? 0),
+          balanceAmount: Number(d.balance_amount ?? 0),
+          paymentMode: coercePaymentMode(d.payment_mode),
+          voucherNo: String(d.voucher_no ?? ''),
+        };
+      });
+
+      const vendors: Vendor[] = vendorRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        vendorName: String(d.vendor_name ?? ''),
+        contactPerson: String(d.contact_person ?? ''),
+        phone: String(d.phone ?? ''),
+        category: String(d.category ?? ''),
+        gstOrTaxId: String(d.gst_or_tax_id ?? ''),
+        openingBalance: Number(d.opening_balance ?? 0),
+      }));
+
+      const vendorTransactions: VendorTransaction[] = vtxRows.map((d) => {
+        const txType = (d.tx_type as VendorTxType) ?? 'Purchase';
+        const breakdown = deriveVendorPurchaseBreakdown({
+          txType,
+          amount: Number(d.amount ?? 0),
+          baseAmount: typeof d.base_amount === 'number' ? d.base_amount : Number(d.base_amount ?? 0),
+          gstAmount: typeof d.gst_amount === 'number' ? d.gst_amount : Number(d.gst_amount ?? 0),
+        });
+        return {
+          id: String(d.id),
+          ownerId: String(d.owner_id),
+          vendorId: String(d.vendor_id ?? ''),
+          vendorName: String(d.vendor_name ?? ''),
+          workOrderNo: String(d.work_order_no ?? ''),
+          txType,
+          txDate: String(d.tx_date ?? ''),
+          amount: breakdown.totalAmount,
+          baseAmount: breakdown.baseAmount,
+          gstAmount: breakdown.gstAmount,
+          referenceNo: String(d.reference_no ?? ''),
+          paymentMode: String(d.payment_mode ?? 'Credit'),
+          description: String(d.description ?? ''),
+        };
+      });
+
+      const projectExpenses: ProjectExpense[] = expRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        expenseDate: String(d.expense_date ?? ''),
+        category: String(d.category ?? ''),
+        title: String(d.title ?? ''),
+        paidTo: String(d.paid_to ?? ''),
+        amount: Number(d.amount ?? 0),
+        paymentMode: coercePaymentMode(d.payment_mode),
+        voucherNo: String(d.voucher_no ?? ''),
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const gstPayments: GstPayment[] = gstRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        paymentDate: String(d.payment_date ?? ''),
+        amount: Number(d.amount ?? 0),
+        paymentMode: coercePaymentMode(d.payment_mode),
+        challanNo: String(d.challan_no ?? ''),
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const loans: Loan[] = loanRows.map((d) => {
+        const repayments = parseJsonArray<Record<string, unknown>>(d.repayments).map((r) => ({
+          amount: Number(r.amount ?? 0),
+          paidDate: String(r.paidDate ?? ''),
+          paymentMode: coerceLoanPaymentMode(r.paymentMode),
+        }));
+        return {
+          id: String(d.id),
+          ownerId: String(d.owner_id),
+          borrowerName: String(d.borrower_name ?? ''),
+          loanAmount: Number(d.loan_amount ?? 0),
+          loanDate: String(d.loan_date ?? ''),
+          customFieldLabel: String(d.custom_field_label ?? ''),
+          customFieldValue: String(d.custom_field_value ?? ''),
+          paidAmount: Number(d.paid_amount ?? 0),
+          paidDate: String(d.paid_date ?? ''),
+          paymentMode: coerceLoanPaymentMode(d.payment_mode),
+          repayments,
+          paymentDetails: String(d.payment_details ?? ''),
+          status: (d.status as LoanStatus) ?? 'Pending',
+        };
+      });
+
+      const firmDocuments: FirmDocument[] = docRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        documentType: String(d.document_type ?? ''),
+        documentTitle: String(d.document_title ?? ''),
+        documentNumber: String(d.document_number ?? ''),
+        issuingAuthority: String(d.issuing_authority ?? ''),
+        issueDate: String(d.issue_date ?? ''),
+        expiryDate: String(d.expiry_date ?? ''),
+        fileName: String(d.file_name ?? ''),
+        fileType: String(d.file_type ?? 'application/pdf'),
+        fileSize: Number(d.file_size ?? 0),
+        hasLocalFile: Boolean(d.has_local_file),
+        hasCloudFile: Boolean(d.has_cloud_file),
+        chunkCount: Number(d.chunk_count ?? 0),
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const invoices: Invoice[] = invoiceRows.map((d) => {
+        const items: InvoiceItem[] = parseJsonArray<Record<string, unknown>>(d.items).map((it) => ({
+          description: String(it.description ?? ''),
+          sac: String(it.sac ?? ''),
+          taxableAmount: Number(it.taxableAmount ?? 0),
+          cgstRate: Number(it.cgstRate ?? 0),
+          cgstAmount: Number(it.cgstAmount ?? 0),
+          sgstRate: Number(it.sgstRate ?? 0),
+          sgstAmount: Number(it.sgstAmount ?? 0),
+          lineTotal: Number(it.lineTotal ?? 0),
+        }));
+        return {
+          id: String(d.id),
+          ownerId: String(d.owner_id),
+          workOrderId: String(d.work_order_id ?? ''),
+          workOrderNo: String(d.work_order_no ?? ''),
+          invoiceNo: String(d.invoice_no ?? ''),
+          invoiceDate: String(d.invoice_date ?? ''),
+          supplierName: String(d.supplier_name ?? ''),
+          supplierAddress: String(d.supplier_address ?? ''),
+          supplierGstin: String(d.supplier_gstin ?? ''),
+          supplierPan: String(d.supplier_pan ?? ''),
+          supplierState: String(d.supplier_state ?? ''),
+          supplierStateCode: String(d.supplier_state_code ?? ''),
+          supplierContact: String(d.supplier_contact ?? ''),
+          billedToName: String(d.billed_to_name ?? ''),
+          billedToAddress: String(d.billed_to_address ?? ''),
+          billedToGstin: String(d.billed_to_gstin ?? ''),
+          billedToPan: String(d.billed_to_pan ?? ''),
+          buyersOrderNo: String(d.buyers_order_no ?? ''),
+          buyersOrderDate: String(d.buyers_order_date ?? ''),
+          mbNo: String(d.mb_no ?? ''),
+          pageNo: String(d.page_no ?? ''),
+          receiptVoucherNo: String(d.receipt_voucher_no ?? ''),
+          receiptVoucherDate: String(d.receipt_voucher_date ?? ''),
+          dateOfCompletion: String(d.date_of_completion ?? ''),
+          poNo: String(d.po_no ?? ''),
+          poDate: String(d.po_date ?? ''),
+          items,
+          totalTaxableAmount: Number(d.total_taxable_amount ?? 0),
+          totalCgstAmount: Number(d.total_cgst_amount ?? 0),
+          totalSgstAmount: Number(d.total_sgst_amount ?? 0),
+          totalInvoiceValue: Number(d.total_invoice_value ?? 0),
+          roundedOffTotal: Number(d.rounded_off_total ?? 0),
+          amountInWords: String(d.amount_in_words ?? ''),
+          bankName: String(d.bank_name ?? ''),
+          bankAccountNo: String(d.bank_account_no ?? ''),
+          bankIfsc: String(d.bank_ifsc ?? ''),
+          jurisdictionNote: String(d.jurisdiction_note ?? ''),
+          certificationNote: String(d.certification_note ?? ''),
+          status: (d.status as InvoiceStatus) ?? 'Draft',
+        };
+      });
+
+      res.json({
+        workspace,
+        workOrders,
+        purchaseOrders,
+        earnestMoney,
+        securityDeposits,
+        inventoryItems,
+        labourPayments,
+        vendors,
+        vendorTransactions,
+        gstPayments,
+        projectExpenses,
+        loans,
+        firmDocuments,
+        invoices,
+      });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Workspace Profile
+  // ---------------------------------------------------------------------------
+  router.put(
+    '/workspace',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const companyName =
+        clampString(
+          String(req.body?.companyName ?? ''),
+          BLUEPRINT_LIMITS.WorkspaceProfile.companyName.maxLength,
+        ) || 'Shiv Enterprise ERP';
+      const companyAddress = clampString(
+        String(req.body?.companyAddress ?? ''),
+        BLUEPRINT_LIMITS.WorkspaceProfile.companyAddress.maxLength,
+      );
+      const currencyCode = BLUEPRINT_LIMITS.WorkspaceProfile.currencyCodes.includes(
+        req.body?.currencyCode as CurrencyCode,
+      )
+        ? (req.body.currencyCode as CurrencyCode)
+        : 'INR';
+      const seeded = req.body?.seeded ? 1 : 0;
+
+      await pool.query(
+        `INSERT INTO workspaces (id, owner_id, company_name, company_address, currency_code, seeded)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           company_name = VALUES(company_name),
+           company_address = VALUES(company_address),
+           currency_code = VALUES(currency_code)`,
+        [uid, uid, companyName, companyAddress, currencyCode, seeded],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Work Orders
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/work-orders',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.workOrderDate ?? '')) || !isValidDateStr(String(b.startDate ?? '')) || !isValidDateStr(String(b.targetDate ?? ''))) {
+        res.status(400).json({ error: 'Work Order Date, Start Date, and Target Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      if (!isValidOptionalDateStr(String(b.poDate ?? ''))) {
+        res.status(400).json({ error: 'P.O. Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const id = makeId('wo');
+      await pool.query(
+        `INSERT INTO work_orders
+         (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.WorkOrder.workOrderNo.maxLength),
+          String(b.workOrderDate),
+          clampString(String(b.poNumber ?? ''), BLUEPRINT_LIMITS.WorkOrder.poNumber.maxLength),
+          String(b.poDate ?? ''),
+          clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.WorkOrder.title.maxLength),
+          clampString(String(b.clientName ?? ''), BLUEPRINT_LIMITS.WorkOrder.clientName.maxLength),
+          toNonNegNumber(b.contractValue),
+          String(b.startDate),
+          String(b.targetDate),
+          String(b.status ?? 'Active'),
+          clampString(String(b.notes ?? ''), BLUEPRINT_LIMITS.WorkOrder.notes.maxLength),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/work-orders/:id',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.workOrderDate ?? '')) || !isValidDateStr(String(b.startDate ?? '')) || !isValidDateStr(String(b.targetDate ?? ''))) {
+        res.status(400).json({ error: 'Work Order Date, Start Date, and Target Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      if (!isValidOptionalDateStr(String(b.poDate ?? ''))) {
+        res.status(400).json({ error: 'P.O. Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const [result] = await pool.query<ResultSetHeader>(
+        `UPDATE work_orders SET
+          work_order_date = ?, po_number = ?, po_date = ?, title = ?, client_name = ?,
+          contract_value = ?, start_date = ?, target_date = ?, status = ?, notes = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          String(b.workOrderDate),
+          clampString(String(b.poNumber ?? ''), BLUEPRINT_LIMITS.WorkOrder.poNumber.maxLength),
+          String(b.poDate ?? ''),
+          clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.WorkOrder.title.maxLength),
+          clampString(String(b.clientName ?? ''), BLUEPRINT_LIMITS.WorkOrder.clientName.maxLength),
+          toNonNegNumber(b.contractValue),
+          String(b.startDate),
+          String(b.targetDate),
+          String(b.status ?? 'Active'),
+          clampString(String(b.notes ?? ''), BLUEPRINT_LIMITS.WorkOrder.notes.maxLength),
+          req.params.id,
+          uid,
+        ],
+      );
+      if (result.affectedRows === 0) {
+        res.status(404).json({ error: 'Work order not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  router.patch(
+    '/work-orders/:id/status',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const [result] = await pool.query<ResultSetHeader>(
+        'UPDATE work_orders SET status = ? WHERE id = ? AND owner_id = ?',
+        [String(req.body?.status ?? 'Active'), req.params.id, uid],
+      );
+      if (result.affectedRows === 0) {
+        res.status(404).json({ error: 'Work order not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/work-orders/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM work_orders WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Purchase Orders
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/purchase-orders',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      const id = makeId('po');
+      await pool.query(
+        `INSERT INTO purchase_orders
+         (id, owner_id, work_order_id, work_order_no, po_number, po_date, po_amount, description, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          String(b.workOrderId ?? ''),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.PurchaseOrder.workOrderNo.maxLength),
+          clampString(String(b.poNumber ?? ''), BLUEPRINT_LIMITS.PurchaseOrder.poNumber.maxLength),
+          String(b.poDate ?? ''),
+          toNonNegNumber(b.poAmount),
+          clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.PurchaseOrder.description.maxLength),
+          String(b.status ?? 'Issued'),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/purchase-orders/:id',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      const [result] = await pool.query<ResultSetHeader>(
+        `UPDATE purchase_orders SET po_number = ?, po_date = ?, po_amount = ?, description = ?, status = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          clampString(String(b.poNumber ?? ''), BLUEPRINT_LIMITS.PurchaseOrder.poNumber.maxLength),
+          String(b.poDate ?? ''),
+          toNonNegNumber(b.poAmount),
+          clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.PurchaseOrder.description.maxLength),
+          String(b.status ?? 'Issued'),
+          req.params.id,
+          uid,
+        ],
+      );
+      if (result.affectedRows === 0) {
+        res.status(404).json({ error: 'Purchase order not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  router.patch(
+    '/purchase-orders/:id/status',
+    asyncHandler(async (req, res) => {
+      await pool.query('UPDATE purchase_orders SET status = ? WHERE id = ? AND owner_id = ?', [
+        String(req.body?.status ?? 'Issued'),
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/purchase-orders/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM purchase_orders WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Earnest Money
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/earnest-money',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      const deposited = toNonNegNumber(b.depositedAmount);
+      const withdrawn = Math.min(deposited, toNonNegNumber(b.withdrawnAmount));
+      if (!isValidDateStr(String(b.depositDate ?? '')) || !isValidOptionalDateStr(String(b.withdrawalDate ?? ''))) {
+        res.status(400).json({ error: 'Invalid date format.' });
+        return;
+      }
+      const id = makeId('emd');
+      await pool.query(
+        `INSERT INTO earnest_money
+         (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, deposit_date, withdrawn_amount, withdrawal_date, status, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          String(b.workOrderId ?? ''),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.EarnestMoney.workOrderNo.maxLength),
+          clampString(String(b.instrumentNo ?? ''), BLUEPRINT_LIMITS.EarnestMoney.instrumentNo.maxLength),
+          deposited,
+          String(b.depositDate),
+          withdrawn,
+          String(b.withdrawalDate ?? ''),
+          String(b.status ?? 'Held'),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.EarnestMoney.remarks.maxLength),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/earnest-money/:id',
+    asyncHandler(async (req, res) => {
+      const b = req.body ?? {};
+      await pool.query(
+        `UPDATE earnest_money SET withdrawn_amount = ?, withdrawal_date = ?, status = ?, remarks = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          toNonNegNumber(b.withdrawnAmount),
+          String(b.withdrawalDate ?? ''),
+          String(b.status ?? 'Held'),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.EarnestMoney.remarks.maxLength),
+          req.params.id,
+          req.authUser!.uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/earnest-money/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM earnest_money WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Security Deposits
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/security-deposits',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      if (
+        !isValidOptionalDateStr(String(b.commencementDate ?? '')) ||
+        !isValidOptionalDateStr(String(b.completionDate ?? '')) ||
+        !isValidOptionalDateStr(String(b.cbDate ?? ''))
+      ) {
+        res.status(400).json({ error: 'Dates must use YYYY-MM-DD format.' });
+        return;
+      }
+      const totalBillValue = toNonNegNumber(b.totalBillValue);
+      const securityAmount = calculateSecurityAmount(totalBillValue);
+      const id = makeId('sd');
+      await pool.query(
+        `INSERT INTO security_deposits
+         (id, owner_id, work_order_id, work_order_no, po_id, po_number, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          String(b.workOrderId ?? ''),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.workOrderNo.maxLength),
+          String(b.poId ?? ''),
+          clampString(String(b.poNumber ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.poNumber.maxLength),
+          clampString(String(b.subDivisionName ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.subDivisionName.maxLength),
+          String(b.commencementDate ?? ''),
+          String(b.completionDate ?? ''),
+          clampString(String(b.cbNo ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.cbNo.maxLength),
+          String(b.cbDate ?? ''),
+          clampString(String(b.mbPageNo ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.mbPageNo.maxLength),
+          totalBillValue,
+          securityAmount,
+          String(b.status ?? 'Held'),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/security-deposits/:id/status',
+    asyncHandler(async (req, res) => {
+      await pool.query(
+        'UPDATE security_deposits SET status = ?, remarks = ? WHERE id = ? AND owner_id = ?',
+        [
+          String(req.body?.status ?? 'Held'),
+          clampString(String(req.body?.remarks ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+          req.params.id,
+          req.authUser!.uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.patch(
+    '/security-deposits/:id',
+    asyncHandler(async (req, res) => {
+      const b = req.body ?? {};
+      if (
+        !isValidOptionalDateStr(String(b.commencementDate ?? '')) ||
+        !isValidOptionalDateStr(String(b.completionDate ?? '')) ||
+        !isValidOptionalDateStr(String(b.cbDate ?? ''))
+      ) {
+        res.status(400).json({ error: 'Dates must use YYYY-MM-DD format.' });
+        return;
+      }
+      const totalBillValue = toNonNegNumber(b.totalBillValue);
+      const securityAmount = calculateSecurityAmount(totalBillValue);
+      await pool.query(
+        `UPDATE security_deposits SET
+           work_order_id = ?, work_order_no = ?, po_id = ?, po_number = ?, sub_division_name = ?,
+           commencement_date = ?, completion_date = ?, cb_no = ?, cb_date = ?, mb_page_no = ?,
+           total_bill_value = ?, security_amount = ?, status = ?, remarks = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          String(b.workOrderId ?? ''),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.workOrderNo.maxLength),
+          String(b.poId ?? ''),
+          clampString(String(b.poNumber ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.poNumber.maxLength),
+          clampString(String(b.subDivisionName ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.subDivisionName.maxLength),
+          String(b.commencementDate ?? ''),
+          String(b.completionDate ?? ''),
+          clampString(String(b.cbNo ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.cbNo.maxLength),
+          String(b.cbDate ?? ''),
+          clampString(String(b.mbPageNo ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.mbPageNo.maxLength),
+          totalBillValue,
+          securityAmount,
+          String(b.status ?? 'Held'),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+          req.params.id,
+          req.authUser!.uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/security-deposits/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM security_deposits WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Inventory Items
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/inventory-items',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      const id = makeId('inv');
+      await pool.query(
+        `INSERT INTO inventory_items
+         (id, owner_id, sku, name, category, unit, quantity, min_threshold, unit_cost, work_order_no, last_updated_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          clampString(String(b.sku ?? ''), BLUEPRINT_LIMITS.InventoryItem.sku.maxLength),
+          clampString(String(b.name ?? ''), BLUEPRINT_LIMITS.InventoryItem.name.maxLength),
+          clampString(String(b.category ?? ''), BLUEPRINT_LIMITS.InventoryItem.category.maxLength),
+          clampString(String(b.unit ?? ''), BLUEPRINT_LIMITS.InventoryItem.unit.maxLength),
+          toNonNegNumber(b.quantity),
+          toNonNegNumber(b.minThreshold),
+          toNonNegNumber(b.unitCost),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.InventoryItem.workOrderNo.maxLength),
+          String(b.lastUpdatedDate ?? todayIsoDate()),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/inventory-items/:id',
+    asyncHandler(async (req, res) => {
+      const b = req.body ?? {};
+      await pool.query(
+        `UPDATE inventory_items SET
+           sku = ?, name = ?, category = ?, unit = ?, quantity = ?, min_threshold = ?, unit_cost = ?, work_order_no = ?, last_updated_date = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          clampString(String(b.sku ?? ''), BLUEPRINT_LIMITS.InventoryItem.sku.maxLength),
+          clampString(String(b.name ?? ''), BLUEPRINT_LIMITS.InventoryItem.name.maxLength),
+          clampString(String(b.category ?? ''), BLUEPRINT_LIMITS.InventoryItem.category.maxLength),
+          clampString(String(b.unit ?? ''), BLUEPRINT_LIMITS.InventoryItem.unit.maxLength),
+          toNonNegNumber(b.quantity),
+          toNonNegNumber(b.minThreshold),
+          toNonNegNumber(b.unitCost),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.InventoryItem.workOrderNo.maxLength),
+          String(b.lastUpdatedDate ?? todayIsoDate()),
+          req.params.id,
+          req.authUser!.uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.patch(
+    '/inventory-items/:id/quantity',
+    asyncHandler(async (req, res) => {
+      await pool.query(
+        'UPDATE inventory_items SET quantity = ?, last_updated_date = ? WHERE id = ? AND owner_id = ?',
+        [toNonNegNumber(req.body?.quantity), todayIsoDate(), req.params.id, req.authUser!.uid],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/inventory-items/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM inventory_items WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Labour Payments
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/labour-payments',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.paymentDate ?? ''))) {
+        res.status(400).json({ error: 'Payment Date must be a valid YYYY-MM-DD date.' });
+        return;
+      }
+      const totalAmount = toNonNegNumber(b.totalAmount);
+      const initialPaid = Math.min(totalAmount, toNonNegNumber(b.initialPaid));
+      const maxBalancePayable = Math.max(0, Math.round((totalAmount - initialPaid) * 100) / 100);
+      const {
+        balancePayments,
+        balancePaidAmount,
+        balancePaymentDate,
+        balanceVoucherNo,
+      } = sanitizeBalancePayments(
+        Array.isArray(b.balancePayments) ? (b.balancePayments as BalancePaymentEntry[]) : [],
+        maxBalancePayable,
+      );
+      const netPaid = Math.round((initialPaid + balancePaidAmount) * 100) / 100;
+      const balanceAmount = Math.max(0, Math.round((totalAmount - netPaid) * 100) / 100);
+      const id = makeId('lab');
+
+      await pool.query(
+        `INSERT INTO labour_payments
+         (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, voucher_no)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          String(b.workOrderId ?? ''),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.LabourPayment.workOrderNo.maxLength),
+          clampString(String(b.workerName ?? ''), BLUEPRINT_LIMITS.LabourPayment.workerName.maxLength),
+          clampString(String(b.trade ?? ''), BLUEPRINT_LIMITS.LabourPayment.trade.maxLength),
+          String(b.paymentDate),
+          toNonNegNumber(b.daysWorked),
+          toNonNegNumber(b.dailyRate),
+          toNonNegNumber(b.deductions),
+          totalAmount,
+          initialPaid,
+          balancePaidAmount,
+          balancePaymentDate,
+          balanceVoucherNo,
+          JSON.stringify(balancePayments),
+          netPaid,
+          balanceAmount,
+          coercePaymentMode(b.paymentMode),
+          clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/labour-payments/:id',
+    asyncHandler(async (req, res) => {
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.paymentDate ?? ''))) {
+        res.status(400).json({ error: 'Payment Date must be a valid YYYY-MM-DD date.' });
+        return;
+      }
+      const totalAmount = toNonNegNumber(b.totalAmount);
+      const initialPaid = Math.min(totalAmount, toNonNegNumber(b.initialPaid));
+      const maxBalancePayable = Math.max(0, Math.round((totalAmount - initialPaid) * 100) / 100);
+      const {
+        balancePayments,
+        balancePaidAmount,
+        balancePaymentDate,
+        balanceVoucherNo,
+      } = sanitizeBalancePayments(
+        Array.isArray(b.balancePayments) ? (b.balancePayments as BalancePaymentEntry[]) : [],
+        maxBalancePayable,
+      );
+      const netPaid = Math.round((initialPaid + balancePaidAmount) * 100) / 100;
+      const balanceAmount = Math.max(0, Math.round((totalAmount - netPaid) * 100) / 100);
+
+      await pool.query(
+        `UPDATE labour_payments SET
+           worker_name = ?, trade = ?, payment_date = ?, days_worked = ?, daily_rate = ?, deductions = ?,
+           total_amount = ?, initial_paid = ?, balance_paid_amount = ?, balance_payment_date = ?,
+           balance_voucher_no = ?, balance_payments = ?, net_paid = ?, balance_amount = ?,
+           payment_mode = ?, voucher_no = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          clampString(String(b.workerName ?? ''), BLUEPRINT_LIMITS.LabourPayment.workerName.maxLength),
+          clampString(String(b.trade ?? ''), BLUEPRINT_LIMITS.LabourPayment.trade.maxLength),
+          String(b.paymentDate),
+          toNonNegNumber(b.daysWorked),
+          toNonNegNumber(b.dailyRate),
+          toNonNegNumber(b.deductions),
+          totalAmount,
+          initialPaid,
+          balancePaidAmount,
+          balancePaymentDate,
+          balanceVoucherNo,
+          JSON.stringify(balancePayments),
+          netPaid,
+          balanceAmount,
+          coercePaymentMode(b.paymentMode),
+          clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
+          req.params.id,
+          req.authUser!.uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/labour-payments/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM labour_payments WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Vendors & Vendor Transactions
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/vendors',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      const id = makeId('ven');
+      await pool.query(
+        `INSERT INTO vendors
+         (id, owner_id, vendor_name, contact_person, phone, category, gst_or_tax_id, opening_balance)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          clampString(String(b.vendorName ?? ''), BLUEPRINT_LIMITS.Vendor.vendorName.maxLength),
+          clampString(String(b.contactPerson ?? ''), BLUEPRINT_LIMITS.Vendor.contactPerson.maxLength),
+          clampString(String(b.phone ?? ''), BLUEPRINT_LIMITS.Vendor.phone.maxLength),
+          clampString(String(b.category ?? ''), BLUEPRINT_LIMITS.Vendor.category.maxLength),
+          clampString(String(b.gstOrTaxId ?? ''), BLUEPRINT_LIMITS.Vendor.gstOrTaxId.maxLength),
+          toNonNegNumber(b.openingBalance),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/vendors/:id',
+    asyncHandler(async (req, res) => {
+      const b = req.body ?? {};
+      await pool.query(
+        `UPDATE vendors SET
+           vendor_name = ?, contact_person = ?, phone = ?, category = ?, gst_or_tax_id = ?, opening_balance = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          clampString(String(b.vendorName ?? ''), BLUEPRINT_LIMITS.Vendor.vendorName.maxLength),
+          clampString(String(b.contactPerson ?? ''), BLUEPRINT_LIMITS.Vendor.contactPerson.maxLength),
+          clampString(String(b.phone ?? ''), BLUEPRINT_LIMITS.Vendor.phone.maxLength),
+          clampString(String(b.category ?? ''), BLUEPRINT_LIMITS.Vendor.category.maxLength),
+          clampString(String(b.gstOrTaxId ?? ''), BLUEPRINT_LIMITS.Vendor.gstOrTaxId.maxLength),
+          toNonNegNumber(b.openingBalance),
+          req.params.id,
+          req.authUser!.uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/vendors/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM vendors WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  router.post(
+    '/vendor-transactions',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      const isPurchase = b.txType === 'Purchase';
+      const purchaseGst = isPurchase
+        ? computeVendorPurchaseGst(
+            Number(b.baseAmount) > 0 ? Number(b.baseAmount) : Number(b.amount) / 1.18,
+          )
+        : null;
+      const amount = Math.max(
+        0.01,
+        toNonNegNumber(isPurchase ? purchaseGst!.totalAmount : b.amount),
+      );
+      const baseAmount = isPurchase ? purchaseGst!.baseAmount : 0;
+      const gstAmount = isPurchase ? purchaseGst!.gstAmount : 0;
+      const id = makeId('vtx');
+      await pool.query(
+        `INSERT INTO vendor_transactions
+         (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, description)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          String(b.vendorId ?? ''),
+          clampString(String(b.vendorName ?? ''), BLUEPRINT_LIMITS.VendorTransaction.vendorName.maxLength),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.VendorTransaction.workOrderNo.maxLength),
+          isPurchase ? 'Purchase' : 'Payment',
+          String(b.txDate ?? todayIsoDate()),
+          amount,
+          baseAmount,
+          gstAmount,
+          clampString(String(b.referenceNo ?? ''), BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
+          clampString(String(b.paymentMode ?? 'Credit'), BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
+          clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/vendor-transactions/:id',
+    asyncHandler(async (req, res) => {
+      const b = req.body ?? {};
+      const isPurchase = b.txType === 'Purchase';
+      const purchaseGst = isPurchase
+        ? computeVendorPurchaseGst(
+            Number(b.baseAmount) > 0 ? Number(b.baseAmount) : Number(b.amount) / 1.18,
+          )
+        : null;
+      const amount = Math.max(
+        0.01,
+        toNonNegNumber(isPurchase ? purchaseGst!.totalAmount : b.amount),
+      );
+      const baseAmount = isPurchase ? purchaseGst!.baseAmount : 0;
+      const gstAmount = isPurchase ? purchaseGst!.gstAmount : 0;
+
+      await pool.query(
+        `UPDATE vendor_transactions SET
+           work_order_no = ?, tx_type = ?, tx_date = ?, amount = ?, base_amount = ?, gst_amount = ?,
+           reference_no = ?, payment_mode = ?, description = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.VendorTransaction.workOrderNo.maxLength),
+          isPurchase ? 'Purchase' : 'Payment',
+          String(b.txDate ?? todayIsoDate()),
+          amount,
+          baseAmount,
+          gstAmount,
+          clampString(String(b.referenceNo ?? ''), BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
+          clampString(String(b.paymentMode ?? 'Credit'), BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
+          clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
+          req.params.id,
+          req.authUser!.uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/vendor-transactions/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM vendor_transactions WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Project Expenses
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/project-expenses',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.expenseDate ?? ''))) {
+        res.status(400).json({ error: 'Expense Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const id = makeId('exp');
+      await pool.query(
+        `INSERT INTO project_expenses
+         (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, voucher_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          String(b.workOrderId ?? ''),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.workOrderNo.maxLength),
+          String(b.expenseDate),
+          clampString(String(b.category ?? ''), BLUEPRINT_LIMITS.ProjectExpense.category.maxLength),
+          clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
+          clampString(String(b.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
+          Math.max(0.01, toNonNegNumber(b.amount)),
+          coercePaymentMode(b.paymentMode),
+          clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/project-expenses/:id',
+    asyncHandler(async (req, res) => {
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.expenseDate ?? ''))) {
+        res.status(400).json({ error: 'Expense Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      await pool.query(
+        `UPDATE project_expenses SET
+           work_order_id = ?, work_order_no = ?, expense_date = ?, category = ?, title = ?, paid_to = ?,
+           amount = ?, payment_mode = ?, voucher_no = ?, remarks = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          String(b.workOrderId ?? ''),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.workOrderNo.maxLength),
+          String(b.expenseDate),
+          clampString(String(b.category ?? ''), BLUEPRINT_LIMITS.ProjectExpense.category.maxLength),
+          clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
+          clampString(String(b.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
+          Math.max(0.01, toNonNegNumber(b.amount)),
+          coercePaymentMode(b.paymentMode),
+          clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
+          req.params.id,
+          req.authUser!.uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/project-expenses/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM project_expenses WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // GST Payments
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/gst-payments',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.paymentDate ?? ''))) {
+        res.status(400).json({ error: 'Payment Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const id = makeId('gstp');
+      await pool.query(
+        `INSERT INTO gst_payments
+         (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, challan_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          String(b.workOrderId ?? ''),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.GstPayment.workOrderNo.maxLength),
+          String(b.paymentDate),
+          Math.max(0.01, toNonNegNumber(b.amount)),
+          coercePaymentMode(b.paymentMode),
+          clampString(String(b.challanNo ?? ''), BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/gst-payments/:id',
+    asyncHandler(async (req, res) => {
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.paymentDate ?? ''))) {
+        res.status(400).json({ error: 'Payment Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      await pool.query(
+        `UPDATE gst_payments SET
+           work_order_id = ?, work_order_no = ?, payment_date = ?, amount = ?, payment_mode = ?, challan_no = ?, remarks = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          String(b.workOrderId ?? ''),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.GstPayment.workOrderNo.maxLength),
+          String(b.paymentDate),
+          Math.max(0.01, toNonNegNumber(b.amount)),
+          coercePaymentMode(b.paymentMode),
+          clampString(String(b.challanNo ?? ''), BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
+          req.params.id,
+          req.authUser!.uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/gst-payments/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM gst_payments WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Loans
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/loans',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.loanDate ?? ''))) {
+        res.status(400).json({ error: 'Loan Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const loanAmount = Math.max(0.01, toNonNegNumber(b.loanAmount));
+      const { repayments, paidAmount, paidDate, paymentMode, status } = sanitizeLoanRepayments(
+        Array.isArray(b.repayments) ? (b.repayments as LoanRepaymentEntry[]) : [],
+        loanAmount,
+      );
+      const id = makeId('ln');
+      await pool.query(
+        `INSERT INTO loans
+         (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, repayments, payment_details, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.Loan.borrowerName.maxLength),
+          loanAmount,
+          String(b.loanDate),
+          clampString(String(b.customFieldLabel ?? ''), BLUEPRINT_LIMITS.Loan.customFieldLabel.maxLength),
+          clampString(String(b.customFieldValue ?? ''), BLUEPRINT_LIMITS.Loan.customFieldValue.maxLength),
+          paidAmount,
+          paidDate,
+          paymentMode,
+          JSON.stringify(repayments),
+          clampString(String(b.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
+          status,
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/loans/:id',
+    asyncHandler(async (req, res) => {
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.loanDate ?? ''))) {
+        res.status(400).json({ error: 'Loan Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const loanAmount = Math.max(0.01, toNonNegNumber(b.loanAmount));
+      const { repayments, paidAmount, paidDate, paymentMode, status } = sanitizeLoanRepayments(
+        Array.isArray(b.repayments) ? (b.repayments as LoanRepaymentEntry[]) : [],
+        loanAmount,
+      );
+      await pool.query(
+        `UPDATE loans SET
+           borrower_name = ?, loan_amount = ?, loan_date = ?, custom_field_label = ?, custom_field_value = ?,
+           paid_amount = ?, paid_date = ?, payment_mode = ?, repayments = ?, payment_details = ?, status = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.Loan.borrowerName.maxLength),
+          loanAmount,
+          String(b.loanDate),
+          clampString(String(b.customFieldLabel ?? ''), BLUEPRINT_LIMITS.Loan.customFieldLabel.maxLength),
+          clampString(String(b.customFieldValue ?? ''), BLUEPRINT_LIMITS.Loan.customFieldValue.maxLength),
+          paidAmount,
+          paidDate,
+          paymentMode,
+          JSON.stringify(repayments),
+          clampString(String(b.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
+          status,
+          req.params.id,
+          req.authUser!.uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.patch(
+    '/loans/:id/repayment',
+    asyncHandler(async (req, res) => {
+      const b = req.body ?? {};
+      const safeLoanAmount = Math.max(0.01, toNonNegNumber(b.loanAmount));
+      const { repayments, paidAmount, paidDate, paymentMode, status } = sanitizeLoanRepayments(
+        Array.isArray(b.repayments) ? (b.repayments as LoanRepaymentEntry[]) : [],
+        safeLoanAmount,
+      );
+      await pool.query(
+        `UPDATE loans SET paid_amount = ?, paid_date = ?, payment_mode = ?, repayments = ?, payment_details = ?, status = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          paidAmount,
+          paidDate,
+          paymentMode,
+          JSON.stringify(repayments),
+          clampString(String(b.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
+          status,
+          req.params.id,
+          req.authUser!.uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/loans/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM loans WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Firm Official Documents + Binary Storage
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/firm-documents',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      const normalizedType = clampString(
+        String(b.documentType ?? ''),
+        BLUEPRINT_LIMITS.FirmDocument.documentType.maxLength,
+      );
+      const effectiveExpiryDate = (
+        BLUEPRINT_LIMITS.FirmDocument.noExpiryTypes as readonly string[]
+      ).includes(normalizedType)
+        ? ''
+        : String(b.expiryDate ?? '');
+      if (
+        !isValidOptionalDateStr(String(b.issueDate ?? '')) ||
+        !isValidOptionalDateStr(effectiveExpiryDate)
+      ) {
+        res.status(400).json({ error: 'Issue Date and Expiry Date must use YYYY-MM-DD format.' });
+        return;
+      }
+
+      const id = makeId('doc');
+      await pool.query(
+        `INSERT INTO firm_documents
+         (id, owner_id, document_type, document_title, document_number, issuing_authority, issue_date, expiry_date, file_name, file_type, file_size, has_local_file, has_cloud_file, chunk_count, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`,
+        [
+          id,
+          uid,
+          normalizedType,
+          clampString(String(b.documentTitle ?? ''), BLUEPRINT_LIMITS.FirmDocument.documentTitle.maxLength),
+          clampString(String(b.documentNumber ?? ''), BLUEPRINT_LIMITS.FirmDocument.documentNumber.maxLength),
+          clampString(String(b.issuingAuthority ?? ''), BLUEPRINT_LIMITS.FirmDocument.issuingAuthority.maxLength),
+          String(b.issueDate ?? ''),
+          effectiveExpiryDate,
+          clampString(String(b.fileName ?? ''), BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength),
+          clampString(String(b.fileType ?? 'application/pdf'), BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength),
+          toNonNegNumber(b.fileSize),
+          b.hasLocalFile ? 1 : 0,
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.FirmDocument.remarks.maxLength),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/firm-documents/:id',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      const normalizedType = clampString(
+        String(b.documentType ?? ''),
+        BLUEPRINT_LIMITS.FirmDocument.documentType.maxLength,
+      );
+      const effectiveExpiryDate = (
+        BLUEPRINT_LIMITS.FirmDocument.noExpiryTypes as readonly string[]
+      ).includes(normalizedType)
+        ? ''
+        : String(b.expiryDate ?? '');
+      if (
+        !isValidOptionalDateStr(String(b.issueDate ?? '')) ||
+        !isValidOptionalDateStr(effectiveExpiryDate)
+      ) {
+        res.status(400).json({ error: 'Issue Date and Expiry Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      await pool.query(
+        `UPDATE firm_documents SET
+           document_type = ?, document_title = ?, document_number = ?, issuing_authority = ?,
+           issue_date = ?, expiry_date = ?, file_name = ?, file_type = ?, file_size = ?,
+           has_local_file = ?, has_cloud_file = ?, chunk_count = ?, remarks = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          normalizedType,
+          clampString(String(b.documentTitle ?? ''), BLUEPRINT_LIMITS.FirmDocument.documentTitle.maxLength),
+          clampString(String(b.documentNumber ?? ''), BLUEPRINT_LIMITS.FirmDocument.documentNumber.maxLength),
+          clampString(String(b.issuingAuthority ?? ''), BLUEPRINT_LIMITS.FirmDocument.issuingAuthority.maxLength),
+          String(b.issueDate ?? ''),
+          effectiveExpiryDate,
+          clampString(String(b.fileName ?? ''), BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength),
+          clampString(String(b.fileType ?? 'application/pdf'), BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength),
+          toNonNegNumber(b.fileSize),
+          b.hasLocalFile ? 1 : 0,
+          b.hasCloudFile ? 1 : 0,
+          Number(b.chunkCount ?? 0),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.FirmDocument.remarks.maxLength),
+          req.params.id,
+          uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.post(
+    '/firm-documents/:id/file',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const docId = String(req.params.id);
+      const dataBase64 = String(req.body?.dataBase64 ?? '');
+      if (!dataBase64) {
+        res.status(400).json({ error: 'Missing file payload.' });
+        return;
+      }
+      const buffer = Buffer.from(dataBase64, 'base64');
+      if (buffer.length === 0) {
+        res.status(400).json({ error: 'Uploaded file is empty.' });
+        return;
+      }
+      if (buffer.length > BLUEPRINT_LIMITS.FirmDocument.maxFileBytes) {
+        res.status(400).json({ error: 'File size must be 25 MB or less.' });
+        return;
+      }
+
+      const [ownerRows] = await pool.query<RowDataPacket[]>(
+        'SELECT file_name, file_type FROM firm_documents WHERE id = ? AND owner_id = ? LIMIT 1',
+        [docId, uid],
+      );
+      if (!ownerRows[0]) {
+        res.status(404).json({ error: 'Document record not found.' });
+        return;
+      }
+
+      const fileName = clampString(
+        String(req.body?.fileName ?? ownerRows[0].file_name ?? 'document.bin'),
+        255,
+      );
+      const fileType = clampString(
+        String(req.body?.fileType ?? ownerRows[0].file_type ?? 'application/octet-stream'),
+        120,
+      );
+
+      await pool.query(
+        `INSERT INTO firm_document_files (doc_id, owner_id, file_name, file_type, file_size, file_data)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           file_name = VALUES(file_name),
+           file_type = VALUES(file_type),
+           file_size = VALUES(file_size),
+           file_data = VALUES(file_data)`,
+        [docId, uid, fileName, fileType, buffer.length, buffer],
+      );
+      await pool.query(
+        'UPDATE firm_documents SET file_name = ?, file_type = ?, file_size = ?, has_cloud_file = 1, chunk_count = 1 WHERE id = ? AND owner_id = ?',
+        [fileName, fileType, buffer.length, docId, uid],
+      );
+      res.json({ ok: true, chunkCount: 1, fileSize: buffer.length });
+    }),
+  );
+
+  router.get(
+    '/firm-documents/:id/file',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT file_name, file_type, file_data FROM firm_document_files WHERE doc_id = ? AND owner_id = ? LIMIT 1',
+        [req.params.id, uid],
+      );
+      const row = rows[0];
+      if (!row || !row.file_data) {
+        res.status(404).json({ error: 'File not found in MariaDB storage.' });
+        return;
+      }
+      const fileType = String(row.file_type || 'application/octet-stream');
+      const fileName = String(row.file_name || 'document').replace(/["\r\n]/g, '');
+      res.setHeader('Content-Type', fileType);
+      res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+      res.send(row.file_data);
+    }),
+  );
+
+  router.delete(
+    '/firm-documents/:id',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      await pool.query('DELETE FROM firm_document_files WHERE doc_id = ? AND owner_id = ?', [
+        req.params.id,
+        uid,
+      ]);
+      await pool.query('DELETE FROM firm_documents WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Invoices
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/invoices',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const fields = buildSanitizedInvoiceFields((req.body ?? {}) as Record<string, unknown>);
+      const id = makeId('inv');
+
+      await pool.query(
+        `INSERT INTO invoices
+         (id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date, supplier_name, supplier_address, supplier_gstin, supplier_pan, supplier_state, supplier_state_code, supplier_contact, billed_to_name, billed_to_address, billed_to_gstin, billed_to_pan, buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date, date_of_completion, po_no, po_date, items, total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words, bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          fields.workOrderId,
+          fields.workOrderNo,
+          fields.invoiceNo,
+          fields.invoiceDate,
+          fields.supplierName,
+          fields.supplierAddress,
+          fields.supplierGstin,
+          fields.supplierPan,
+          fields.supplierState,
+          fields.supplierStateCode,
+          fields.supplierContact,
+          fields.billedToName,
+          fields.billedToAddress,
+          fields.billedToGstin,
+          fields.billedToPan,
+          fields.buyersOrderNo,
+          fields.buyersOrderDate,
+          fields.mbNo,
+          fields.pageNo,
+          fields.receiptVoucherNo,
+          fields.receiptVoucherDate,
+          fields.dateOfCompletion,
+          fields.poNo,
+          fields.poDate,
+          JSON.stringify(fields.items),
+          fields.totalTaxableAmount,
+          fields.totalCgstAmount,
+          fields.totalSgstAmount,
+          fields.totalInvoiceValue,
+          fields.roundedOffTotal,
+          fields.amountInWords,
+          fields.bankName,
+          fields.bankAccountNo,
+          fields.bankIfsc,
+          fields.jurisdictionNote,
+          fields.certificationNote,
+          fields.status,
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/invoices/:id',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const [existing] = await pool.query<RowDataPacket[]>(
+        'SELECT status FROM invoices WHERE id = ? AND owner_id = ? LIMIT 1',
+        [req.params.id, uid],
+      );
+      if (!existing[0]) {
+        res.status(404).json({ error: 'Invoice not found.' });
+        return;
+      }
+      const existingStatus = String(existing[0].status ?? '');
+      if (existingStatus === 'Paid' || existingStatus === 'Cancelled') {
+        res.status(400).json({ error: `Invoice is ${existingStatus} and cannot be edited.` });
+        return;
+      }
+
+      const fields = buildSanitizedInvoiceFields((req.body ?? {}) as Record<string, unknown>);
+      await pool.query(
+        `UPDATE invoices SET
+           work_order_id = ?, work_order_no = ?, invoice_no = ?, invoice_date = ?, supplier_name = ?,
+           supplier_address = ?, supplier_gstin = ?, supplier_pan = ?, supplier_state = ?,
+           supplier_state_code = ?, supplier_contact = ?, billed_to_name = ?, billed_to_address = ?,
+           billed_to_gstin = ?, billed_to_pan = ?, buyers_order_no = ?, buyers_order_date = ?,
+           mb_no = ?, page_no = ?, receipt_voucher_no = ?, receipt_voucher_date = ?,
+           date_of_completion = ?, po_no = ?, po_date = ?, items = ?, total_taxable_amount = ?,
+           total_cgst_amount = ?, total_sgst_amount = ?, total_invoice_value = ?, rounded_off_total = ?,
+           amount_in_words = ?, bank_name = ?, bank_account_no = ?, bank_ifsc = ?,
+           jurisdiction_note = ?, certification_note = ?, status = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          fields.workOrderId,
+          fields.workOrderNo,
+          fields.invoiceNo,
+          fields.invoiceDate,
+          fields.supplierName,
+          fields.supplierAddress,
+          fields.supplierGstin,
+          fields.supplierPan,
+          fields.supplierState,
+          fields.supplierStateCode,
+          fields.supplierContact,
+          fields.billedToName,
+          fields.billedToAddress,
+          fields.billedToGstin,
+          fields.billedToPan,
+          fields.buyersOrderNo,
+          fields.buyersOrderDate,
+          fields.mbNo,
+          fields.pageNo,
+          fields.receiptVoucherNo,
+          fields.receiptVoucherDate,
+          fields.dateOfCompletion,
+          fields.poNo,
+          fields.poDate,
+          JSON.stringify(fields.items),
+          fields.totalTaxableAmount,
+          fields.totalCgstAmount,
+          fields.totalSgstAmount,
+          fields.totalInvoiceValue,
+          fields.roundedOffTotal,
+          fields.amountInWords,
+          fields.bankName,
+          fields.bankAccountNo,
+          fields.bankIfsc,
+          fields.jurisdictionNote,
+          fields.certificationNote,
+          fields.status,
+          req.params.id,
+          uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.patch(
+    '/invoices/:id/status',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const [existing] = await pool.query<RowDataPacket[]>(
+        'SELECT status FROM invoices WHERE id = ? AND owner_id = ? LIMIT 1',
+        [req.params.id, uid],
+      );
+      if (!existing[0]) {
+        res.status(404).json({ error: 'Invoice not found.' });
+        return;
+      }
+      const existingStatus = String(existing[0].status ?? '');
+      if (existingStatus === 'Paid' || existingStatus === 'Cancelled') {
+        res.status(400).json({ error: `Invoice is ${existingStatus} and cannot be updated.` });
+        return;
+      }
+      const nextStatus = BLUEPRINT_LIMITS.Invoice.statuses.includes(req.body?.status as InvoiceStatus)
+        ? (req.body.status as InvoiceStatus)
+        : 'Draft';
+      await pool.query('UPDATE invoices SET status = ? WHERE id = ? AND owner_id = ?', [
+        nextStatus,
+        req.params.id,
+        uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/invoices/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM invoices WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Sample Seed Data
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/seed',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+
+        const wo1Id = makeId('wo');
+        const wo2Id = makeId('wo');
+        const ven1Id = makeId('ven');
+        const ven2Id = makeId('ven');
+        const po1Id = makeId('po');
+        const po2Id = makeId('po');
+
+        await conn.query(
+          `INSERT INTO workspaces (id, owner_id, company_name, company_address, currency_code, seeded)
+           VALUES (?, ?, 'Apex Civil & Infra Projects Ltd.', 'Plot 42, Industrial Estate Phase II, Pune 411026', 'INR', 1)
+           ON DUPLICATE KEY UPDATE seeded = 1`,
+          [uid, uid],
+        );
+
+        await conn.query(
+          `INSERT INTO work_orders (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes)
+           VALUES
+           (?, ?, 'WO-2026-101', '2026-08-25', 'PO-2026-4412', '2026-09-05', 'Substation Civil Foundation & Cable Trenching', 'State Power Transmission Corp.', 2850000, '2026-09-01', '2027-02-28', 'Active', 'Phase 1 foundation RCC work and perimeter drainage.'),
+           (?, ?, 'WO-2026-108', '2026-10-10', 'PO-2026-4509', '2026-10-18', 'Municipal Water Pipeline Booster Pump House', 'Metro Water Supply Board', 1640000, '2026-10-15', '2027-01-30', 'Active', 'Structural steel truss and electromechanical bay.')`,
+          [wo1Id, uid, wo2Id, uid],
+        );
+
+        await conn.query(
+          `INSERT INTO vendors (id, owner_id, vendor_name, contact_person, phone, category, gst_or_tax_id, opening_balance)
+           VALUES
+           (?, ?, 'Shree Concrete & Aggregates Co.', 'Rajesh Kulkarni', '+91 98220 44112', 'Cement & Concrete', '27AABCS1429B1Z5', 45000),
+           (?, ?, 'Vardhman Steel & Rebar Traders', 'Anil Deshmukh', '+91 98901 77234', 'Steel & Rebar', '27AAACV8821K1Z2', 0)`,
+          [ven1Id, uid, ven2Id, uid],
+        );
+
+        await conn.query(
+          `INSERT INTO inventory_items (id, owner_id, sku, name, category, unit, quantity, min_threshold, unit_cost, work_order_no, last_updated_date)
+           VALUES
+           (?, ?, 'CEM-OPC53', 'OPC 53 Grade Cement (50kg)', 'Cement & Concrete', 'Bags', 320, 150, 410, 'WO-2026-101', '2026-12-14'),
+           (?, ?, 'STL-TMT16', 'Fe-500D TMT Rebar 16mm', 'Steel & Rebar', 'MT', 4.5, 6, 62500, 'WO-2026-101', '2026-12-15'),
+           (?, ?, 'ELC-ARM4C', '4-Core Armoured Copper Cable 25sqmm', 'Electrical', 'Meters', 480, 200, 540, 'WO-2026-108', '2026-12-12')`,
+          [makeId('inv'), uid, makeId('inv'), uid, makeId('inv'), uid],
+        );
+
+        await conn.query(
+          `INSERT INTO purchase_orders (id, owner_id, work_order_id, work_order_no, po_number, po_date, po_amount, description, status)
+           VALUES
+           (?, ?, ?, 'WO-2026-101', 'PO-2026-4412', '2026-09-05', 1450000, 'Civil excavation, PCC bedding & transformer plinth', 'In Progress'),
+           (?, ?, ?, 'WO-2026-108', 'PO-2026-4509', '2026-10-18', 920000, 'Booster pump foundation & suction manifold piping', 'Issued')`,
+          [po1Id, uid, wo1Id, po2Id, uid, wo2Id],
+        );
+
+        await conn.query(
+          `INSERT INTO earnest_money (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, deposit_date, withdrawn_amount, withdrawal_date, status, remarks)
+           VALUES
+           (?, ?, ?, 'WO-2026-101', 'EMD-BG-90412', 142500, '2026-08-20', 75000, '2026-11-30', 'Partially Withdrawn', '50% EMD released upon completion of foundation milestone.'),
+           (?, ?, ?, 'WO-2026-108', 'EMD-DD-77310', 82000, '2026-10-02', 0, '', 'Held', 'Held against tender security deposit.')`,
+          [makeId('emd'), uid, wo1Id, makeId('emd'), uid, wo2Id],
+        );
+
+        await conn.query(
+          `INSERT INTO labour_payments (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, voucher_no)
+           VALUES
+           (?, ?, ?, 'WO-2026-101', 'Mahesh Patil & Gang (6 Masons)', 'Mason', '2026-12-07', 0, 0, 0, 54600, 54600, 0, '', '', '[]', 54600, 0, 'Bank Transfer', 'LAB-VCH-089'),
+           (?, ?, ?, 'WO-2026-108', 'Suresh Yadav', 'Welder', '2026-12-12', 0, 0, 0, 15000, 11000, 0, '', '', '[]', 11000, 4000, 'UPI', 'LAB-VCH-094')`,
+          [makeId('lab'), uid, wo1Id, makeId('lab'), uid, wo2Id],
+        );
+
+        await conn.query(
+          `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, description)
+           VALUES
+           (?, ?, ?, 'Shree Concrete & Aggregates Co.', 'WO-2026-101', 'Purchase', '2026-11-18', 248000, 210169.49, 37830.51, 'INV-SC-8821', 'Credit', 'RMC M25 Grade Concrete 40 CuM + 200 Cement Bags'),
+           (?, ?, ?, 'Shree Concrete & Aggregates Co.', 'WO-2026-101', 'Payment', '2026-12-05', 180000, 0, 0, 'UTR-991048271', 'NEFT', 'Part settlement against INV-SC-8821 & opening balance'),
+           (?, ?, ?, 'Vardhman Steel & Rebar Traders', 'WO-2026-101', 'Purchase', '2026-11-26', 375000, 317796.61, 57203.39, 'INV-VS-3019', 'Credit', '6 MT Fe-500D TMT Rebar (12mm & 16mm)'),
+           (?, ?, ?, 'Vardhman Steel & Rebar Traders', 'WO-2026-101', 'Payment', '2026-12-10', 200000, 0, 0, 'CHQ-550192', 'Cheque', 'First tranche payment against INV-VS-3019')`,
+          [makeId('vtx'), uid, ven1Id, makeId('vtx'), uid, ven1Id, makeId('vtx'), uid, ven2Id, makeId('vtx'), uid, ven2Id],
+        );
+
+        await conn.query(
+          `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, voucher_no, remarks)
+           VALUES
+           (?, ?, ?, 'WO-2026-101', '2026-12-03', 'Equipment Rental', 'JCB Excavator & Dewatering Pump Hire (6 Days)', 'Sahyadri Earthmovers', 42500, 'Bank Transfer', 'EXP-2026-041', 'Foundation trench dewatering and backfilling.'),
+           (?, ?, ?, 'WO-2026-108', '2026-12-09', 'Site Fuel & Transport', 'Diesel Generator Fuel & Material Cartage', 'Highway Fuel Station', 18750, 'UPI', 'EXP-2026-047', 'Site DG operation and pump flange delivery.')`,
+          [makeId('exp'), uid, wo1Id, makeId('exp'), uid, wo2Id],
+        );
+
+        await conn.query(
+          `INSERT INTO loans (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, repayments, payment_details, status)
+           VALUES
+           (?, ?, 'Rameshwar Constructions (Sub-Contractor)', 120000, '2026-11-10', 'Site / Purpose', 'WO-2026-101 Shuttering Advance', 75000, '2026-12-06', 'Bank Transfer', ?, 'NEFT UTR-55190234 & UPI part settlements against bill.', 'Partially Paid'),
+           (?, ?, 'Prakash Jadhav (Site Supervisor)', 35000, '2026-12-01', 'Repayment Terms', 'Monthly salary recovery (2 installments)', 0, '', 'Bank Transfer', '[]', 'Scheduled for recovery from Dec & Jan payroll.', 'Pending')`,
+          [
+            makeId('ln'),
+            uid,
+            JSON.stringify([
+              { amount: 45000, paidDate: '2026-11-24', paymentMode: 'Bank Transfer' },
+              { amount: 30000, paidDate: '2026-12-06', paymentMode: 'UPI' },
+            ]),
+            makeId('ln'),
+            uid,
+          ],
+        );
+
+        await conn.query(
+          `INSERT INTO security_deposits (id, owner_id, work_order_id, work_order_no, po_id, po_number, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
+           VALUES
+           (?, ?, ?, 'WO-2026-101', ?, 'PO-2026-4412', '33/11 KV Central Sub-Division', '2026-09-10', '2026-12-05', 'CB-1104/26', '2026-12-08', 'MB-14 / Pg 42-48', 1450000, 145000, 'Held', '10% Security Money retained against final substation feeder bill.'),
+           (?, ?, ?, 'WO-2026-108', ?, 'PO-2026-4509', 'North Industrial Electrical Sub-Division', '2026-10-22', '2026-12-12', 'CB-1189/26', '2026-12-14', 'MB-19 / Pg 11-16', 920004, 92000, 'Held', '10% Security Money against HT line augmentation bill.')`,
+          [makeId('sd'), uid, wo1Id, po1Id, makeId('sd'), uid, wo2Id, po2Id],
+        );
+
+        await conn.commit();
+        res.json({ ok: true });
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      } finally {
+        conn.release();
+      }
+    }),
+  );
+
+  // Error handler for API routes
+  router.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? Number((err as { status?: unknown }).status) || 500
+        : 500;
+    const message = err instanceof Error ? err.message : 'Internal server error.';
+    if (status >= 500) {
+      console.error('[MariaDB API Error]', err);
+    }
+    res.status(status).json({ error: message });
+  });
+
+  return router;
+}

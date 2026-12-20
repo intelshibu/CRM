@@ -1128,13 +1128,15 @@ export async function exportTaxInvoicePdf(invoice: Invoice): Promise<void> {
     return { lines, h: Math.max(15.5, lines.length * lineH + 5), bold, size, fill, center };
   };
 
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.6);
   const addrLeftLines = invoice.billedToAddress
     ? (doc.splitTextToSize(invoice.billedToAddress, leftW - padX * 2) as string[])
     : ['-'];
 
   const supplierRows = [
     leftRow(`Name: ${invoice.supplierName}`, true, 8.1),
-    leftRow(`Address: ${invoice.supplierAddress || '-'}`, false, 7.5),
+    leftRow(`Address: ${invoice.supplierAddress || '-'}`, true, 7.5),
     leftRow(`GSTIN: ${invoice.supplierGstin || '-'}`, true, 7.7),
     leftRow(`PAN: ${invoice.supplierPan || '-'}`, true, 7.7),
     { lines: [] as string[], h: 16, bold: true, size: 7.6, isStateSplit: true as const },
@@ -1147,7 +1149,7 @@ export async function exportTaxInvoicePdf(invoice: Invoice): Promise<void> {
     {
       lines: addrLeftLines,
       h: Math.max(28, addrLeftLines.length * 10.5 + 7),
-      bold: false,
+      bold: true,
       size: 7.6,
     },
     leftRow(`GSTIN No : ${invoice.billedToGstin || '-'}`, true, 7.6),

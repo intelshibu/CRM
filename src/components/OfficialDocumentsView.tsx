@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { auth } from '../lib/firebase';
+import { isCurrentUserVerified } from '../lib/authSession';
 import {
   createFirmDocument,
   deleteFirmDocument,
@@ -124,7 +124,7 @@ export function OfficialDocumentsView({
 
   // Automatically migrate any pre-existing local browser files to cloud chunks when opened on the originating browser
   useEffect(() => {
-    if (!uid || !auth.currentUser?.emailVerified) return;
+    if (!uid || !isCurrentUserVerified()) return;
     const pendingDocs = firmDocuments.filter(
       (d) => !d.hasCloudFile && !syncedAttemptedRef.current.has(d.id),
     );

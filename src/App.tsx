@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
 import { FileDown, MailCheck, Menu } from 'lucide-react';
-import { auth } from './lib/firebase';
+import {
+  reloadCurrentUser,
+  sendVerificationForCurrentUser,
+  signOutAccount,
+  subscribeAuthSession,
+  type AppUser,
+} from './lib/authSession';
+import { IS_MARIADB_MODE } from './lib/backendConfig';
 import { useOperationsData } from './lib/firestoreService';
 import { exportExecutiveFinancialPdf } from './lib/pdfExport';
 import {
@@ -49,7 +55,7 @@ const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = 
 
 function DashboardShell() {
   const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AppUser | null>(null);
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [verificationStatus, setVerificationStatus] = useState<string | null>(null);
@@ -58,7 +64,7 @@ function DashboardShell() {
   const lastActivityRef = useRef<number>(Date.now());
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
+    const unsub = subscribeAuthSession((u) => {
       setUser(u);
       setAuthReady(true);
     });
@@ -74,7 +80,7 @@ function DashboardShell() {
     if (storedLast !== null && now - storedLast >= IDLE_TIMEOUT_MS) {
       clearSessionActivity();
       setAutoLogoutNotice('You were automatically signed out after 10 minutes of inactivity.');
-      void signOut(auth);
+      void signOutAccount();
       return;
     }
 
@@ -96,7 +102,7 @@ function DashboardShell() {
       if (ts - lastActivityRef.current >= IDLE_TIMEOUT_MS) {
         clearSessionActivity();
         setAutoLogoutNotice('You were automatically signed out after 10 minutes of inactivity.');
-        void signOut(auth);
+        void signOutAccount();
       }
     };
 
@@ -209,7 +215,7 @@ function DashboardShell() {
           lowStockCount={lowStockCount}
           onSignOut={() => {
             clearSessionActivity();
-            void signOut(auth);
+            void signOutAccount();
           }}
           mobileOpen={mobileNavOpen}
           onCloseMobile={() => setMobileNavOpen(false)}
@@ -262,7 +268,7 @@ function DashboardShell() {
         </header>
 
         <main className="flex-1 p-6 max-w-[1440px] w-full mx-auto space-y-5">
-          {!user.emailVerified && (
+          {!IS_MARIADB_MODE && !user.emailVerified && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 text-xs text-amber-900">
                 <MailCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
@@ -283,7 +289,7 @@ function DashboardShell() {
                   onClick={async () => {
                     setSendingVerification(true);
                     try {
-                      await sendEmailVerification(user);
+                      await sendVerificationForCurrentUser();
                       setVerificationStatus(
                         `Verification link sent to ${user.email}. Check your inbox, then click Refresh Status.`,
                       );
@@ -302,10 +308,9 @@ function DashboardShell() {
                 <button
                   type="button"
                   onClick={async () => {
-                    await user.reload();
-                    if (auth.currentUser) {
-                      await auth.currentUser.getIdToken(true);
-                      setUser(auth.currentUser);
+                    const refreshed = await reloadCurrentUser();
+                    if (refreshed) {
+                      setUser(refreshed);
                       setVerificationTick((n) => n + 1);
                     }
                   }}

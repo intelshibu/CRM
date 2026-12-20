@@ -17,7 +17,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
+import type { AppUser } from '../lib/authSession';
 
 export type NavSection =
   | 'overview'
@@ -38,7 +38,7 @@ export type NavSection =
 interface SidebarProps {
   active: NavSection;
   onSelect: (section: NavSection) => void;
-  user: User;
+  user: AppUser;
   companyName: string;
   lowStockCount: number;
   onSignOut: () => void;

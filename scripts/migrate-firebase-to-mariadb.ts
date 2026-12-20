@@ -1,0 +1,791 @@
+/**
+ * Read-only Firebase Cloud Firestore -> MariaDB migration utility.
+ *
+ * - Reads Firebase data using standard getDoc/getDocs ONLY (never writes or deletes in Firebase).
+ * - Creates/updates the matching login account in MariaDB `users` with scrypt password hashing
+ *   so your existing Firebase email & password work immediately on your VPS.
+ * - Idempotent: uses INSERT ... ON DUPLICATE KEY UPDATE so re-running safely syncs records.
+ */
+
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInWithEmailAndPassword } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  getFirestore,
+  query,
+  where,
+} from 'firebase/firestore';
+import { hashPassword } from '../server/auth.ts';
+import { getMariaPool } from '../server/db.ts';
+import { calculateSecurityAmount, deriveVendorPurchaseBreakdown } from '../src/lib/validation.ts';
+import type {
+  BalancePaymentEntry,
+  InvoiceItem,
+  LoanRepaymentEntry,
+  PaymentMode,
+  SecurityDepositStatus,
+  VendorTxType,
+} from '../src/types/domain.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+interface FirebaseConfigFile {
+  projectId: string;
+  appId: string;
+  apiKey: string;
+  authDomain: string;
+  firestoreDatabaseId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+}
+
+function promptText(question: string): Promise<string> {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => {
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer.trim());
+    });
+  });
+}
+
+function promptSecret(question: string): Promise<string> {
+  return new Promise((resolve) => {
+    if (!process.stdin.isTTY) {
+      void promptText(question).then(resolve);
+      return;
+    }
+    process.stdout.write(question);
+    const stdin = process.stdin;
+    const wasRaw = stdin.isRaw;
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding('utf8');
+
+    let value = '';
+    const onData = (ch: string) => {
+      if (ch === '\r' || ch === '\n' || ch === '\u0004') {
+        stdin.setRawMode(Boolean(wasRaw));
+        stdin.pause();
+        stdin.removeListener('data', onData);
+        process.stdout.write('\n');
+        resolve(value);
+        return;
+      }
+      if (ch === '\u0003') {
+        stdin.setRawMode(Boolean(wasRaw));
+        process.exit(1);
+      }
+      if (ch === '\u007f' || ch === '\b') {
+        if (value.length > 0) {
+          value = value.slice(0, -1);
+          process.stdout.write('\b \b');
+        }
+        return;
+      }
+      value += ch;
+      process.stdout.write('*');
+    };
+    stdin.on('data', onData);
+  });
+}
+
+function coerceMode(val: unknown): PaymentMode {
+  if (val === 'Bank Transfer' || val === 'UPI' || val === 'Cash' || val === 'Cheque') {
+    return val;
+  }
+  return 'Bank Transfer';
+}
+
+async function main() {
+  console.log('=== Shiv Enterprise ERP: Firebase Cloud -> MariaDB Migration (Read-Only) ===\n');
+
+  const configPath = path.resolve(__dirname, '../firebase-applet-config.json');
+  if (!fs.existsSync(configPath)) {
+    throw new Error('firebase-applet-config.json not found in project root.');
+  }
+  const firebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf8')) as FirebaseConfigFile;
+
+  const email =
+    process.env.FIREBASE_EMAIL?.trim() || (await promptText('Firebase Login Email: '));
+  const password =
+    process.env.FIREBASE_PASSWORD || (await promptSecret('Firebase Login Password: '));
+
+  if (!email || !password) {
+    throw new Error('Email and password are required to read your Firebase account data.');
+  }
+
+  console.log('\n1) Authenticating with Firebase (read-only)...');
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = firebaseConfig.firestoreDatabaseId
+    ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+    : getFirestore(app);
+
+  const cred = await signInWithEmailAndPassword(auth, email, password);
+  const uid = cred.user.uid;
+  const normalizedEmail = (cred.user.email || email).toLowerCase();
+  console.log(`   Signed in as ${normalizedEmail} (uid: ${uid})`);
+
+  console.log('2) Verifying MariaDB connection & schema...');
+  const pool = getMariaPool();
+  await pool.query('SELECT 1');
+  const [tables] = await pool.query('SHOW TABLES LIKE ?', ['users']);
+  if (!Array.isArray(tables) || tables.length === 0) {
+    throw new Error(
+      'MariaDB tables not found. Run: mariadb -u shiv_erp_user -p shiv_erp < mariadb/schema.sql first.',
+    );
+  }
+
+  console.log('3) Reading records from Firebase Cloud Firestore...');
+  const wsSnap = await getDoc(doc(db, 'workspaces', uid));
+
+  const readCollection = async (name: string) => {
+    const q = query(collection(db, name), where('ownerId', '==', uid));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
+  };
+
+  const [
+    workOrders,
+    purchaseOrders,
+    earnestMoney,
+    securityDeposits,
+    inventoryItems,
+    labourPayments,
+    vendors,
+    vendorTransactions,
+    projectExpenses,
+    gstPayments,
+    loans,
+    firmDocuments,
+    invoices,
+  ] = await Promise.all([
+    readCollection('workOrders'),
+    readCollection('purchaseOrders'),
+    readCollection('earnestMoney'),
+    readCollection('securityDeposits'),
+    readCollection('inventoryItems'),
+    readCollection('labourPayments'),
+    readCollection('vendors'),
+    readCollection('vendorTransactions'),
+    readCollection('projectExpenses'),
+    readCollection('gstPayments'),
+    readCollection('loans'),
+    readCollection('firmDocuments'),
+    readCollection('invoices'),
+  ]);
+
+  // Read binary file chunks for firmDocuments that have cloud chunks
+  const docFiles = new Map<string, { fileName: string; fileType: string; buffer: Buffer }>();
+  for (const item of firmDocuments) {
+    const hasCloud = Boolean(item.data.hasCloudFile) || Number(item.data.chunkCount ?? 0) > 0;
+    if (!hasCloud) continue;
+    const chunkSnap = await getDocs(
+      query(collection(db, 'firmDocuments', item.id, 'fileChunks'), where('ownerId', '==', uid)),
+    );
+    if (chunkSnap.empty) continue;
+    const sorted = chunkSnap.docs
+      .map((c) => {
+        const cd = c.data() as Record<string, unknown>;
+        return {
+          chunkIndex: Number(cd.chunkIndex ?? 0),
+          data: String(cd.data ?? ''),
+        };
+      })
+      .filter((c) => c.data.length > 0)
+      .sort((a, b) => a.chunkIndex - b.chunkIndex);
+    if (sorted.length > 0) {
+      const buffers = sorted.map((c) => Buffer.from(c.data, 'base64'));
+      docFiles.set(item.id, {
+        fileName: String(item.data.fileName ?? 'document.bin'),
+        fileType: String(item.data.fileType ?? 'application/octet-stream'),
+        buffer: Buffer.concat(buffers),
+      });
+    }
+  }
+
+  console.log('4) Writing records into MariaDB...');
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    // Upsert user account with the exact same Firebase email & password hash
+    await conn.query(
+      `INSERT INTO users (id, email, password_hash, email_verified)
+       VALUES (?, ?, ?, 1)
+       ON DUPLICATE KEY UPDATE email = VALUES(email), password_hash = VALUES(password_hash), email_verified = 1`,
+      [uid, normalizedEmail, hashPassword(password)],
+    );
+
+    if (wsSnap.exists()) {
+      const d = wsSnap.data() as Record<string, unknown>;
+      await conn.query(
+        `INSERT INTO workspaces (id, owner_id, company_name, company_address, currency_code, seeded)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           company_name = VALUES(company_name),
+           company_address = VALUES(company_address),
+           currency_code = VALUES(currency_code),
+           seeded = VALUES(seeded)`,
+        [
+          wsSnap.id,
+          uid,
+          String(d.companyName ?? 'Shiv Enterprise ERP'),
+          String(d.companyAddress ?? ''),
+          String(d.currencyCode ?? 'INR'),
+          d.seeded ? 1 : 0,
+        ],
+      );
+    }
+
+    for (const { id, data: d } of workOrders) {
+      await conn.query(
+        `INSERT INTO work_orders (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_no = VALUES(work_order_no), work_order_date = VALUES(work_order_date),
+           po_number = VALUES(po_number), po_date = VALUES(po_date), title = VALUES(title),
+           client_name = VALUES(client_name), contract_value = VALUES(contract_value),
+           start_date = VALUES(start_date), target_date = VALUES(target_date),
+           status = VALUES(status), notes = VALUES(notes)`,
+        [
+          id,
+          uid,
+          String(d.workOrderNo ?? ''),
+          String(d.workOrderDate ?? d.startDate ?? ''),
+          String(d.poNumber ?? ''),
+          String(d.poDate ?? ''),
+          String(d.title ?? ''),
+          String(d.clientName ?? ''),
+          Number(d.contractValue ?? 0),
+          String(d.startDate ?? ''),
+          String(d.targetDate ?? ''),
+          String(d.status ?? 'Active'),
+          String(d.notes ?? ''),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of purchaseOrders) {
+      await conn.query(
+        `INSERT INTO purchase_orders (id, owner_id, work_order_id, work_order_no, po_number, po_date, po_amount, description, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
+           po_number = VALUES(po_number), po_date = VALUES(po_date), po_amount = VALUES(po_amount),
+           description = VALUES(description), status = VALUES(status)`,
+        [
+          id,
+          uid,
+          String(d.workOrderId ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.poNumber ?? ''),
+          String(d.poDate ?? ''),
+          Number(d.poAmount ?? 0),
+          String(d.description ?? ''),
+          String(d.status ?? 'Issued'),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of earnestMoney) {
+      await conn.query(
+        `INSERT INTO earnest_money (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, deposit_date, withdrawn_amount, withdrawal_date, status, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
+           instrument_no = VALUES(instrument_no), deposited_amount = VALUES(deposited_amount),
+           deposit_date = VALUES(deposit_date), withdrawn_amount = VALUES(withdrawn_amount),
+           withdrawal_date = VALUES(withdrawal_date), status = VALUES(status), remarks = VALUES(remarks)`,
+        [
+          id,
+          uid,
+          String(d.workOrderId ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.instrumentNo ?? ''),
+          Number(d.depositedAmount ?? 0),
+          String(d.depositDate ?? ''),
+          Number(d.withdrawnAmount ?? 0),
+          String(d.withdrawalDate ?? ''),
+          String(d.status ?? 'Held'),
+          String(d.remarks ?? ''),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of securityDeposits) {
+      const legacyDeposited = Number(d.depositedAmount ?? 0);
+      const totalBillValue = Number(d.totalBillValue ?? (legacyDeposited > 0 ? legacyDeposited * 10 : 0));
+      const securityAmount = Number(
+        d.securityAmount ??
+          (legacyDeposited > 0 ? Math.round(legacyDeposited) : calculateSecurityAmount(totalBillValue)),
+      );
+      const rawStatus = String(d.status ?? 'Held');
+      const status: SecurityDepositStatus =
+        rawStatus === 'Released' || rawStatus === 'Withdrawn'
+          ? 'Released'
+          : rawStatus === 'Forfeited'
+            ? 'Forfeited'
+            : 'Held';
+
+      await conn.query(
+        `INSERT INTO security_deposits (id, owner_id, work_order_id, work_order_no, po_id, po_number, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
+           po_id = VALUES(po_id), po_number = VALUES(po_number), sub_division_name = VALUES(sub_division_name),
+           commencement_date = VALUES(commencement_date), completion_date = VALUES(completion_date),
+           cb_no = VALUES(cb_no), cb_date = VALUES(cb_date), mb_page_no = VALUES(mb_page_no),
+           total_bill_value = VALUES(total_bill_value), security_amount = VALUES(security_amount),
+           status = VALUES(status), remarks = VALUES(remarks)`,
+        [
+          id,
+          uid,
+          String(d.workOrderId ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.poId ?? ''),
+          String(d.poNumber ?? ''),
+          String(d.subDivisionName ?? ''),
+          String(d.commencementDate ?? d.depositDate ?? ''),
+          String(d.completionDate ?? d.maturityDate ?? ''),
+          String(d.cbNo ?? d.instrumentNo ?? ''),
+          String(d.cbDate ?? ''),
+          String(d.mbPageNo ?? ''),
+          totalBillValue,
+          securityAmount,
+          status,
+          String(d.remarks ?? ''),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of inventoryItems) {
+      await conn.query(
+        `INSERT INTO inventory_items (id, owner_id, sku, name, category, unit, quantity, min_threshold, unit_cost, work_order_no, last_updated_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           sku = VALUES(sku), name = VALUES(name), category = VALUES(category), unit = VALUES(unit),
+           quantity = VALUES(quantity), min_threshold = VALUES(min_threshold),
+           unit_cost = VALUES(unit_cost), work_order_no = VALUES(work_order_no),
+           last_updated_date = VALUES(last_updated_date)`,
+        [
+          id,
+          uid,
+          String(d.sku ?? ''),
+          String(d.name ?? ''),
+          String(d.category ?? ''),
+          String(d.unit ?? ''),
+          Number(d.quantity ?? 0),
+          Number(d.minThreshold ?? 0),
+          Number(d.unitCost ?? 0),
+          String(d.workOrderNo ?? ''),
+          String(d.lastUpdatedDate ?? ''),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of labourPayments) {
+      const netPaid = Number(d.netPaid ?? 0);
+      const totalAmount = Number(d.totalAmount ?? netPaid);
+      const rawList = Array.isArray(d.balancePayments) ? d.balancePayments : null;
+      const legacyBalAmt = Number(d.balancePaidAmount ?? 0);
+      const legacyBalDate = String(d.balancePaymentDate ?? '');
+      const legacyBalVch = String(d.balanceVoucherNo ?? '');
+      const balancePayments: BalancePaymentEntry[] = rawList
+        ? rawList.map((item) => {
+            const obj = (item ?? {}) as Record<string, unknown>;
+            return {
+              amount: Number(obj.amount ?? 0),
+              paymentDate: String(obj.paymentDate ?? ''),
+              voucherNo: String(obj.voucherNo ?? ''),
+            };
+          })
+        : legacyBalAmt > 0 || legacyBalDate || legacyBalVch
+          ? [{ amount: legacyBalAmt, paymentDate: legacyBalDate, voucherNo: legacyBalVch }]
+          : [];
+      const balancePaidAmount =
+        balancePayments.length > 0
+          ? Math.round(balancePayments.reduce((s, bp) => s + bp.amount, 0) * 100) / 100
+          : legacyBalAmt;
+      const initialPaid = Number(
+        d.initialPaid ?? Math.max(0, Math.round((netPaid - balancePaidAmount) * 100) / 100),
+      );
+      const balanceAmount = Number(
+        d.balanceAmount ?? Math.max(0, Math.round((totalAmount - netPaid) * 100) / 100),
+      );
+
+      await conn.query(
+        `INSERT INTO labour_payments (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, voucher_no)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
+           worker_name = VALUES(worker_name), trade = VALUES(trade), payment_date = VALUES(payment_date),
+           days_worked = VALUES(days_worked), daily_rate = VALUES(daily_rate), deductions = VALUES(deductions),
+           total_amount = VALUES(total_amount), initial_paid = VALUES(initial_paid),
+           balance_paid_amount = VALUES(balance_paid_amount), balance_payment_date = VALUES(balance_payment_date),
+           balance_voucher_no = VALUES(balance_voucher_no), balance_payments = VALUES(balance_payments),
+           net_paid = VALUES(net_paid), balance_amount = VALUES(balance_amount),
+           payment_mode = VALUES(payment_mode), voucher_no = VALUES(voucher_no)`,
+        [
+          id,
+          uid,
+          String(d.workOrderId ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.workerName ?? ''),
+          String(d.trade ?? ''),
+          String(d.paymentDate ?? ''),
+          Number(d.daysWorked ?? 0),
+          Number(d.dailyRate ?? 0),
+          Number(d.deductions ?? 0),
+          totalAmount,
+          initialPaid,
+          balancePaidAmount,
+          legacyBalDate,
+          legacyBalVch,
+          JSON.stringify(balancePayments),
+          netPaid,
+          balanceAmount,
+          coerceMode(d.paymentMode),
+          String(d.voucherNo ?? ''),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of vendors) {
+      await conn.query(
+        `INSERT INTO vendors (id, owner_id, vendor_name, contact_person, phone, category, gst_or_tax_id, opening_balance)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           vendor_name = VALUES(vendor_name), contact_person = VALUES(contact_person),
+           phone = VALUES(phone), category = VALUES(category),
+           gst_or_tax_id = VALUES(gst_or_tax_id), opening_balance = VALUES(opening_balance)`,
+        [
+          id,
+          uid,
+          String(d.vendorName ?? ''),
+          String(d.contactPerson ?? ''),
+          String(d.phone ?? ''),
+          String(d.category ?? ''),
+          String(d.gstOrTaxId ?? ''),
+          Number(d.openingBalance ?? 0),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of vendorTransactions) {
+      const txType = (d.txType as VendorTxType) ?? 'Purchase';
+      const breakdown = deriveVendorPurchaseBreakdown({
+        txType,
+        amount: Number(d.amount ?? 0),
+        baseAmount: typeof d.baseAmount === 'number' ? d.baseAmount : null,
+        gstAmount: typeof d.gstAmount === 'number' ? d.gstAmount : null,
+      });
+
+      await conn.query(
+        `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, description)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           vendor_id = VALUES(vendor_id), vendor_name = VALUES(vendor_name),
+           work_order_no = VALUES(work_order_no), tx_type = VALUES(tx_type), tx_date = VALUES(tx_date),
+           amount = VALUES(amount), base_amount = VALUES(base_amount), gst_amount = VALUES(gst_amount),
+           reference_no = VALUES(reference_no), payment_mode = VALUES(payment_mode),
+           description = VALUES(description)`,
+        [
+          id,
+          uid,
+          String(d.vendorId ?? ''),
+          String(d.vendorName ?? ''),
+          String(d.workOrderNo ?? ''),
+          txType,
+          String(d.txDate ?? ''),
+          breakdown.totalAmount,
+          breakdown.baseAmount,
+          breakdown.gstAmount,
+          String(d.referenceNo ?? ''),
+          String(d.paymentMode ?? 'Credit'),
+          String(d.description ?? ''),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of projectExpenses) {
+      await conn.query(
+        `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, voucher_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
+           expense_date = VALUES(expense_date), category = VALUES(category), title = VALUES(title),
+           paid_to = VALUES(paid_to), amount = VALUES(amount), payment_mode = VALUES(payment_mode),
+           voucher_no = VALUES(voucher_no), remarks = VALUES(remarks)`,
+        [
+          id,
+          uid,
+          String(d.workOrderId ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.expenseDate ?? ''),
+          String(d.category ?? ''),
+          String(d.title ?? ''),
+          String(d.paidTo ?? ''),
+          Number(d.amount ?? 0),
+          coerceMode(d.paymentMode),
+          String(d.voucherNo ?? ''),
+          String(d.remarks ?? ''),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of gstPayments) {
+      await conn.query(
+        `INSERT INTO gst_payments (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, challan_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
+           payment_date = VALUES(payment_date), amount = VALUES(amount), payment_mode = VALUES(payment_mode),
+           challan_no = VALUES(challan_no), remarks = VALUES(remarks)`,
+        [
+          id,
+          uid,
+          String(d.workOrderId ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.paymentDate ?? ''),
+          Number(d.amount ?? 0),
+          coerceMode(d.paymentMode),
+          String(d.challanNo ?? ''),
+          String(d.remarks ?? ''),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of loans) {
+      const loanAmount = Number(d.loanAmount ?? 0);
+      const legacyPaidAmount = Number(d.paidAmount ?? 0);
+      const legacyPaidDate = String(d.paidDate ?? '');
+      const legacyMode = coerceMode(d.paymentMode);
+      const rawList = Array.isArray(d.repayments) ? d.repayments : null;
+      const repayments: LoanRepaymentEntry[] = rawList
+        ? rawList.map((item) => {
+            const obj = (item ?? {}) as Record<string, unknown>;
+            return {
+              amount: Number(obj.amount ?? 0),
+              paidDate: String(obj.paidDate ?? ''),
+              paymentMode: coerceMode(obj.paymentMode),
+            };
+          })
+        : legacyPaidAmount > 0 && legacyPaidDate
+          ? [{ amount: legacyPaidAmount, paidDate: legacyPaidDate, paymentMode: legacyMode }]
+          : [];
+      const paidAmount =
+        repayments.length > 0
+          ? Math.min(loanAmount, Math.round(repayments.reduce((s, r) => s + r.amount, 0) * 100) / 100)
+          : legacyPaidAmount;
+      const paidDate =
+        repayments.length > 0 ? repayments[repayments.length - 1].paidDate : legacyPaidDate;
+      const paymentMode =
+        repayments.length > 0 ? repayments[repayments.length - 1].paymentMode : legacyMode;
+
+      await conn.query(
+        `INSERT INTO loans (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, repayments, payment_details, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           borrower_name = VALUES(borrower_name), loan_amount = VALUES(loan_amount),
+           loan_date = VALUES(loan_date), custom_field_label = VALUES(custom_field_label),
+           custom_field_value = VALUES(custom_field_value), paid_amount = VALUES(paid_amount),
+           paid_date = VALUES(paid_date), payment_mode = VALUES(payment_mode),
+           repayments = VALUES(repayments), payment_details = VALUES(payment_details),
+           status = VALUES(status)`,
+        [
+          id,
+          uid,
+          String(d.borrowerName ?? ''),
+          loanAmount,
+          String(d.loanDate ?? ''),
+          String(d.customFieldLabel ?? ''),
+          String(d.customFieldValue ?? ''),
+          paidAmount,
+          paidDate,
+          paymentMode,
+          JSON.stringify(repayments),
+          String(d.paymentDetails ?? ''),
+          String(d.status ?? 'Pending'),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of firmDocuments) {
+      const fileEntry = docFiles.get(id);
+      const hasCloudFile = Boolean(fileEntry || d.hasCloudFile);
+      const chunkCount = fileEntry ? 1 : Number(d.chunkCount ?? 0);
+
+      await conn.query(
+        `INSERT INTO firm_documents (id, owner_id, document_type, document_title, document_number, issuing_authority, issue_date, expiry_date, file_name, file_type, file_size, has_local_file, has_cloud_file, chunk_count, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           document_type = VALUES(document_type), document_title = VALUES(document_title),
+           document_number = VALUES(document_number), issuing_authority = VALUES(issuing_authority),
+           issue_date = VALUES(issue_date), expiry_date = VALUES(expiry_date),
+           file_name = VALUES(file_name), file_type = VALUES(file_type), file_size = VALUES(file_size),
+           has_local_file = VALUES(has_local_file), has_cloud_file = VALUES(has_cloud_file),
+           chunk_count = VALUES(chunk_count), remarks = VALUES(remarks)`,
+        [
+          id,
+          uid,
+          String(d.documentType ?? ''),
+          String(d.documentTitle ?? ''),
+          String(d.documentNumber ?? ''),
+          String(d.issuingAuthority ?? ''),
+          String(d.issueDate ?? ''),
+          String(d.expiryDate ?? ''),
+          String(d.fileName ?? ''),
+          String(d.fileType ?? 'application/pdf'),
+          fileEntry ? fileEntry.buffer.length : Number(d.fileSize ?? 0),
+          d.hasLocalFile ? 1 : 0,
+          hasCloudFile ? 1 : 0,
+          chunkCount,
+          String(d.remarks ?? ''),
+        ],
+      );
+
+      if (fileEntry) {
+        await conn.query(
+          `INSERT INTO firm_document_files (doc_id, owner_id, file_name, file_type, file_size, file_data)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             file_name = VALUES(file_name), file_type = VALUES(file_type),
+             file_size = VALUES(file_size), file_data = VALUES(file_data)`,
+          [
+            id,
+            uid,
+            fileEntry.fileName,
+            fileEntry.fileType,
+            fileEntry.buffer.length,
+            fileEntry.buffer,
+          ],
+        );
+      }
+    }
+
+    for (const { id, data: d } of invoices) {
+      const rawItems = Array.isArray(d.items) ? d.items : [];
+      const items: InvoiceItem[] = rawItems.map((it) => {
+        const entry = (it && typeof it === 'object' ? it : {}) as Record<string, unknown>;
+        return {
+          description: String(entry.description ?? ''),
+          sac: String(entry.sac ?? ''),
+          taxableAmount: Number(entry.taxableAmount ?? 0),
+          cgstRate: Number(entry.cgstRate ?? 0),
+          cgstAmount: Number(entry.cgstAmount ?? 0),
+          sgstRate: Number(entry.sgstRate ?? 0),
+          sgstAmount: Number(entry.sgstAmount ?? 0),
+          lineTotal: Number(entry.lineTotal ?? 0),
+        };
+      });
+
+      await conn.query(
+        `INSERT INTO invoices (id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date, supplier_name, supplier_address, supplier_gstin, supplier_pan, supplier_state, supplier_state_code, supplier_contact, billed_to_name, billed_to_address, billed_to_gstin, billed_to_pan, buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date, date_of_completion, po_no, po_date, items, total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words, bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
+           invoice_no = VALUES(invoice_no), invoice_date = VALUES(invoice_date),
+           supplier_name = VALUES(supplier_name), supplier_address = VALUES(supplier_address),
+           supplier_gstin = VALUES(supplier_gstin), supplier_pan = VALUES(supplier_pan),
+           supplier_state = VALUES(supplier_state), supplier_state_code = VALUES(supplier_state_code),
+           supplier_contact = VALUES(supplier_contact), billed_to_name = VALUES(billed_to_name),
+           billed_to_address = VALUES(billed_to_address), billed_to_gstin = VALUES(billed_to_gstin),
+           billed_to_pan = VALUES(billed_to_pan), buyers_order_no = VALUES(buyers_order_no),
+           buyers_order_date = VALUES(buyers_order_date), mb_no = VALUES(mb_no), page_no = VALUES(page_no),
+           receipt_voucher_no = VALUES(receipt_voucher_no), receipt_voucher_date = VALUES(receipt_voucher_date),
+           date_of_completion = VALUES(date_of_completion), po_no = VALUES(po_no), po_date = VALUES(po_date),
+           items = VALUES(items), total_taxable_amount = VALUES(total_taxable_amount),
+           total_cgst_amount = VALUES(total_cgst_amount), total_sgst_amount = VALUES(total_sgst_amount),
+           total_invoice_value = VALUES(total_invoice_value), rounded_off_total = VALUES(rounded_off_total),
+           amount_in_words = VALUES(amount_in_words), bank_name = VALUES(bank_name),
+           bank_account_no = VALUES(bank_account_no), bank_ifsc = VALUES(bank_ifsc),
+           jurisdiction_note = VALUES(jurisdiction_note), certification_note = VALUES(certification_note),
+           status = VALUES(status)`,
+        [
+          id,
+          uid,
+          String(d.workOrderId ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.invoiceNo ?? ''),
+          String(d.invoiceDate ?? ''),
+          String(d.supplierName ?? ''),
+          String(d.supplierAddress ?? ''),
+          String(d.supplierGstin ?? ''),
+          String(d.supplierPan ?? ''),
+          String(d.supplierState ?? ''),
+          String(d.supplierStateCode ?? ''),
+          String(d.supplierContact ?? ''),
+          String(d.billedToName ?? ''),
+          String(d.billedToAddress ?? ''),
+          String(d.billedToGstin ?? ''),
+          String(d.billedToPan ?? ''),
+          String(d.buyersOrderNo ?? ''),
+          String(d.buyersOrderDate ?? ''),
+          String(d.mbNo ?? ''),
+          String(d.pageNo ?? ''),
+          String(d.receiptVoucherNo ?? ''),
+          String(d.receiptVoucherDate ?? ''),
+          String(d.dateOfCompletion ?? ''),
+          String(d.poNo ?? ''),
+          String(d.poDate ?? ''),
+          JSON.stringify(items),
+          Number(d.totalTaxableAmount ?? 0),
+          Number(d.totalCgstAmount ?? 0),
+          Number(d.totalSgstAmount ?? 0),
+          Number(d.totalInvoiceValue ?? 0),
+          Number(d.roundedOffTotal ?? 0),
+          String(d.amountInWords ?? ''),
+          String(d.bankName ?? ''),
+          String(d.bankAccountNo ?? ''),
+          String(d.bankIfsc ?? ''),
+          String(d.jurisdictionNote ?? ''),
+          String(d.certificationNote ?? ''),
+          String(d.status ?? 'Draft'),
+        ],
+      );
+    }
+
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+
+  console.log('\nMigration completed cleanly! Firebase data was NOT modified or deleted.');
+  console.log('Summary of records synced into MariaDB:');
+  console.log(`  - Workspace Profile : ${wsSnap.exists() ? 1 : 0}`);
+  console.log(`  - Work Orders       : ${workOrders.length}`);
+  console.log(`  - Purchase Orders   : ${purchaseOrders.length}`);
+  console.log(`  - Earnest Money     : ${earnestMoney.length}`);
+  console.log(`  - Security Deposits : ${securityDeposits.length}`);
+  console.log(`  - Inventory Items   : ${inventoryItems.length}`);
+  console.log(`  - Labour Payments   : ${labourPayments.length}`);
+  console.log(`  - Vendors           : ${vendors.length}`);
+  console.log(`  - Vendor Ledger Tx  : ${vendorTransactions.length}`);
+  console.log(`  - Project Expenses  : ${projectExpenses.length}`);
+  console.log(`  - GST Payments      : ${gstPayments.length}`);
+  console.log(`  - Loans             : ${loans.length}`);
+  console.log(`  - Firm Documents    : ${firmDocuments.length} (${docFiles.size} binary files synced)`);
+  console.log(`  - Tax Invoices      : ${invoices.length}`);
+
+  await pool.end();
+  process.exit(0);
+}
+
+main().catch((err) => {
+  console.error('\nMigration failed:', err instanceof Error ? err.message : err);
+  process.exit(1);
+});

@@ -1,0 +1,135 @@
+import {
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+  type User as FirebaseUser,
+} from 'firebase/auth';
+import { IS_MARIADB_MODE } from './backendConfig';
+import { auth } from './firebase';
+import {
+  apiRequest,
+  registerUnauthorizedHandler,
+  setMariaAuthToken,
+} from './mariadbClient';
+
+export interface AppUser {
+  uid: string;
+  email: string | null;
+  emailVerified: boolean;
+}
+
+let currentMariaUser: AppUser | null = null;
+let currentFirebaseUser: FirebaseUser | null = null;
+const mariaAuthListeners = new Set<(user: AppUser | null) => void>();
+
+function emitMariaAuth() {
+  for (const cb of mariaAuthListeners) {
+    cb(currentMariaUser);
+  }
+}
+
+registerUnauthorizedHandler(() => {
+  setMariaAuthToken(null);
+  currentMariaUser = null;
+  emitMariaAuth();
+});
+
+export function subscribeAuthSession(cb: (user: AppUser | null) => void): () => void {
+  if (IS_MARIADB_MODE) {
+    mariaAuthListeners.add(cb);
+    cb(currentMariaUser);
+    return () => {
+      mariaAuthListeners.delete(cb);
+    };
+  }
+
+  return onAuthStateChanged(auth, (fbUser) => {
+    currentFirebaseUser = fbUser;
+    if (!fbUser) {
+      cb(null);
+      return;
+    }
+    cb({
+      uid: fbUser.uid,
+      email: fbUser.email,
+      emailVerified: fbUser.emailVerified,
+    });
+  });
+}
+
+export function isCurrentUserVerified(): boolean {
+  if (IS_MARIADB_MODE) {
+    return Boolean(currentMariaUser?.emailVerified);
+  }
+  return Boolean(auth.currentUser?.emailVerified);
+}
+
+export async function getMariaAuthStatus(): Promise<{ hasUsers: boolean }> {
+  return apiRequest<{ hasUsers: boolean }>('/api/auth/status');
+}
+
+export async function signInAccount(email: string, password: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    const res = await apiRequest<{ token: string; user: AppUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    setMariaAuthToken(res.token);
+    currentMariaUser = res.user;
+    emitMariaAuth();
+    return;
+  }
+
+  await signInWithEmailAndPassword(auth, email, password);
+}
+
+export async function bootstrapMariaAccount(email: string, password: string): Promise<void> {
+  const res = await apiRequest<{ token: string; user: AppUser }>('/api/auth/bootstrap', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+  setMariaAuthToken(res.token);
+  currentMariaUser = res.user;
+  emitMariaAuth();
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    throw new Error(
+      'On self-hosted MariaDB VPS, reset your password via SSH using: npm run set-password:vps',
+    );
+  }
+  await sendPasswordResetEmail(auth, email);
+}
+
+export async function sendVerificationForCurrentUser(): Promise<void> {
+  if (IS_MARIADB_MODE || !currentFirebaseUser) return;
+  await sendEmailVerification(currentFirebaseUser);
+}
+
+export async function reloadCurrentUser(): Promise<AppUser | null> {
+  if (IS_MARIADB_MODE) {
+    return currentMariaUser;
+  }
+  if (!auth.currentUser) return null;
+  await auth.currentUser.reload();
+  await auth.currentUser.getIdToken(true);
+  currentFirebaseUser = auth.currentUser;
+  return {
+    uid: auth.currentUser.uid,
+    email: auth.currentUser.email,
+    emailVerified: auth.currentUser.emailVerified,
+  };
+}
+
+export async function signOutAccount(): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    setMariaAuthToken(null);
+    currentMariaUser = null;
+    emitMariaAuth();
+    return;
+  }
+  await signOut(auth);
+}

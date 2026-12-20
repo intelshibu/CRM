@@ -415,7 +415,7 @@ function printInvoiceViaPortal(invoice: Invoice): void {
         <td class="bold">${escapeHtml(invoice.invoiceNo)}</td>
       </tr>
       <tr>
-        <td colspan="2">Address: ${escapeHtml(invoice.supplierAddress || '-')}</td>
+        <td colspan="2" class="bold">Address: ${escapeHtml(invoice.supplierAddress || '-')}</td>
         <td class="lbl">Invoice Date:</td>
         <td class="bold">${escapeHtml(formatDisplayDate(invoice.invoiceDate))}</td>
       </tr>
@@ -451,7 +451,7 @@ function printInvoiceViaPortal(invoice: Invoice): void {
         <td class="bold">${escapeHtml(invoice.receiptVoucherDate ? formatDisplayDate(invoice.receiptVoucherDate) : '')}</td>
       </tr>
       <tr>
-        <td colspan="2" rowspan="2" style="vertical-align: top;">${escapeHtml(invoice.billedToAddress || '-').replace(/\n/g, '<br/>')}</td>
+        <td colspan="2" rowspan="2" class="bold" style="vertical-align: top;">${escapeHtml(invoice.billedToAddress || '-').replace(/\n/g, '<br/>')}</td>
         <td rowspan="2" class="lbl">Date of Completion:</td>
         <td rowspan="2" class="bold">${escapeHtml(invoice.dateOfCompletion ? formatDisplayDate(invoice.dateOfCompletion) : '')}</td>
       </tr>
@@ -1878,7 +1878,7 @@ export function InvoicesView({
                     </td>
                   </tr>
                   <tr>
-                    <td colSpan={2} className="border border-slate-800 px-2 py-1">
+                    <td colSpan={2} className="border border-slate-800 px-2 py-1 font-bold">
                       Address: {previewInvoice.supplierAddress || '-'}
                     </td>
                     <td className="border border-slate-800 bg-slate-50 text-slate-700 px-2 py-1">
@@ -1963,7 +1963,7 @@ export function InvoicesView({
                   <tr>
                     <td
                       colSpan={2}
-                      className="border border-slate-800 px-2 py-1 whitespace-pre-line align-top"
+                      className="border border-slate-800 px-2 py-1 font-bold whitespace-pre-line align-top"
                     >
                       {previewInvoice.billedToAddress || '-'}
                     </td>

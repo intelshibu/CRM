@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth';
 import {
   ArrowRight,
   CheckCircle2,
@@ -10,7 +9,13 @@ import {
   Mail,
   ShieldCheck,
 } from 'lucide-react';
-import { auth } from '../lib/firebase';
+import {
+  bootstrapMariaAccount,
+  getMariaAuthStatus,
+  requestPasswordReset,
+  signInAccount,
+} from '../lib/authSession';
+import { IS_MARIADB_MODE } from '../lib/backendConfig';
 import { consumeAutoLogoutNotice, recordSessionActivity } from '../lib/sessionTimeout';
 
 function formatAuthError(err: unknown): string {
@@ -39,9 +44,11 @@ function formatAuthError(err: unknown): string {
 export function AuthGate() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [needsBootstrap, setNeedsBootstrap] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -49,6 +56,13 @@ export function AuthGate() {
     const autoLogoutMsg = consumeAutoLogoutNotice();
     if (autoLogoutMsg) {
       setNotice(autoLogoutMsg);
+    }
+    if (IS_MARIADB_MODE) {
+      getMariaAuthStatus()
+        .then((res) => setNeedsBootstrap(!res.hasUsers))
+        .catch(() => {
+          // Ignore status probe failure; user will see clear API error on submit if DB is down
+        });
     }
   }, []);
 
@@ -63,10 +77,25 @@ export function AuthGate() {
       return;
     }
 
+    if (IS_MARIADB_MODE && needsBootstrap) {
+      if (password.length < 8) {
+        setError('Admin password must be at least 8 characters long.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+    }
+
     setSigningIn(true);
     try {
       recordSessionActivity();
-      await signInWithEmailAndPassword(auth, trimmedEmail, password);
+      if (IS_MARIADB_MODE && needsBootstrap) {
+        await bootstrapMariaAccount(trimmedEmail, password);
+      } else {
+        await signInAccount(trimmedEmail, password);
+      }
     } catch (err) {
       setError(formatAuthError(err));
     } finally {
@@ -84,7 +113,7 @@ export function AuthGate() {
     }
     setResetting(true);
     try {
-      await sendPasswordResetEmail(auth, trimmedEmail);
+      await requestPasswordReset(trimmedEmail);
       setNotice(`Password reset email sent to ${trimmedEmail} (if registered).`);
     } catch (err) {
       setError(formatAuthError(err));
@@ -190,14 +219,17 @@ export function AuthGate() {
                 </div>
                 <div>
                   <h2 className="text-xl font-semibold tracking-tight text-white">
-                    Dashboard Login
+                    {IS_MARIADB_MODE && needsBootstrap ? 'First-Run Admin Setup' : 'Dashboard Login'}
                   </h2>
-                  <p className="text-xs text-slate-400">Shiv Enterprise ERP Workspace</p>
+                  <p className="text-xs text-slate-400">
+                    {IS_MARIADB_MODE ? 'MariaDB VPS Workspace' : 'Shiv Enterprise ERP Workspace'}
+                  </p>
                 </div>
               </div>
               <p className="text-sm text-slate-300 leading-relaxed pt-1">
-                Sign in with your authorized workspace username and password to access your
-                financial records.
+                {IS_MARIADB_MODE && needsBootstrap
+                  ? 'No users exist in MariaDB yet. Create your first admin login below, or run the migration script on your VPS to import your Firebase account and data.'
+                  : 'Sign in with your authorized workspace username and password to access your financial records.'}
               </p>
             </div>
 
@@ -243,14 +275,16 @@ export function AuthGate() {
                   >
                     Password
                   </label>
-                  <button
-                    type="button"
-                    onClick={handlePasswordReset}
-                    disabled={resetting || signingIn}
-                    className="text-xs text-blue-400 hover:text-blue-300 cursor-pointer disabled:opacity-50"
-                  >
-                    {resetting ? 'Sending...' : 'Forgot password?'}
-                  </button>
+                  {!IS_MARIADB_MODE && (
+                    <button
+                      type="button"
+                      onClick={handlePasswordReset}
+                      disabled={resetting || signingIn}
+                      className="text-xs text-blue-400 hover:text-blue-300 cursor-pointer disabled:opacity-50"
+                    >
+                      {resetting ? 'Sending...' : 'Forgot password?'}
+                    </button>
+                  )}
                 </div>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -258,7 +292,7 @@ export function AuthGate() {
                     id="login-password"
                     type={showPassword ? 'text' : 'password'}
                     required
-                    autoComplete="current-password"
+                    autoComplete={needsBootstrap ? 'new-password' : 'current-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
@@ -275,18 +309,52 @@ export function AuthGate() {
                 </div>
               </div>
 
+              {IS_MARIADB_MODE && needsBootstrap && (
+                <div>
+                  <label
+                    htmlFor="login-confirm-password"
+                    className="block text-xs font-medium text-slate-300 mb-1.5"
+                  >
+                    Confirm Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="login-confirm-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter password (min 8 chars)"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                    />
+                  </div>
+                </div>
+              )}
+
               <button
                 type="submit"
                 disabled={signingIn}
                 className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-semibold rounded-md transition-colors cursor-pointer"
               >
-                <span>{signingIn ? 'Signing in...' : 'Sign In'}</span>
+                <span>
+                  {signingIn
+                    ? IS_MARIADB_MODE && needsBootstrap
+                      ? 'Creating admin...'
+                      : 'Signing in...'
+                    : IS_MARIADB_MODE && needsBootstrap
+                      ? 'Create Admin & Sign In'
+                      : 'Sign In'}
+                </span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
 
             <p className="text-xs text-slate-400 text-center">
-              Authorized account authentication required for cloud ledger sync.
+              {IS_MARIADB_MODE
+                ? 'Authenticated against your local MariaDB database on this VPS.'
+                : 'Authorized account authentication required for cloud ledger sync.'}
             </p>
           </section>
         </div>
@@ -294,7 +362,7 @@ export function AuthGate() {
 
       <footer className="relative z-10 px-6 py-4 border-t border-slate-200 bg-white/95 backdrop-blur-[2px] text-xs text-slate-500 flex items-center justify-between">
         <span>Shiv Enterprise ERP — Financial & Operations Suite</span>
-        <span>Cloud Sync Enabled</span>
+        <span>{IS_MARIADB_MODE ? 'MariaDB VPS Sync' : 'Cloud Sync Enabled'}</span>
       </footer>
     </div>
   );

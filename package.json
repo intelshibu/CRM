@@ -5,6 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
+    "dev:vps": "tsx server.ts",
+    "start:vps": "NODE_ENV=production tsx server.ts",
+    "migrate:mariadb": "tsx scripts/migrate-firebase-to-mariadb.ts",
+    "set-password:vps": "tsx scripts/set-vps-password.ts",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
@@ -22,6 +26,7 @@
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "lucide-react": "^0.546.0",
+    "mysql2": "^3.27.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "vite": "^8.3.0",
