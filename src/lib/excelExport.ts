@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { formatDisplayDate, todayIsoDate } from './format';
 import { BLUEPRINT_LIMITS } from './validation';
+import type { GstSummaryData } from './gstSummary';
 import type {
   EarnestMoney,
   FirmDocument,
@@ -793,4 +794,119 @@ export function exportInvoicesExcel(
     `tax-invoices-${todayIsoDate()}.xlsx`,
   );
 }
+
+export function exportGstReportExcel(
+  workspace: WorkspaceProfile | null,
+  summary: GstSummaryData,
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const { totals } = summary;
+
+  const projectRows: (string | number)[][] = [
+    [
+      'Project / Work Order No',
+      'Project Title',
+      'Client',
+      `Input Base Value (${currency})`,
+      `Input GST 18% (${currency})`,
+      `Input Total (${currency})`,
+      `Output Taxable (${currency})`,
+      `Output CGST (${currency})`,
+      `Output SGST (${currency})`,
+      `Total Output GST (${currency})`,
+      `Output Total (${currency})`,
+      `Net GST Out - In (${currency})`,
+    ],
+    ...summary.rows.map((r) => [
+      r.workOrderNo,
+      r.projectTitle,
+      r.clientName || '-',
+      r.inputBase,
+      r.inputGst,
+      r.inputTotal,
+      r.outputTaxable,
+      r.outputCgst,
+      r.outputSgst,
+      r.outputGst,
+      r.outputTotal,
+      r.netGst,
+    ]),
+    [
+      'TOTAL',
+      '',
+      '',
+      totals.inputBase,
+      totals.inputGst,
+      totals.inputTotal,
+      totals.outputTaxable,
+      totals.outputCgst,
+      totals.outputSgst,
+      totals.outputGst,
+      totals.outputTotal,
+      totals.netGst,
+    ],
+  ];
+
+  const outputRows: (string | number)[][] = [
+    [
+      'Invoice Date',
+      'Invoice No',
+      'Work Order No',
+      'Billed To',
+      'Client GSTIN',
+      'Status',
+      `Taxable Amount (${currency})`,
+      `CGST (${currency})`,
+      `SGST (${currency})`,
+      `Output GST (${currency})`,
+      `Invoice Total (${currency})`,
+    ],
+    ...summary.outputInvoices.map((inv) => [
+      inv.invoiceDate,
+      inv.invoiceNo,
+      inv.workOrderNo || 'Unallocated',
+      inv.billedToName,
+      inv.billedToGstin || '-',
+      inv.status,
+      inv.totalTaxableAmount,
+      inv.totalCgstAmount,
+      inv.totalSgstAmount,
+      inv.totalCgstAmount + inv.totalSgstAmount,
+      inv.totalInvoiceValue,
+    ]),
+  ];
+
+  const inputRows: (string | number)[][] = [
+    [
+      'Date',
+      'Bill / Ref No',
+      'Work Order No',
+      'Vendor',
+      'Description',
+      `Base Value (${currency})`,
+      `Input GST 18% (${currency})`,
+      `Total Amount (${currency})`,
+    ],
+    ...summary.inputPurchases.map((tx) => [
+      tx.txDate,
+      tx.referenceNo,
+      tx.workOrderNo || 'Unallocated',
+      tx.vendorName,
+      tx.description,
+      tx.baseAmount,
+      tx.gstAmount,
+      tx.amount,
+    ]),
+  ];
+
+  saveWorkbook(
+    [
+      { name: 'Project GST Summary', rows: projectRows },
+      { name: 'Output GST Invoices', rows: outputRows },
+      { name: 'Input GST Purchases', rows: inputRows },
+    ],
+    `gst-summary-${todayIsoDate()}.xlsx`,
+  );
+}
+
 

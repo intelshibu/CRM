@@ -14,6 +14,7 @@ import {
 import { AuthGate } from './components/AuthGate';
 import { EarnestMoneyView } from './components/EarnestMoneyView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { GstView } from './components/GstView';
 import { InventoryView } from './components/InventoryView';
 import { InvoicesView } from './components/InvoicesView';
 import { LabourPaymentsView } from './components/LabourPaymentsView';
@@ -38,6 +39,7 @@ const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = 
   inventory: { title: 'Inventory Monitoring', breadcrumb: 'Workspace / Inventory Monitor' },
   labour: { title: 'Labour Payment Register', breadcrumb: 'Workspace / Labour Payments' },
   vendors: { title: 'Vendor Purchases & Balances', breadcrumb: 'Workspace / Vendor Ledger' },
+  gst: { title: 'Input & Output GST Summary', breadcrumb: 'Workspace / GST (Input & Output)' },
   expenses: { title: 'Project Expense Ledger', breadcrumb: 'Workspace / Project Expenses' },
   loans: { title: 'Loans & Repayments', breadcrumb: 'Workspace / Loans & Repayments' },
   documents: { title: 'Firm Official Documents', breadcrumb: 'Workspace / Official Documents' },
@@ -396,6 +398,15 @@ function DashboardShell() {
               vendorSummaries={vendorSummaries}
               vendorTransactions={ops.vendorTransactions}
               workOrders={ops.workOrders}
+            />
+          )}
+
+          {activeSection === 'gst' && (
+            <GstView
+              workspace={ops.workspace}
+              workOrders={ops.workOrders}
+              invoices={ops.invoices}
+              vendorTransactions={ops.vendorTransactions}
             />
           )}
 

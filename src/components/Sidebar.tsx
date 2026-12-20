@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   LogOut,
   Package,
+  Percent,
   ReceiptIndianRupee,
   Settings,
   ShieldCheck,
@@ -27,6 +28,7 @@ export type NavSection =
   | 'inventory'
   | 'labour'
   | 'vendors'
+  | 'gst'
   | 'expenses'
   | 'loans'
   | 'documents'
@@ -53,6 +55,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }
   { id: 'inventory', label: 'Inventory Monitor', icon: Package },
   { id: 'labour', label: 'Labour Payments', icon: HardHat },
   { id: 'vendors', label: 'Vendor Ledger', icon: Users },
+  { id: 'gst', label: 'GST (Input & Output)', icon: Percent },
   { id: 'expenses', label: 'Project Expenses', icon: ReceiptIndianRupee },
   { id: 'loans', label: 'Loans & Repayments', icon: HandCoins },
   { id: 'documents', label: 'Official Documents', icon: FolderCheck },

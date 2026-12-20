@@ -1474,14 +1474,35 @@ export function InvoicesView({
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex-1">
-                        <label className={labelCls}>Sl. No {idx + 1} — Description of Services *</label>
+                        <label className={`${labelCls} flex items-center justify-between`}>
+                          <span>Sl. No {idx + 1} — Description of Services *</span>
+                          {idx === 0 && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500">
+                              <Lock className="w-2.5 h-2.5 text-slate-400" />
+                              Auto-filled
+                            </span>
+                          )}
+                        </label>
                         <textarea
                           rows={2}
                           required
+                          readOnly={idx === 0}
+                          tabIndex={idx === 0 ? -1 : undefined}
                           maxLength={BLUEPRINT_LIMITS.Invoice.itemDescription.maxLength}
                           value={item.description}
-                          onChange={(e) => handleUpdateItem(idx, { description: e.target.value })}
-                          className={inputCls}
+                          onChange={
+                            idx === 0
+                              ? undefined
+                              : (e) => handleUpdateItem(idx, { description: e.target.value })
+                          }
+                          placeholder={
+                            idx === 0 ? 'Auto-filled from selected project / work order' : undefined
+                          }
+                          className={
+                            idx === 0
+                              ? `${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300`
+                              : inputCls
+                          }
                         />
                       </div>
                       {form.items.length > 1 && (

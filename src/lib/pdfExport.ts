@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { formatDisplayDate, formatPdfCurrency, formatNumber, numberToIndianRupeesWords, todayIsoDate } from './format';
 import { BLUEPRINT_LIMITS } from './validation';
+import type { GstSummaryData } from './gstSummary';
 import type {
   CurrencyCode,
   EarnestMoney,
@@ -1603,4 +1604,151 @@ export function exportInvoicesRegisterPdf(
   addPageNumbers(doc);
   doc.save(`tax-invoices-register-${todayIsoDate()}.pdf`);
 }
+
+export function exportGstReportPdf(
+  workspace: WorkspaceProfile | null,
+  summary: GstSummaryData,
+  subtitle?: string,
+): void {
+  const { doc, currency, startY } = createReportDoc({
+    workspace,
+    reportTitle: 'Project-wise Input & Output GST Summary Report',
+    subtitle:
+      subtitle ??
+      `Projects: ${summary.rows.length} · Invoices: ${summary.outputInvoices.length} · Vendor Purchases: ${summary.inputPurchases.length}`,
+  });
+
+  const { totals } = summary;
+  const netLabel =
+    totals.netGst > 0
+      ? 'Net GST Payable (Out - In)'
+      : totals.netGst < 0
+        ? 'Net Input Tax Credit (ITC)'
+        : 'Net GST Position (Balanced)';
+
+  autoTable(doc, {
+    startY,
+    head: [['GST Metric', 'Count', 'Amount']],
+    body: [
+      ['Output GST (Tax Invoices - CGST + SGST)', `${totals.invoiceCount} Invoices`, formatPdfCurrency(totals.outputGst, currency)],
+      ['Input GST (Vendor Purchases - 18%)', `${totals.purchaseCount} Bills`, formatPdfCurrency(totals.inputGst, currency)],
+      [netLabel, 'Output - Input', formatPdfCurrency(Math.abs(totals.netGst), currency)],
+    ],
+    styles: { fontSize: 8.5, cellPadding: 5 },
+    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+    columnStyles: { 2: { halign: 'right' } },
+  });
+
+  let y = getLastY(doc, startY + 90);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text('1. Project-wise Input & Output GST Summary', 40, y);
+
+  autoTable(doc, {
+    startY: y + 8,
+    head: [
+      ['Project / WO No', 'Input Base', 'Input GST', 'Output Taxable', 'CGST', 'SGST', 'Output GST', 'Net GST'],
+    ],
+    body: summary.rows.map((r) => [
+      r.workOrderNo,
+      formatPdfCurrency(r.inputBase, currency),
+      formatPdfCurrency(r.inputGst, currency),
+      formatPdfCurrency(r.outputTaxable, currency),
+      formatPdfCurrency(r.outputCgst, currency),
+      formatPdfCurrency(r.outputSgst, currency),
+      formatPdfCurrency(r.outputGst, currency),
+      formatPdfCurrency(r.netGst, currency),
+    ]),
+    foot: [
+      [
+        'TOTAL',
+        formatPdfCurrency(totals.inputBase, currency),
+        formatPdfCurrency(totals.inputGst, currency),
+        formatPdfCurrency(totals.outputTaxable, currency),
+        formatPdfCurrency(totals.outputCgst, currency),
+        formatPdfCurrency(totals.outputSgst, currency),
+        formatPdfCurrency(totals.outputGst, currency),
+        formatPdfCurrency(totals.netGst, currency),
+      ],
+    ],
+    styles: { fontSize: 7, cellPadding: 3.5 },
+    headStyles: { fillColor: [29, 78, 216], textColor: 255 },
+    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+    columnStyles: {
+      1: { halign: 'right' },
+      2: { halign: 'right' },
+      3: { halign: 'right' },
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+      7: { halign: 'right' },
+    },
+  });
+
+  if (summary.outputInvoices.length > 0) {
+    y = getLastY(doc, y + 80);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('2. Output GST Register (Project Tax Invoices)', 40, y);
+
+    autoTable(doc, {
+      startY: y + 8,
+      head: [['Date', 'Invoice No', 'WO No', 'Billed To', 'Status', 'Taxable Amt', 'CGST', 'SGST', 'Output GST']],
+      body: summary.outputInvoices.map((inv) => [
+        inv.invoiceDate,
+        inv.invoiceNo,
+        inv.workOrderNo || '-',
+        inv.billedToName,
+        inv.status,
+        formatPdfCurrency(inv.totalTaxableAmount, currency),
+        formatPdfCurrency(inv.totalCgstAmount, currency),
+        formatPdfCurrency(inv.totalSgstAmount, currency),
+        formatPdfCurrency(inv.totalCgstAmount + inv.totalSgstAmount, currency),
+      ]),
+      styles: { fontSize: 7, cellPadding: 3.5 },
+      headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+      columnStyles: {
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+        7: { halign: 'right' },
+        8: { halign: 'right' },
+      },
+    });
+  }
+
+  if (summary.inputPurchases.length > 0) {
+    y = getLastY(doc, y + 80);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('3. Input GST Register (Vendor Purchases — 18% GST)', 40, y);
+
+    autoTable(doc, {
+      startY: y + 8,
+      head: [['Date', 'Bill / Ref No', 'WO No', 'Vendor', 'Base Value', 'GST 18%', 'Total Amount']],
+      body: summary.inputPurchases.map((tx) => [
+        tx.txDate,
+        tx.referenceNo,
+        tx.workOrderNo || '-',
+        tx.vendorName,
+        formatPdfCurrency(tx.baseAmount, currency),
+        formatPdfCurrency(tx.gstAmount, currency),
+        formatPdfCurrency(tx.amount, currency),
+      ]),
+      styles: { fontSize: 7.2, cellPadding: 3.5 },
+      headStyles: { fillColor: [30, 41, 59], textColor: 255 },
+      columnStyles: {
+        4: { halign: 'right' },
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+      },
+    });
+  }
+
+  addPageNumbers(doc);
+  doc.save(`gst-summary-report-${todayIsoDate()}.pdf`);
+}
+
 
