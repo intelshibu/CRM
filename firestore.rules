@@ -809,6 +809,39 @@ service cloud.firestore {
       }
     }
 
+    function isValidInvoiceUpdate(data, ex) {
+      let changed = data.diff(ex).affectedKeys();
+      return data.ownerId == ex.ownerId
+        && !changed.hasAny(['ownerId', 'createdAt'])
+        && data.updatedAt == request.time
+        && changed.hasOnly([
+          'workOrderId', 'workOrderNo', 'invoiceNo', 'invoiceDate',
+          'supplierName', 'supplierAddress', 'supplierGstin', 'supplierPan',
+          'supplierState', 'supplierStateCode', 'supplierContact',
+          'billedToName', 'billedToAddress', 'billedToGstin', 'billedToPan',
+          'buyersOrderNo', 'buyersOrderDate', 'mbNo', 'pageNo',
+          'receiptVoucherNo', 'receiptVoucherDate', 'dateOfCompletion',
+          'poNo', 'poDate', 'items',
+          'totalTaxableAmount', 'totalCgstAmount', 'totalSgstAmount',
+          'totalInvoiceValue', 'roundedOffTotal', 'amountInWords',
+          'bankName', 'bankAccountNo', 'bankIfsc',
+          'jurisdictionNote', 'certificationNote', 'status',
+          'updatedAt'
+        ])
+        && isValidInvoiceStatus(data.status)
+        && isValidOptionalId(data.workOrderId)
+        && data.invoiceNo is string && data.invoiceNo.size() >= 1 && data.invoiceNo.size() <= 64
+        && isValidDateString(data.invoiceDate)
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 25
+        && isNonNegNumber(data.totalInvoiceValue)
+        && isNonNegNumber(data.roundedOffTotal)
+        && (
+          data.workOrderId == ''
+          || !changed.hasAny(['workOrderId'])
+          || ownsWorkOrder(data.workOrderId)
+        );
+    }
+
     match /invoices/{invoiceId} {
       allow get: if isValidId(invoiceId) && isOwner(existing().ownerId);
       allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
@@ -819,15 +852,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(invoiceId)
         && isOwner(existing().ownerId)
         && !(existing().status in ['Paid', 'Cancelled'])
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isValidInvoice(incoming())
-        && (
-          incoming().workOrderId == existing().workOrderId
-          || incoming().workOrderId == ''
-          || ownsWorkOrder(incoming().workOrderId)
-        );
+        && isValidInvoiceUpdate(incoming(), existing());
       allow delete: if isVerifiedUser() && isValidId(invoiceId) && isOwner(existing().ownerId);
     }
   }

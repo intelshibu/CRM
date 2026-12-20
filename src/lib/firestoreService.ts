@@ -3,18 +3,20 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
   limit,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   BLUEPRINT_LIMITS,
   calculateSecurityAmount,
@@ -1970,25 +1972,337 @@ export async function createInvoice(uid: string, input: InvoiceInput): Promise<s
   }
 }
 
+const ALLOWED_INVOICE_DOC_KEYS = new Set<string>([
+  'ownerId',
+  'workOrderId',
+  'workOrderNo',
+  'invoiceNo',
+  'invoiceDate',
+  'supplierName',
+  'supplierAddress',
+  'supplierGstin',
+  'supplierPan',
+  'supplierState',
+  'supplierStateCode',
+  'supplierContact',
+  'billedToName',
+  'billedToAddress',
+  'billedToGstin',
+  'billedToPan',
+  'buyersOrderNo',
+  'buyersOrderDate',
+  'mbNo',
+  'pageNo',
+  'receiptVoucherNo',
+  'receiptVoucherDate',
+  'dateOfCompletion',
+  'poNo',
+  'poDate',
+  'items',
+  'totalTaxableAmount',
+  'totalCgstAmount',
+  'totalSgstAmount',
+  'totalInvoiceValue',
+  'roundedOffTotal',
+  'amountInWords',
+  'bankName',
+  'bankAccountNo',
+  'bankIfsc',
+  'jurisdictionNote',
+  'certificationNote',
+  'status',
+  'createdAt',
+  'updatedAt',
+]);
+
+async function buildLegacyInvoiceCleanup(id: string): Promise<{
+  cleanup: Record<string, unknown>;
+  needsCreatedAt: boolean;
+  existingStatus?: string;
+  existingData: Record<string, unknown>;
+}> {
+  const snap = await getDoc(doc(db, 'invoices', id));
+  const data = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
+  const cleanup: Record<string, unknown> = {};
+  for (const key of Object.keys(data)) {
+    if (!ALLOWED_INVOICE_DOC_KEYS.has(key)) {
+      cleanup[key] = deleteField();
+    }
+  }
+  return {
+    cleanup,
+    needsCreatedAt: snap.exists() && data.createdAt === undefined,
+    existingStatus: typeof data.status === 'string' ? data.status : undefined,
+    existingData: data,
+  };
+}
+
+const ALLOWED_INVOICE_ITEM_KEYS = new Set<string>([
+  'description',
+  'sac',
+  'taxableAmount',
+  'cgstRate',
+  'cgstAmount',
+  'sgstRate',
+  'sgstAmount',
+  'lineTotal',
+]);
+
+function isFiniteNonNeg(val: unknown): boolean {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0;
+}
+
+function diagnoseInvoicePayloadLocally(
+  id: string,
+  authUid: string | undefined,
+  emailVerified: boolean | undefined,
+  tokenEmailVerified: unknown,
+  signInProvider: string | null | undefined,
+  existingData: Record<string, unknown>,
+  fields: ReturnType<typeof buildSanitizedInvoiceFields>,
+  woOwnerMatch: string,
+  needsCreatedAt: boolean,
+  cleanupCount: number,
+  errorCode: string,
+): string {
+  const issues: string[] = [];
+  if (!authUid) issues.push('no-uid');
+  if (!emailVerified) issues.push('email-unverified');
+  if (tokenEmailVerified !== true) issues.push(`tok-ev(${String(tokenEmailVerified)})`);
+  if (!BLUEPRINT_LIMITS.id.pattern.test(id)) issues.push('bad-doc-id');
+  if (Object.keys(existingData).length === 0) issues.push('missing-existing-doc');
+  if (existingData.ownerId !== authUid) {
+    issues.push(`owner-mismatch(${String(existingData.ownerId)}!=${String(authUid)})`);
+  }
+  if (existingData.status === 'Paid' || existingData.status === 'Cancelled') {
+    issues.push(`locked-status(${String(existingData.status)})`);
+  }
+  const extraKeys = Object.keys(existingData).filter((k) => !ALLOWED_INVOICE_DOC_KEYS.has(k));
+  const incomingKeySet = new Set<string>([
+    ...Object.keys(existingData).filter((k) => ALLOWED_INVOICE_DOC_KEYS.has(k)),
+    ...Object.keys(fields),
+    ...(needsCreatedAt ? ['createdAt'] : []),
+    'updatedAt',
+  ]);
+  const missingKeys = Array.from(ALLOWED_INVOICE_DOC_KEYS).filter((k) => !incomingKeySet.has(k));
+  if (missingKeys.length > 0) issues.push(`missing-keys(${missingKeys.join('|')})`);
+  if (fields.workOrderId && !BLUEPRINT_LIMITS.id.pattern.test(fields.workOrderId)) {
+    issues.push('bad-wo-id');
+  }
+  if (fields.workOrderNo.length > 64) issues.push('bad-workOrderNo');
+  if (!fields.invoiceNo || fields.invoiceNo.length > 64) issues.push('bad-invoiceNo');
+  if (!isValidDateStr(fields.invoiceDate)) issues.push('bad-invoiceDate');
+  if (!fields.supplierName || fields.supplierName.length > 160) issues.push('bad-supplierName');
+  if (fields.supplierAddress.length > 300) issues.push('bad-supplierAddress');
+  if (fields.supplierGstin.length > 32) issues.push('bad-supplierGstin');
+  if (fields.supplierPan.length > 20) issues.push('bad-supplierPan');
+  if (fields.supplierState.length > 64) issues.push('bad-supplierState');
+  if (fields.supplierStateCode.length > 8) issues.push('bad-supplierStateCode');
+  if (fields.supplierContact.length > 32) issues.push('bad-supplierContact');
+  if (!fields.billedToName || fields.billedToName.length > 200) issues.push('bad-billedToName');
+  if (fields.billedToAddress.length > 400) issues.push('bad-billedToAddress');
+  if (fields.billedToGstin.length > 32) issues.push('bad-billedToGstin');
+  if (fields.billedToPan.length > 20) issues.push('bad-billedToPan');
+  if (fields.buyersOrderNo.length > 120) issues.push('bad-buyersOrderNo');
+  if (!isValidOptionalDateStr(fields.buyersOrderDate)) issues.push('bad-buyersOrderDate');
+  if (fields.mbNo.length > 64) issues.push('bad-mbNo');
+  if (fields.pageNo.length > 64) issues.push('bad-pageNo');
+  if (fields.receiptVoucherNo.length > 64) issues.push('bad-receiptVoucherNo');
+  if (!isValidOptionalDateStr(fields.receiptVoucherDate)) issues.push('bad-receiptVoucherDate');
+  if (!isValidOptionalDateStr(fields.dateOfCompletion)) issues.push('bad-dateOfCompletion');
+  if (fields.poNo.length > 64) issues.push('bad-poNo');
+  if (!isValidOptionalDateStr(fields.poDate)) issues.push('bad-poDate');
+  if (fields.items.length < 1 || fields.items.length > 25) {
+    issues.push(`bad-items-len(${fields.items.length})`);
+  }
+  const item0 = fields.items[0] as Record<string, unknown> | undefined;
+  if (!item0) {
+    issues.push('missing-item0');
+  } else {
+    const item0Keys = Object.keys(item0);
+    const missingItemKeys = Array.from(ALLOWED_INVOICE_ITEM_KEYS).filter((k) => !item0Keys.includes(k));
+    const extraItemKeys = item0Keys.filter((k) => !ALLOWED_INVOICE_ITEM_KEYS.has(k));
+    if (missingItemKeys.length > 0) issues.push(`item0-missing(${missingItemKeys.join('|')})`);
+    if (extraItemKeys.length > 0) issues.push(`item0-extra(${extraItemKeys.join('|')})`);
+    const desc = item0.description;
+    const sac = item0.sac;
+    if (typeof desc !== 'string' || !desc || desc.length > 1000) issues.push('bad-item0-desc');
+    if (typeof sac !== 'string' || sac.length > 24) issues.push('bad-item0-sac');
+    for (const numKey of ['taxableAmount', 'cgstRate', 'cgstAmount', 'sgstRate', 'sgstAmount', 'lineTotal']) {
+      if (!isFiniteNonNeg(item0[numKey])) issues.push(`bad-item0-${numKey}`);
+    }
+    if (
+      (typeof item0.cgstRate === 'number' && item0.cgstRate > 100) ||
+      (typeof item0.sgstRate === 'number' && item0.sgstRate > 100)
+    ) {
+      issues.push('bad-item0-tax');
+    }
+  }
+  for (const tKey of [
+    'totalTaxableAmount',
+    'totalCgstAmount',
+    'totalSgstAmount',
+    'totalInvoiceValue',
+    'roundedOffTotal',
+  ] as const) {
+    if (!isFiniteNonNeg(fields[tKey])) issues.push(`bad-${tKey}`);
+  }
+  if (fields.amountInWords.length > 300) issues.push('bad-amountInWords');
+  if (fields.bankName.length > 120) issues.push('bad-bankName');
+  if (fields.bankAccountNo.length > 48) issues.push('bad-bankAccountNo');
+  if (fields.bankIfsc.length > 20) issues.push('bad-bankIfsc');
+  if (fields.jurisdictionNote.length > 200) issues.push('bad-jurisdictionNote');
+  if (fields.certificationNote.length > 240) issues.push('bad-certificationNote');
+  if (!BLUEPRINT_LIMITS.Invoice.statuses.includes(fields.status)) issues.push('bad-status');
+
+  const rawCreatedAt = existingData.createdAt as { seconds?: unknown; nanoseconds?: unknown } | null | undefined;
+  const isTsInstance = rawCreatedAt instanceof Timestamp;
+  const createdAtType =
+    rawCreatedAt === undefined
+      ? 'missing'
+      : rawCreatedAt === null
+        ? 'null'
+        : isTsInstance
+          ? 'Timestamp'
+          : typeof rawCreatedAt === 'object' &&
+              typeof rawCreatedAt.seconds === 'number' &&
+              typeof rawCreatedAt.nanoseconds === 'number'
+            ? 'ts-like'
+            : typeof rawCreatedAt;
+  const woMatch = String(existingData.workOrderId ?? '') === fields.workOrderId;
+  return `diag[method=updateDoc,code=${errorCode},tokEv=${String(tokenEmailVerified)},prov=${String(signInProvider ?? 'none')},issues=${issues.length ? issues.join(',') : 'none'},exKeys=${Object.keys(existingData).length},extraKeys=${extraKeys.length},inKeys=${incomingKeySet.size},items=${fields.items.length},cleanup=${cleanupCount},needsCreatedAt=${needsCreatedAt},createdAt=${createdAtType},status=${String(existingData.status ?? 'missing')}->${fields.status},wo=${fields.workOrderId ? 'set' : 'empty'},woMatch=${woMatch},woOwner=${woOwnerMatch}]`;
+}
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, idx) => valuesEqual(item, b[idx]));
+  }
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  const keysA = Object.keys(recA);
+  const keysB = Object.keys(recB);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) => Object.prototype.hasOwnProperty.call(recB, k) && valuesEqual(recA[k], recB[k]));
+}
+
 export async function updateInvoice(id: string, input: InvoiceInput): Promise<void> {
   const path = `invoices/${id}`;
   const fields = buildSanitizedInvoiceFields(input);
 
+  // Ensure JWT email_verified claim is current if user profile already shows verified
+  let tokenEmailVerified: unknown;
+  let signInProvider: string | null | undefined;
+  if (auth.currentUser) {
+    try {
+      let tokenResult = await auth.currentUser.getIdTokenResult();
+      tokenEmailVerified = tokenResult.claims.email_verified;
+      signInProvider = tokenResult.signInProvider;
+      if (auth.currentUser.emailVerified && tokenEmailVerified !== true) {
+        await auth.currentUser.getIdToken(true);
+        tokenResult = await auth.currentUser.getIdTokenResult();
+        tokenEmailVerified = tokenResult.claims.email_verified;
+        signInProvider = tokenResult.signInProvider;
+      }
+    } catch {
+      tokenEmailVerified = 'err';
+    }
+  }
+
+  let cleanup: Record<string, unknown> = {};
+  let needsCreatedAt = false;
+  let existingStatus: string | undefined;
+  let existingData: Record<string, unknown> = {};
+  try {
+    ({ cleanup, needsCreatedAt, existingStatus, existingData } = await buildLegacyInvoiceCleanup(id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (existingStatus === 'Paid' || existingStatus === 'Cancelled') {
+    throw new Error(`Invoice is ${existingStatus} and cannot be edited.`);
+  }
+
+  const patch: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (!Object.prototype.hasOwnProperty.call(existingData, key) || !valuesEqual(existingData[key], value)) {
+      patch[key] = value;
+    }
+  }
+  const changedKeys = Object.keys(patch);
+  if (changedKeys.length === 0 && Object.keys(cleanup).length === 0 && !needsCreatedAt) {
+    return;
+  }
+
+  let woOwnerMatch = 'na';
+  if (fields.workOrderId) {
+    try {
+      const woSnap = await getDoc(doc(db, 'workOrders', fields.workOrderId));
+      woOwnerMatch = woSnap.exists()
+        ? String(woSnap.data()?.ownerId === existingData.ownerId)
+        : 'missing';
+    } catch {
+      woOwnerMatch = 'read-err';
+    }
+  }
+
   try {
     await updateDoc(doc(db, 'invoices', id), {
-      ...fields,
+      ...patch,
+      ...cleanup,
+      ...(needsCreatedAt ? { createdAt: serverTimestamp() } : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    const errorCode =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : 'unknown';
+    const diag = diagnoseInvoicePayloadLocally(
+      id,
+      auth.currentUser?.uid,
+      auth.currentUser?.emailVerified,
+      tokenEmailVerified,
+      signInProvider,
+      existingData,
+      fields,
+      woOwnerMatch,
+      needsCreatedAt,
+      Object.keys(cleanup).length,
+      errorCode,
+    );
+    const patchInfo = `changed=[${changedKeys.join('|')}]`;
+    const wrapped =
+      error instanceof Error
+        ? new Error(`${error.message} (${diag},${patchInfo})`)
+        : new Error(`${String(error)} (${diag},${patchInfo})`);
+    handleFirestoreError(wrapped, OperationType.UPDATE, path);
   }
 }
 
 export async function updateInvoiceStatus(id: string, status: InvoiceStatus): Promise<void> {
   const path = `invoices/${id}`;
+
+  let cleanup: Record<string, unknown> = {};
+  let needsCreatedAt = false;
+  let existingStatus: string | undefined;
+  try {
+    ({ cleanup, needsCreatedAt, existingStatus } = await buildLegacyInvoiceCleanup(id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (existingStatus === 'Paid' || existingStatus === 'Cancelled') {
+    throw new Error(`Invoice is ${existingStatus} and cannot be updated.`);
+  }
+
   try {
     await updateDoc(doc(db, 'invoices', id), {
       status,
+      ...cleanup,
+      ...(needsCreatedAt ? { createdAt: serverTimestamp() } : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
