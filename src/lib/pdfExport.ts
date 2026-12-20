@@ -1,4 +1,4 @@
-import jsPDF from 'jspdf';
+import jsPDF, { GState } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { formatDisplayDate, formatPdfCurrency, formatNumber, numberToIndianRupeesWords, todayIsoDate } from './format';
 import { BLUEPRINT_LIMITS } from './validation';
@@ -1542,7 +1542,7 @@ export async function exportTaxInvoicePdf(invoice: Invoice): Promise<void> {
   doc.setLineWidth(0.6);
   doc.line(margin, pageHeight - 36, margin + contentW, pageHeight - 36);
   drawBoxText(
-    'Barthakur Mill Road, Ulubari, Guwahati - 781007  |  Phone: 9864602637  |  Email: hello@shiventerprise.org',
+    'Printed by Shiv Enterprise ERP System',
     pageWidth / 2,
     pageHeight - 25,
     contentW,
@@ -1552,6 +1552,29 @@ export async function exportTaxInvoicePdf(invoice: Invoice): Promise<void> {
   doc.rect(margin, pageHeight - 16, 130, 3, 'F');
   doc.setFillColor(...NAVY);
   doc.rect(margin + 130, pageHeight - 16, contentW - 130, 3, 'F');
+
+  // Subtle centered diagonal watermark across all pages
+  const wmText = 'M/S Shiv Enterprise';
+  const wmFontSize = 44;
+  const wmAngleDeg = 35;
+  const wmAngleRad = (wmAngleDeg * Math.PI) / 180;
+  const pageCount = doc.getNumberOfPages();
+  for (let p = 1; p <= pageCount; p += 1) {
+    doc.setPage(p);
+    doc.saveGraphicsState();
+    doc.setGState(new GState({ opacity: 0.075 }));
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(wmFontSize);
+    doc.setTextColor(...NAVY);
+    const textW = doc.getTextWidth(wmText);
+    const capH = wmFontSize * 0.35;
+    const wmX =
+      pageWidth / 2 - (textW / 2) * Math.cos(wmAngleRad) + (capH / 2) * Math.sin(wmAngleRad);
+    const wmY =
+      pageHeight / 2 + (textW / 2) * Math.sin(wmAngleRad) + (capH / 2) * Math.cos(wmAngleRad);
+    doc.text(wmText, wmX, wmY, { angle: wmAngleDeg });
+    doc.restoreGraphicsState();
+  }
 
   const safeFileNo = invoice.invoiceNo.replace(/[^a-zA-Z0-9_-]+/g, '_');
   doc.save(`tax-invoice-${safeFileNo}-${invoice.invoiceDate}.pdf`);

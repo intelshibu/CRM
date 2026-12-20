@@ -323,6 +323,7 @@ function printInvoiceViaPortal(invoice: Invoice): void {
       }
       body[data-printing-invoice="true"] #invoice-print-root {
         display: block !important;
+        position: relative;
         box-sizing: border-box;
         width: 100%;
         padding: 10mm;
@@ -330,6 +331,20 @@ function printInvoiceViaPortal(invoice: Invoice): void {
         color: #0f172a;
         font-size: 10.5px;
         background: #fff;
+      }
+      #invoice-print-root .inv-watermark {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%) rotate(-35deg);
+        font-size: 52px;
+        font-weight: 800;
+        letter-spacing: 2px;
+        color: rgba(15, 23, 42, 0.075);
+        white-space: nowrap;
+        pointer-events: none;
+        user-select: none;
+        z-index: 10;
       }
       #invoice-print-root * { box-sizing: border-box; }
       #invoice-print-root .accent-bar { display: flex; height: 4px; width: 100%; margin-bottom: 10px; }
@@ -375,6 +390,7 @@ function printInvoiceViaPortal(invoice: Invoice): void {
   const rootEl = document.createElement('div');
   rootEl.id = 'invoice-print-root';
   rootEl.innerHTML = `
+    <div class="inv-watermark">M/S Shiv Enterprise</div>
     <div class="accent-bar"><div class="accent-red"></div><div class="accent-navy"></div></div>
     <div class="letterhead">
       <img src="${logoUrl}" alt="M/S Shiv Enterprise Logo" class="lh-logo" />
@@ -523,7 +539,7 @@ function printInvoiceViaPortal(invoice: Invoice): void {
       </div>
     </div>
     <div class="page-footer">
-      Barthakur Mill Road, Ulubari, Guwahati - 781007 &nbsp;|&nbsp; Phone: 9864602637 &nbsp;|&nbsp; Email: hello@shiventerprise.org
+      Printed by Shiv Enterprise ERP System
     </div>
     <div class="accent-bar" style="margin-top:8px; margin-bottom:0;"><div class="accent-red"></div><div class="accent-navy"></div></div>
   `;
@@ -1792,7 +1808,16 @@ export function InvoicesView({
               </button>
             </div>
 
-            <div className="max-h-[68vh] overflow-y-auto bg-white border border-slate-200 p-6 shadow-inner">
+            <div className="relative max-h-[68vh] overflow-y-auto bg-white border border-slate-200 p-6 shadow-inner">
+              {/* Centered Diagonal Watermark */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none select-none sticky top-1/2 left-0 right-0 h-0 z-10 flex items-center justify-center overflow-visible"
+              >
+                <span className="text-4xl sm:text-5xl font-extrabold tracking-wider text-slate-900/[0.07] whitespace-nowrap -rotate-[35deg]">
+                  M/S Shiv Enterprise
+                </span>
+              </div>
               {/* Top Accent Bar */}
               <div className="flex h-1 w-full mb-3">
                 <div className="w-[24%] bg-red-700" />
@@ -2131,7 +2156,7 @@ export function InvoicesView({
               </div>
 
               <div className="mt-6 pt-2 border-t border-slate-300 text-center text-[10px] text-slate-600">
-                Barthakur Mill Road, Ulubari, Guwahati - 781007 &nbsp;|&nbsp; Phone: 9864602637 &nbsp;|&nbsp; Email: hello@shiventerprise.org
+                Printed by Shiv Enterprise ERP System
               </div>
               <div className="flex h-1 w-full mt-2">
                 <div className="w-[24%] bg-red-700" />
