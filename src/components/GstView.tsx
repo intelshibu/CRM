@@ -1,37 +1,71 @@
-import { useMemo, useState } from 'react';
-import { FileDown, FileSpreadsheet, Search } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { FileDown, FileSpreadsheet, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { exportGstReportExcel } from '../lib/excelExport';
-import { formatCurrency } from '../lib/format';
-import { buildGstSummary, type GstInvoiceScope } from '../lib/gstSummary';
+import {
+  createGstPayment,
+  deleteGstPayment,
+  updateGstPayment,
+} from '../lib/firestoreService';
+import { formatCurrency, todayIsoDate } from '../lib/format';
+import {
+  buildGstSummary,
+  getGstProjectKey,
+  type GstInvoiceScope,
+  type ProjectGstRow,
+} from '../lib/gstSummary';
 import { exportGstReportPdf } from '../lib/pdfExport';
+import { BLUEPRINT_LIMITS } from '../lib/validation';
 import type {
   CurrencyCode,
+  GstPayment,
   Invoice,
+  PaymentMode,
   VendorTransaction,
   WorkOrder,
   WorkspaceProfile,
 } from '../types/domain';
+import { Modal } from './Modal';
 
 interface GstViewProps {
+  uid: string;
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   invoices: Invoice[];
   vendorTransactions: VendorTransaction[];
+  gstPayments: GstPayment[];
 }
 
-type DetailTab = 'ALL' | 'OUTPUT' | 'INPUT';
+type DetailTab = 'ALL' | 'OUTPUT' | 'INPUT' | 'PAYMENTS';
+
+const PAYMENT_MODES: PaymentMode[] = ['Bank Transfer', 'UPI', 'Cash', 'Cheque'];
 
 export function GstView({
+  uid,
   workspace,
   workOrders,
   invoices,
   vendorTransactions,
+  gstPayments,
 }: GstViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [projectFilter, setProjectFilter] = useState<string>('ALL');
   const [invoiceScope, setInvoiceScope] = useState<GstInvoiceScope>('ACTIVE');
   const [search, setSearch] = useState('');
   const [detailTab, setDetailTab] = useState<DetailTab>('ALL');
+
+  // Record / Edit GST Payment Modal
+  const [payModalOpen, setPayModalOpen] = useState(false);
+  const [editingPayment, setEditingPayment] = useState<GstPayment | null>(null);
+  const [payForm, setPayForm] = useState({
+    projectKey: 'UNALLOCATED',
+    paymentDate: todayIsoDate(),
+    amount: '',
+    paymentMode: 'Bank Transfer' as PaymentMode,
+    challanNo: '',
+    remarks: '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const projectOptions = useMemo(() => {
     const keys = new Set<string>();
@@ -46,23 +80,34 @@ export function GstView({
         keys.add(tx.workOrderNo.trim());
       }
     });
+    gstPayments.forEach((p) => {
+      if (p.workOrderNo.trim()) keys.add(p.workOrderNo.trim());
+    });
     const list = Array.from(keys)
       .sort()
       .map((woNo) => {
         const wo = workOrders.find((w) => w.workOrderNo.trim() === woNo);
         return {
           key: woNo,
+          workOrderId: wo?.id ?? '',
+          workOrderNo: woNo,
           label: wo ? `${woNo} — ${wo.title}` : woNo,
         };
       });
     const hasUnallocated =
       invoices.some((inv) => inv.status !== 'Cancelled' && !inv.workOrderNo.trim()) ||
-      vendorTransactions.some((tx) => tx.txType === 'Purchase' && !tx.workOrderNo.trim());
-    if (hasUnallocated) {
-      list.push({ key: 'UNALLOCATED', label: 'General / Unallocated' });
+      vendorTransactions.some((tx) => tx.txType === 'Purchase' && !tx.workOrderNo.trim()) ||
+      gstPayments.some((p) => !p.workOrderNo.trim());
+    if (hasUnallocated || list.length === 0) {
+      list.push({
+        key: 'UNALLOCATED',
+        workOrderId: '',
+        workOrderNo: '',
+        label: 'General / Unallocated',
+      });
     }
     return list;
-  }, [workOrders, invoices, vendorTransactions]);
+  }, [workOrders, invoices, vendorTransactions, gstPayments]);
 
   const summary = useMemo(
     () =>
@@ -70,14 +115,27 @@ export function GstView({
         workOrders,
         invoices,
         vendorTransactions,
+        gstPayments,
         invoiceScope,
         projectFilter,
         search,
       }),
-    [workOrders, invoices, vendorTransactions, invoiceScope, projectFilter, search],
+    [workOrders, invoices, vendorTransactions, gstPayments, invoiceScope, projectFilter, search],
   );
 
-  const { rows, outputInvoices, inputPurchases, totals } = summary;
+  const unfilteredSummary = useMemo(
+    () =>
+      buildGstSummary({
+        workOrders,
+        invoices,
+        vendorTransactions,
+        gstPayments,
+        invoiceScope,
+      }),
+    [workOrders, invoices, vendorTransactions, gstPayments, invoiceScope],
+  );
+
+  const { rows, outputInvoices, inputPurchases, gstPayments: filteredPayments, totals } = summary;
   const hasAnyData = rows.length > 0;
   const selectedProjectLabel =
     projectFilter === 'ALL'
@@ -87,6 +145,87 @@ export function GstView({
   const exportSubtitle = `${selectedProjectLabel} · ${
     invoiceScope === 'ISSUED_PAID' ? 'Issued & Paid Invoices' : 'All Active Invoices (Excl. Cancelled)'
   }`;
+
+  const modalProjectRow = useMemo(
+    () => unfilteredSummary.rows.find((r) => r.key === payForm.projectKey) ?? null,
+    [unfilteredSummary.rows, payForm.projectKey],
+  );
+
+  const openNewPayment = (row?: ProjectGstRow) => {
+    const defaultKey =
+      row?.key ??
+      (projectFilter !== 'ALL' ? projectFilter : (projectOptions[0]?.key ?? 'UNALLOCATED'));
+    const targetRow = row ?? unfilteredSummary.rows.find((r) => r.key === defaultKey);
+    const defaultAmount =
+      targetRow && targetRow.gstBalanceDue > 0 ? String(targetRow.gstBalanceDue) : '';
+
+    setEditingPayment(null);
+    setPayForm({
+      projectKey: defaultKey,
+      paymentDate: todayIsoDate(),
+      amount: defaultAmount,
+      paymentMode: 'Bank Transfer',
+      challanNo: `GST-${String(gstPayments.length + 1001)}`,
+      remarks: '',
+    });
+    setError(null);
+    setPayModalOpen(true);
+  };
+
+  const openEditPayment = (p: GstPayment) => {
+    setEditingPayment(p);
+    setPayForm({
+      projectKey: getGstProjectKey(p.workOrderNo),
+      paymentDate: p.paymentDate,
+      amount: String(p.amount),
+      paymentMode: p.paymentMode,
+      challanNo: p.challanNo,
+      remarks: p.remarks,
+    });
+    setError(null);
+    setPayModalOpen(true);
+  };
+
+  const handleSavePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const amt = Number(payForm.amount || 0);
+    if (amt <= 0) {
+      setError('Payment amount must be greater than zero.');
+      return;
+    }
+    if (!payForm.paymentDate || !payForm.challanNo.trim()) {
+      setError('Payment Date and Challan / Reference No are required.');
+      return;
+    }
+    const isUnallocated = payForm.projectKey === 'UNALLOCATED';
+    const matchedWo = isUnallocated
+      ? undefined
+      : workOrders.find((w) => w.workOrderNo.trim() === payForm.projectKey);
+
+    setSaving(true);
+    try {
+      const payload = {
+        workOrderId: matchedWo?.id ?? '',
+        workOrderNo: isUnallocated ? '' : payForm.projectKey,
+        paymentDate: payForm.paymentDate,
+        amount: amt,
+        paymentMode: payForm.paymentMode,
+        challanNo: payForm.challanNo,
+        remarks: payForm.remarks,
+      };
+      if (editingPayment) {
+        await updateGstPayment(editingPayment.id, payload);
+      } else {
+        await createGstPayment(uid, payload);
+      }
+      setPayModalOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save GST payment.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -134,7 +273,7 @@ export function GstView({
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
             {totals.netGst > 0
-              ? 'Output GST exceeds Input GST'
+              ? 'Before GST payments recorded'
               : totals.netGst < 0
                 ? 'Available credit carried forward'
                 : 'Output GST equals Input GST'}
@@ -142,12 +281,16 @@ export function GstView({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs text-slate-500">Projects with GST Activity</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {rows.length}
+          <div className="text-xs text-slate-500">Remaining GST Payable Due</div>
+          <div
+            className={`text-xl font-bold font-mono tabular-nums mt-1 ${
+              totals.gstBalanceDue > 0 ? 'text-red-700' : 'text-emerald-700'
+            }`}
+          >
+            {formatCurrency(totals.gstBalanceDue, currency)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            {totals.invoiceCount} Invoice(s) · {totals.purchaseCount} Purchase Bill(s)
+          <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-1">
+            Paid {formatCurrency(totals.gstPaid, currency)} ({totals.paymentCount} Payment{totals.paymentCount === 1 ? '' : 's'})
           </div>
         </div>
       </div>
@@ -161,7 +304,7 @@ export function GstView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search project, invoice, vendor..."
+              placeholder="Search project, invoice, challan..."
               className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-60"
             />
           </div>
@@ -220,6 +363,14 @@ export function GstView({
             <FileDown className="w-3.5 h-3.5" />
             <span>Export GST PDF</span>
           </button>
+          <button
+            type="button"
+            onClick={() => openNewPayment()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Record GST Payment</span>
+          </button>
         </div>
       </div>
 
@@ -228,14 +379,14 @@ export function GstView({
         <div className="px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">
-              Project-wise Input & Output GST Summary
+              Project-wise Input & Output GST Reconciliation
             </h3>
             <p className="text-xs text-slate-500">
-              Input GST from Vendor Ledger purchases (18%) vs Output GST from Tax Invoices (CGST + SGST)
+              Input GST from Vendor Ledger (18%) vs Output GST from Tax Invoices (CGST + SGST) and GST payments recorded
             </p>
           </div>
           <span className="text-xs text-slate-500 whitespace-nowrap">
-            Net GST = Output GST − Input GST
+            Balance Due = Net Payable − GST Paid
           </span>
         </div>
 
@@ -244,20 +395,21 @@ export function GstView({
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
                 <th className="py-3 px-4">Project / Work Order</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Input Base Value</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Input Base</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Input GST (18%)</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Output Taxable</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Output CGST</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Output SGST</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Total Output GST</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Output GST</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Net GST (Out − In)</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">GST Paid</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Balance Due</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 px-4 text-center text-slate-500">
-                    No GST records found for this selection. Add vendor purchases or tax invoices to view Input and Output GST.
+                  <td colSpan={9} className="py-10 px-4 text-center text-slate-500">
+                    No GST records found for this selection. Add vendor purchases, tax invoices, or GST payments.
                   </td>
                 </tr>
               ) : (
@@ -290,28 +442,52 @@ export function GstView({
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                       {formatCurrency(r.outputTaxable, currency)}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                      {formatCurrency(r.outputCgst, currency)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                      {formatCurrency(r.outputSgst, currency)}
-                    </td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700 font-medium whitespace-nowrap">
                       {formatCurrency(r.outputGst, currency)}
+                      {r.outputGst > 0 && (
+                        <div className="text-[10px] font-sans text-slate-500">
+                          C: {formatCurrency(r.outputCgst, currency)} / S: {formatCurrency(r.outputSgst, currency)}
+                        </div>
+                      )}
                     </td>
                     <td
-                      className={`py-3 px-4 text-right font-mono tabular-nums font-bold whitespace-nowrap ${
+                      className={`py-3 px-4 text-right font-mono tabular-nums font-medium whitespace-nowrap ${
                         r.netGst > 0
-                          ? 'text-red-700'
+                          ? 'text-slate-900'
                           : r.netGst < 0
                             ? 'text-emerald-700'
                             : 'text-slate-600'
                       }`}
                     >
                       {formatCurrency(r.netGst, currency)}
-                      <div className="text-[10px] font-sans font-medium text-slate-500">
+                      <div className="text-[10px] font-sans text-slate-500">
                         {r.netGst > 0 ? 'Payable' : r.netGst < 0 ? 'ITC Credit' : 'Nil'}
                       </div>
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-medium whitespace-nowrap">
+                      {formatCurrency(r.gstPaid, currency)}
+                    </td>
+                    <td
+                      className={`py-3 px-4 text-right font-mono tabular-nums font-bold whitespace-nowrap ${
+                        r.gstBalanceDue > 0 ? 'text-red-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {formatCurrency(r.gstBalanceDue, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      {r.gstBalanceDue > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => openNewPayment(r)}
+                          className="px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
+                        >
+                          + Pay GST
+                        </button>
+                      ) : (
+                        <span className="text-xs font-medium text-emerald-700">
+                          {r.netGst > 0 ? 'Paid' : '—'}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -330,26 +506,27 @@ export function GstView({
                   <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
                     {formatCurrency(totals.outputTaxable, currency)}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
-                    {formatCurrency(totals.outputCgst, currency)}
-                  </td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
-                    {formatCurrency(totals.outputSgst, currency)}
-                  </td>
                   <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700 whitespace-nowrap">
                     {formatCurrency(totals.outputGst, currency)}
                   </td>
                   <td
                     className={`py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap ${
-                      totals.netGst > 0
-                        ? 'text-red-700'
-                        : totals.netGst < 0
-                          ? 'text-emerald-700'
-                          : 'text-slate-900'
+                      totals.netGst < 0 ? 'text-emerald-700' : 'text-slate-900'
                     }`}
                   >
                     {formatCurrency(totals.netGst, currency)}
                   </td>
+                  <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                    {formatCurrency(totals.gstPaid, currency)}
+                  </td>
+                  <td
+                    className={`py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap ${
+                      totals.gstBalanceDue > 0 ? 'text-red-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatCurrency(totals.gstBalanceDue, currency)}
+                  </td>
+                  <td className="py-3 px-4" />
                 </tr>
               </tfoot>
             )}
@@ -359,10 +536,11 @@ export function GstView({
 
       {/* Detail Tabs */}
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="inline-flex items-center p-1 bg-slate-200/70 rounded-md">
+        <div className="inline-flex items-center flex-wrap p-1 bg-slate-200/70 rounded-md gap-1">
           {(
             [
               { id: 'ALL', label: 'All GST Entries' },
+              { id: 'PAYMENTS', label: `GST Payments (${filteredPayments.length})` },
               { id: 'OUTPUT', label: `Output GST — Invoices (${outputInvoices.length})` },
               { id: 'INPUT', label: `Input GST — Purchases (${inputPurchases.length})` },
             ] as const
@@ -380,6 +558,102 @@ export function GstView({
           ))}
         </div>
       </div>
+
+      {/* GST Payment History Register */}
+      {(detailTab === 'ALL' || detailTab === 'PAYMENTS') && (
+        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                GST Payment Track Record
+              </h3>
+              <p className="text-xs text-slate-500">
+                Project-wise GST challan payments recorded against GST payable balances
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                  <th className="py-3 px-4 whitespace-nowrap">Date</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Challan / Ref No</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Work Order</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Payment Mode</th>
+                  <th className="py-3 px-4">Remarks</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Amount Paid</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {filteredPayments.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 px-4 text-center text-slate-500">
+                      No GST payments recorded yet. Click &ldquo;Record GST Payment&rdquo; or &ldquo;+ Pay GST&rdquo; on a project row to track payments.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredPayments.map((p) => (
+                    <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                        {p.paymentDate}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-900 font-medium whitespace-nowrap">
+                        {p.challanNo}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs text-blue-700 whitespace-nowrap">
+                        {p.workOrderNo || 'Unallocated'}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
+                        {p.paymentMode}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-600 max-w-xs truncate">
+                        {p.remarks || '—'}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-medium whitespace-nowrap">
+                        {formatCurrency(p.amount, currency)}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditPayment(p)}
+                            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                            title="Edit GST payment"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteGstPayment(p.id)}
+                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                            title="Delete GST payment"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+              {filteredPayments.length > 0 && (
+                <tfoot>
+                  <tr className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
+                    <td colSpan={5} className="py-3 px-4">
+                      Total GST Paid ({filteredPayments.length} Payment{filteredPayments.length === 1 ? '' : 's'})
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                      {formatCurrency(totals.gstPaid, currency)}
+                    </td>
+                    <td className="py-3 px-4" />
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Output GST Detail Table (Tax Invoices) */}
       {(detailTab === 'ALL' || detailTab === 'OUTPUT') && (
@@ -572,6 +846,176 @@ export function GstView({
           </div>
         </div>
       )}
+
+      {/* Record / Edit GST Payment Modal */}
+      <Modal
+        open={payModalOpen}
+        onClose={() => setPayModalOpen(false)}
+        title={
+          editingPayment
+            ? `Edit GST Payment — ${editingPayment.challanNo}`
+            : 'Record GST Payment'
+        }
+        subtitle="Track challan payments against a project's GST payable amount."
+      >
+        <form onSubmit={handleSavePayment} className="space-y-4">
+          {error && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+              {error}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Project / Work Order *
+            </label>
+            <select
+              value={payForm.projectKey}
+              onChange={(e) => {
+                const nextKey = e.target.value;
+                const nextRow = unfilteredSummary.rows.find((r) => r.key === nextKey);
+                setPayForm({
+                  ...payForm,
+                  projectKey: nextKey,
+                  amount:
+                    !editingPayment && nextRow && nextRow.gstBalanceDue > 0
+                      ? String(nextRow.gstBalanceDue)
+                      : payForm.amount,
+                });
+              }}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+            >
+              {projectOptions.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {modalProjectRow && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3">
+              <div>
+                <div className="text-[11px] text-slate-500">Net GST (Out − In)</div>
+                <div
+                  className={`text-sm font-mono tabular-nums font-medium mt-0.5 ${
+                    modalProjectRow.netGst < 0 ? 'text-emerald-700' : 'text-slate-900'
+                  }`}
+                >
+                  {formatCurrency(modalProjectRow.netGst, currency)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">Already Paid</div>
+                <div className="text-sm font-mono tabular-nums font-medium text-emerald-700 mt-0.5">
+                  {formatCurrency(modalProjectRow.gstPaid, currency)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">Remaining Payable</div>
+                <div
+                  className={`text-sm font-mono tabular-nums font-bold mt-0.5 ${
+                    modalProjectRow.gstBalanceDue > 0 ? 'text-red-700' : 'text-emerald-700'
+                  }`}
+                >
+                  {formatCurrency(modalProjectRow.gstBalanceDue, currency)}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Payment Date *
+              </label>
+              <input
+                type="date"
+                required
+                value={payForm.paymentDate}
+                onChange={(e) => setPayForm({ ...payForm, paymentDate: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Amount Paid *
+              </label>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                value={payForm.amount}
+                onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Payment Mode *
+              </label>
+              <select
+                value={payForm.paymentMode}
+                onChange={(e) =>
+                  setPayForm({ ...payForm, paymentMode: e.target.value as PaymentMode })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                {PAYMENT_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Challan / CPIN / UTR Ref No *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength}
+              value={payForm.challanNo}
+              onChange={(e) => setPayForm({ ...payForm, challanNo: e.target.value })}
+              placeholder="e.g., CPIN-26120001234567"
+              className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Remarks</label>
+            <textarea
+              rows={2}
+              maxLength={BLUEPRINT_LIMITS.GstPayment.remarks.maxLength}
+              value={payForm.remarks}
+              onChange={(e) => setPayForm({ ...payForm, remarks: e.target.value })}
+              placeholder="Optional period or filing note (e.g., GSTR-3B Nov 2026)"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setPayModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+            >
+              {saving ? 'Saving...' : editingPayment ? 'Save Changes' : 'Save Payment'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

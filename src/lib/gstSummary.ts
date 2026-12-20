@@ -1,10 +1,11 @@
 import { round2 } from './validation';
-import type { Invoice, VendorTransaction, WorkOrder } from '../types/domain';
+import type { GstPayment, Invoice, VendorTransaction, WorkOrder } from '../types/domain';
 
 export type GstInvoiceScope = 'ACTIVE' | 'ISSUED_PAID';
 
 export interface ProjectGstRow {
   key: string;
+  workOrderId: string;
   workOrderNo: string;
   projectTitle: string;
   clientName: string;
@@ -19,6 +20,9 @@ export interface ProjectGstRow {
   outputTotal: number;
   invoiceCount: number;
   netGst: number;
+  gstPaid: number;
+  gstBalanceDue: number;
+  paymentCount: number;
 }
 
 export interface GstSummaryTotals {
@@ -33,12 +37,16 @@ export interface GstSummaryTotals {
   outputTotal: number;
   invoiceCount: number;
   netGst: number;
+  gstPaid: number;
+  gstBalanceDue: number;
+  paymentCount: number;
 }
 
 export interface GstSummaryData {
   rows: ProjectGstRow[];
   outputInvoices: Invoice[];
   inputPurchases: VendorTransaction[];
+  gstPayments: GstPayment[];
   totals: GstSummaryTotals;
 }
 
@@ -53,11 +61,12 @@ export function buildGstSummary(params: {
   workOrders: WorkOrder[];
   invoices: Invoice[];
   vendorTransactions: VendorTransaction[];
+  gstPayments: GstPayment[];
   invoiceScope: GstInvoiceScope;
   projectFilter?: string;
   search?: string;
 }): GstSummaryData {
-  const { workOrders, invoices, vendorTransactions, invoiceScope } = params;
+  const { workOrders, invoices, vendorTransactions, gstPayments, invoiceScope } = params;
   const projectFilter = params.projectFilter ?? 'ALL';
   const q = (params.search ?? '').trim().toLowerCase();
 
@@ -110,6 +119,25 @@ export function buildGstSummary(params: {
     return true;
   });
 
+  const eligiblePayments = gstPayments.filter((p) => {
+    const pKey = getGstProjectKey(p.workOrderNo);
+    if (projectFilter !== 'ALL' && pKey !== projectFilter) return false;
+    if (q) {
+      const wo = woMap.get(p.workOrderNo.trim());
+      const haystack = [
+        p.workOrderNo,
+        wo?.title ?? '',
+        p.challanNo,
+        p.paymentMode,
+        p.remarks,
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!haystack.includes(q)) return false;
+    }
+    return true;
+  });
+
   const rowMap = new Map<string, ProjectGstRow>();
 
   const getOrCreateRow = (rawWoNo: string): ProjectGstRow => {
@@ -119,6 +147,7 @@ export function buildGstSummary(params: {
     const wo = key === UNALLOCATED_KEY ? undefined : woMap.get(key);
     const created: ProjectGstRow = {
       key,
+      workOrderId: wo?.id ?? '',
       workOrderNo: key === UNALLOCATED_KEY ? 'General / Unallocated' : key,
       projectTitle:
         key === UNALLOCATED_KEY
@@ -136,6 +165,9 @@ export function buildGstSummary(params: {
       outputTotal: 0,
       invoiceCount: 0,
       netGst: 0,
+      gstPaid: 0,
+      gstBalanceDue: 0,
+      paymentCount: 0,
     };
     rowMap.set(key, created);
     return created;
@@ -160,15 +192,26 @@ export function buildGstSummary(params: {
     row.invoiceCount += 1;
   });
 
+  eligiblePayments.forEach((p) => {
+    const row = getOrCreateRow(p.workOrderNo);
+    row.gstPaid = round2(row.gstPaid + p.amount);
+    row.paymentCount += 1;
+  });
+
   const rows = Array.from(rowMap.values())
-    .map((r) => ({
-      ...r,
-      netGst: round2(r.outputGst - r.inputGst),
-    }))
+    .map((r) => {
+      const netGst = round2(r.outputGst - r.inputGst);
+      const gstBalanceDue = round2(Math.max(0, Math.max(0, netGst) - r.gstPaid));
+      return {
+        ...r,
+        netGst,
+        gstBalanceDue,
+      };
+    })
     .sort((a, b) => {
       if (a.key === UNALLOCATED_KEY) return 1;
       if (b.key === UNALLOCATED_KEY) return -1;
-      return b.outputGst + b.inputGst - (a.outputGst + a.inputGst);
+      return b.gstBalanceDue - a.gstBalanceDue || b.outputGst + b.inputGst - (a.outputGst + a.inputGst);
     });
 
   const totals: GstSummaryTotals = {
@@ -183,12 +226,16 @@ export function buildGstSummary(params: {
     outputTotal: round2(rows.reduce((s, r) => s + r.outputTotal, 0)),
     invoiceCount: rows.reduce((s, r) => s + r.invoiceCount, 0),
     netGst: round2(rows.reduce((s, r) => s + r.netGst, 0)),
+    gstPaid: round2(rows.reduce((s, r) => s + r.gstPaid, 0)),
+    gstBalanceDue: round2(rows.reduce((s, r) => s + r.gstBalanceDue, 0)),
+    paymentCount: rows.reduce((s, r) => s + r.paymentCount, 0),
   };
 
   return {
     rows,
     outputInvoices: [...eligibleInvoices].sort((a, b) => b.invoiceDate.localeCompare(a.invoiceDate)),
     inputPurchases: [...eligiblePurchases].sort((a, b) => b.txDate.localeCompare(a.txDate)),
+    gstPayments: [...eligiblePayments].sort((a, b) => b.paymentDate.localeCompare(a.paymentDate)),
     totals,
   };
 }

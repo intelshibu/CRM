@@ -319,7 +319,7 @@ export function OverviewView({
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-5 flex items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="text-xs text-slate-500">Tax Invoices Billed</div>
+            <div className="text-xs text-slate-500">APDCL Invoices Billed</div>
             <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
               {formatCurrency(metrics.invoiceBilled, currency)}
             </div>
@@ -332,7 +332,7 @@ export function OverviewView({
             onClick={() => onNavigate('invoices')}
             className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline cursor-pointer whitespace-nowrap shrink-0"
           >
-            <span>Open Invoices</span>
+            <span>Open APDCL Invoices</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -549,7 +549,7 @@ export function OverviewView({
             onClick={() => onNavigate('invoices')}
             className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline cursor-pointer whitespace-nowrap shrink-0"
           >
-            <span>Open Invoices</span>
+            <span>Open APDCL Invoices</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
         </div>

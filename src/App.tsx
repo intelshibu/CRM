@@ -33,7 +33,7 @@ import type { VendorBalanceSummary } from './types/domain';
 const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = {
   overview: { title: 'Financial Tracking Overview', breadcrumb: 'Workspace / Financial Overview' },
   'work-orders': { title: 'Work Orders & P.O. Ledger', breadcrumb: 'Workspace / Work Orders & P.O.' },
-  invoices: { title: 'Project Tax Invoices', breadcrumb: 'Workspace / Invoices' },
+  invoices: { title: 'APDCL Invoices', breadcrumb: 'Workspace / APDCL Invoices' },
   'earnest-money': { title: 'Earnest Money Withdrawals', breadcrumb: 'Workspace / Earnest Money (EMD)' },
   'security-deposit': { title: 'SD Money', breadcrumb: 'Workspace / SD Money' },
   inventory: { title: 'Inventory Monitoring', breadcrumb: 'Workspace / Inventory Monitor' },
@@ -403,10 +403,12 @@ function DashboardShell() {
 
           {activeSection === 'gst' && (
             <GstView
+              uid={user.uid}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               invoices={ops.invoices}
               vendorTransactions={ops.vendorTransactions}
+              gstPayments={ops.gstPayments}
             />
           )}
 

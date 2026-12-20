@@ -788,7 +788,7 @@ export function exportInvoicesExcel(
 
   saveWorkbook(
     [
-      { name: 'Tax Invoices', rows: summaryRows },
+      { name: 'APDCL Invoices', rows: summaryRows },
       { name: 'Invoice Line Items', rows: itemRows },
     ],
     `tax-invoices-${todayIsoDate()}.xlsx`,
@@ -816,6 +816,8 @@ export function exportGstReportExcel(
       `Total Output GST (${currency})`,
       `Output Total (${currency})`,
       `Net GST Out - In (${currency})`,
+      `GST Paid (${currency})`,
+      `Balance Due (${currency})`,
     ],
     ...summary.rows.map((r) => [
       r.workOrderNo,
@@ -830,6 +832,8 @@ export function exportGstReportExcel(
       r.outputGst,
       r.outputTotal,
       r.netGst,
+      r.gstPaid,
+      r.gstBalanceDue,
     ]),
     [
       'TOTAL',
@@ -844,7 +848,28 @@ export function exportGstReportExcel(
       totals.outputGst,
       totals.outputTotal,
       totals.netGst,
+      totals.gstPaid,
+      totals.gstBalanceDue,
     ],
+  ];
+
+  const paymentRows: (string | number)[][] = [
+    [
+      'Payment Date',
+      'Challan / Ref No',
+      'Work Order No',
+      'Payment Mode',
+      `Amount Paid (${currency})`,
+      'Remarks',
+    ],
+    ...summary.gstPayments.map((p) => [
+      p.paymentDate,
+      p.challanNo,
+      p.workOrderNo || 'Unallocated',
+      p.paymentMode,
+      p.amount,
+      p.remarks,
+    ]),
   ];
 
   const outputRows: (string | number)[][] = [
@@ -902,6 +927,7 @@ export function exportGstReportExcel(
   saveWorkbook(
     [
       { name: 'Project GST Summary', rows: projectRows },
+      { name: 'GST Payments', rows: paymentRows },
       { name: 'Output GST Invoices', rows: outputRows },
       { name: 'Input GST Purchases', rows: inputRows },
     ],

@@ -160,6 +160,18 @@ export interface VendorBalanceSummary {
   transactionCount: number;
 }
 
+export interface GstPayment {
+  id: string;
+  ownerId: string;
+  workOrderId: string;
+  workOrderNo: string;
+  paymentDate: string;
+  amount: number;
+  paymentMode: PaymentMode;
+  challanNo: string;
+  remarks: string;
+}
+
 export interface ProjectExpense {
   id: string;
   ownerId: string;

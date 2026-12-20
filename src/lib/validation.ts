@@ -59,6 +59,12 @@ export const BLUEPRINT_LIMITS = {
     paymentMode: { minLength: 1, maxLength: 32 },
     description: { minLength: 0, maxLength: 300 },
   },
+  GstPayment: {
+    workOrderNo: { minLength: 0, maxLength: 64 },
+    paymentModes: ['Bank Transfer', 'UPI', 'Cash', 'Cheque'] as const,
+    challanNo: { minLength: 1, maxLength: 64 },
+    remarks: { minLength: 0, maxLength: 300 },
+  },
   SecurityDeposit: {
     workOrderNo: { minLength: 0, maxLength: 64 },
     poNumber: { minLength: 0, maxLength: 64 },

@@ -44,6 +44,7 @@ import type {
   EarnestMoney,
   EarnestMoneyStatus,
   FirmDocument,
+  GstPayment,
   InventoryItem,
   Invoice,
   InvoiceItem,
@@ -83,6 +84,7 @@ export interface OperationsState {
   labourPayments: LabourPayment[];
   vendors: Vendor[];
   vendorTransactions: VendorTransaction[];
+  gstPayments: GstPayment[];
   projectExpenses: ProjectExpense[];
   loans: Loan[];
   firmDocuments: FirmDocument[];
@@ -99,6 +101,7 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
   const [labourPayments, setLabourPayments] = useState<LabourPayment[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [vendorTransactions, setVendorTransactions] = useState<VendorTransaction[]>([]);
+  const [gstPayments, setGstPayments] = useState<GstPayment[]>([]);
   const [projectExpenses, setProjectExpenses] = useState<ProjectExpense[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
   const [firmDocuments, setFirmDocuments] = useState<FirmDocument[]>([]);
@@ -116,6 +119,7 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
       setLabourPayments([]);
       setVendors([]);
       setVendorTransactions([]);
+      setGstPayments([]);
       setProjectExpenses([]);
       setLoans([]);
       setFirmDocuments([]);
@@ -368,6 +372,18 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
       remarks: String(d.remarks ?? ''),
     }));
 
+    subscribeList<GstPayment>('gstPayments', setGstPayments, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      workOrderId: String(d.workOrderId ?? ''),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      paymentDate: String(d.paymentDate ?? ''),
+      amount: Number(d.amount ?? 0),
+      paymentMode: (d.paymentMode as PaymentMode) ?? 'Bank Transfer',
+      challanNo: String(d.challanNo ?? ''),
+      remarks: String(d.remarks ?? ''),
+    }));
+
     subscribeList<Loan>('loans', setLoans, (id, d) => {
       const loanAmount = Number(d.loanAmount ?? 0);
       const legacyPaidAmount = Number(d.paidAmount ?? 0);
@@ -505,6 +521,7 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
     'labourPayments',
     'vendors',
     'vendorTransactions',
+    'gstPayments',
     'projectExpenses',
     'loans',
     'firmDocuments',
@@ -523,6 +540,7 @@ export function useOperationsData(authReady: boolean, uid: string | undefined): 
     labourPayments,
     vendors,
     vendorTransactions,
+    gstPayments,
     projectExpenses,
     loans,
     firmDocuments,
@@ -1375,6 +1393,72 @@ export async function deleteProjectExpense(id: string): Promise<void> {
   const path = `projectExpenses/${id}`;
   try {
     await deleteDoc(doc(db, 'projectExpenses', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// GST Payment Operations
+// -----------------------------------------------------------------------------
+export async function createGstPayment(
+  uid: string,
+  input: Omit<GstPayment, 'id' | 'ownerId'>,
+): Promise<string> {
+  const id = makeId('gstp');
+  const path = `gstPayments/${id}`;
+  if (!isValidDateStr(input.paymentDate)) {
+    throw new Error('Payment Date must use YYYY-MM-DD format.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  try {
+    await setDoc(doc(db, 'gstPayments', id), {
+      ownerId: uid,
+      workOrderId: input.workOrderId,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.GstPayment.workOrderNo.maxLength),
+      paymentDate: input.paymentDate,
+      amount,
+      paymentMode: input.paymentMode,
+      challanNo: clampString(input.challanNo, BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateGstPayment(
+  id: string,
+  input: Omit<GstPayment, 'id' | 'ownerId'>,
+): Promise<void> {
+  const path = `gstPayments/${id}`;
+  if (!isValidDateStr(input.paymentDate)) {
+    throw new Error('Payment Date must use YYYY-MM-DD format.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  try {
+    await updateDoc(doc(db, 'gstPayments', id), {
+      workOrderId: input.workOrderId,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.GstPayment.workOrderNo.maxLength),
+      paymentDate: input.paymentDate,
+      amount,
+      paymentMode: input.paymentMode,
+      challanNo: clampString(input.challanNo, BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteGstPayment(id: string): Promise<void> {
+  const path = `gstPayments/${id}`;
+  try {
+    await deleteDoc(doc(db, 'gstPayments', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

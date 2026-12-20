@@ -326,6 +326,26 @@ service cloud.firestore {
         && data.remarks is string && data.remarks.size() <= 300;
     }
 
+    function isValidGstPayment(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderId', 'workOrderNo', 'paymentDate', 'amount',
+          'paymentMode', 'challanNo', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderId', 'workOrderNo', 'paymentDate', 'amount',
+          'paymentMode', 'challanNo', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidOptionalId(data.workOrderId)
+        && data.workOrderNo is string && data.workOrderNo.size() <= 64
+        && isValidDateString(data.paymentDate)
+        && isPosNumber(data.amount)
+        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque']
+        && data.challanNo is string && data.challanNo.size() >= 1 && data.challanNo.size() <= 64
+        && data.remarks is string && data.remarks.size() <= 300;
+    }
+
     function isValidLoanRepaymentEntry(entry) {
       return entry is map
         && entry.keys().hasAll(['amount', 'paidDate', 'paymentMode'])
@@ -734,6 +754,26 @@ service cloud.firestore {
           'paidTo', 'amount', 'paymentMode', 'voucherNo', 'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(expenseId) && isOwner(existing().ownerId);
+    }
+
+    match /gstPayments/{paymentId} {
+      allow get: if isValidId(paymentId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(paymentId)
+        && isValidGstPayment(incoming())
+        && isValidCreateTimestamps(incoming())
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
+      allow update: if isVerifiedUser() && isValidId(paymentId)
+        && isOwner(existing().ownerId)
+        && isValidGstPayment(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'workOrderId', 'workOrderNo', 'paymentDate', 'amount',
+          'paymentMode', 'challanNo', 'remarks', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(paymentId) && isOwner(existing().ownerId);
     }
 
     match /loans/{loanId} {

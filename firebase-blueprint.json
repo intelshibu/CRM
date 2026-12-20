@@ -1288,6 +1288,73 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "GstPayment": {
+      "title": "GstPayment",
+      "description": "Project-wise GST tax payment record tracking amount paid, challan/reference number, payment date, mode, and remarks.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "paymentDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque"]
+        },
+        "challanNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderId",
+        "workOrderNo",
+        "paymentDate",
+        "amount",
+        "paymentMode",
+        "challanNo",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1330,6 +1397,10 @@
     "/projectExpenses/{expenseId}": {
       "schema": { "$ref": "#/entities/ProjectExpense" },
       "description": "Project operational expense records owned by the authenticated user."
+    },
+    "/gstPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/GstPayment" },
+      "description": "Project-wise GST payable settlement records owned by the authenticated user."
     },
     "/loans/{loanId}": {
       "schema": { "$ref": "#/entities/Loan" },
