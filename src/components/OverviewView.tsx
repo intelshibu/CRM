@@ -4,7 +4,7 @@ import { formatCurrency, formatDisplayDate, formatNumber } from '../lib/format';
 import { seedSampleOperationsData } from '../lib/firestoreService';
 import { exportExecutiveFinancialExcel } from '../lib/excelExport';
 import { exportExecutiveFinancialPdf } from '../lib/pdfExport';
-import { CostAnalysisPieChart } from './CostAnalysisPieChart';
+import { CostAnalysisBarChart } from './CostAnalysisBarChart';
 import type {
   CurrencyCode,
   EarnestMoney,
@@ -379,8 +379,8 @@ export function OverviewView({
         </div>
       </section>
 
-      {/* Cost Analysis Pie Chart */}
-      <CostAnalysisPieChart
+      {/* Cost Analysis Bar Chart */}
+      <CostAnalysisBarChart
         currency={currency}
         workOrders={workOrders}
         earnestMoney={earnestMoney}

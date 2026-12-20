@@ -10,7 +10,7 @@ import type {
   WorkOrder,
 } from '../types/domain';
 
-interface PieSlice {
+interface BarDatum {
   id: string;
   label: string;
   value: number;
@@ -20,7 +20,7 @@ interface PieSlice {
 
 type AnalysisMode = 'overall' | 'expenses';
 
-interface CostAnalysisPieChartProps {
+interface CostAnalysisBarChartProps {
   currency: CurrencyCode;
   workOrders: WorkOrder[];
   earnestMoney: EarnestMoney[];
@@ -41,48 +41,28 @@ const EXPENSE_PALETTE = [
   '#db2777', // pink-600
 ];
 
-function polarToCartesian(cx: number, cy: number, r: number, angleRad: number) {
-  return {
-    x: cx + r * Math.cos(angleRad),
-    y: cy + r * Math.sin(angleRad),
-  };
+function formatCompactAxis(value: number, currency: CurrencyCode): string {
+  if (!Number.isFinite(value) || value === 0) return '0';
+  try {
+    return new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', {
+      style: 'currency',
+      currency,
+      notation: 'compact',
+      maximumFractionDigits: 1,
+    }).format(value);
+  } catch {
+    if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+    if (value >= 1_000) return `${(value / 1_000).toFixed(0)}k`;
+    return String(Math.round(value));
+  }
 }
 
-function buildDonutArcPath(
-  cx: number,
-  cy: number,
-  innerR: number,
-  outerR: number,
-  startAngle: number,
-  endAngle: number,
-): string {
-  const outerStart = polarToCartesian(cx, cy, outerR, startAngle);
-  const outerEnd = polarToCartesian(cx, cy, outerR, endAngle);
-  const innerEnd = polarToCartesian(cx, cy, innerR, endAngle);
-  const innerStart = polarToCartesian(cx, cy, innerR, startAngle);
-  const largeArc = endAngle - startAngle > Math.PI ? 1 : 0;
-
-  return [
-    `M ${outerStart.x.toFixed(3)} ${outerStart.y.toFixed(3)}`,
-    `A ${outerR} ${outerR} 0 ${largeArc} 1 ${outerEnd.x.toFixed(3)} ${outerEnd.y.toFixed(3)}`,
-    `L ${innerEnd.x.toFixed(3)} ${innerEnd.y.toFixed(3)}`,
-    `A ${innerR} ${innerR} 0 ${largeArc} 0 ${innerStart.x.toFixed(3)} ${innerStart.y.toFixed(3)}`,
-    'Z',
-  ].join(' ');
+function truncateAxisLabel(label: string, maxLen: number): string {
+  if (label.length <= maxLen) return label;
+  return `${label.slice(0, maxLen - 1)}…`;
 }
 
-function buildFullRingPath(cx: number, cy: number, innerR: number, outerR: number): string {
-  return [
-    `M ${cx - outerR} ${cy}`,
-    `a ${outerR} ${outerR} 0 1 0 ${outerR * 2} 0`,
-    `a ${outerR} ${outerR} 0 1 0 -${outerR * 2} 0`,
-    `M ${cx - innerR} ${cy}`,
-    `a ${innerR} ${innerR} 0 1 1 ${innerR * 2} 0`,
-    `a ${innerR} ${innerR} 0 1 1 -${innerR * 2} 0`,
-  ].join(' ');
-}
-
-export function CostAnalysisPieChart({
+export function CostAnalysisBarChart({
   currency,
   workOrders,
   earnestMoney,
@@ -90,13 +70,13 @@ export function CostAnalysisPieChart({
   labourPayments,
   projectExpenses,
   inventoryItems,
-}: CostAnalysisPieChartProps) {
+}: CostAnalysisBarChartProps) {
   const [mode, setMode] = useState<AnalysisMode>('overall');
   const [selectedWoId, setSelectedWoId] = useState<string>('ALL');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const selectedWo = useMemo(
-    () => (selectedWoId === 'ALL' ? null : workOrders.find((w) => w.id === selectedWoId) ?? null),
+    () => (selectedWoId === 'ALL' ? null : (workOrders.find((w) => w.id === selectedWoId) ?? null)),
     [selectedWoId, workOrders],
   );
 
@@ -107,7 +87,10 @@ export function CostAnalysisPieChart({
         labourPaid: labourPayments.reduce((s, l) => s + l.netPaid, 0),
         labourCount: labourPayments.length,
         expenses: projectExpenses,
-        emdHeld: earnestMoney.reduce((s, e) => s + Math.max(0, e.depositedAmount - e.withdrawnAmount), 0),
+        emdHeld: earnestMoney.reduce(
+          (s, e) => s + Math.max(0, e.depositedAmount - e.withdrawnAmount),
+          0,
+        ),
         emdCount: earnestMoney.length,
         sdHeld: securityDeposits
           .filter((sd) => sd.status === 'Held')
@@ -133,16 +116,27 @@ export function CostAnalysisPieChart({
       labourPaid: scopedLabour.reduce((s, l) => s + l.netPaid, 0),
       labourCount: scopedLabour.length,
       expenses: scopedExpenses,
-      emdHeld: scopedEmd.reduce((s, e) => s + Math.max(0, e.depositedAmount - e.withdrawnAmount), 0),
+      emdHeld: scopedEmd.reduce(
+        (s, e) => s + Math.max(0, e.depositedAmount - e.withdrawnAmount),
+        0,
+      ),
       emdCount: scopedEmd.length,
       sdHeld: scopedSd.reduce((s, sd) => s + sd.securityAmount, 0),
       sdCount: scopedSd.length,
       stockValue: scopedStock.reduce((s, i) => s + i.quantity * i.unitCost, 0),
       stockCount: scopedStock.length,
     };
-  }, [selectedWo, workOrders, labourPayments, projectExpenses, earnestMoney, securityDeposits, inventoryItems]);
+  }, [
+    selectedWo,
+    workOrders,
+    labourPayments,
+    projectExpenses,
+    earnestMoney,
+    securityDeposits,
+    inventoryItems,
+  ]);
 
-  const slices = useMemo<PieSlice[]>(() => {
+  const bars = useMemo<BarDatum[]>(() => {
     if (mode === 'expenses') {
       const byCategory = new Map<string, { total: number; count: number }>();
       for (const exp of scopedData.expenses) {
@@ -163,7 +157,7 @@ export function CostAnalysisPieChart({
     }
 
     const expTotal = scopedData.expenses.reduce((s, e) => s + e.amount, 0);
-    const raw: PieSlice[] = [
+    const raw: BarDatum[] = [
       {
         id: 'labour',
         label: 'Labour Paid',
@@ -180,14 +174,14 @@ export function CostAnalysisPieChart({
       },
       {
         id: 'stock',
-        label: 'Site Inventory Stock',
+        label: 'Site Inventory',
         value: scopedData.stockValue,
         color: '#475569',
         detail: `${scopedData.stockCount} ${scopedData.stockCount === 1 ? 'SKU' : 'SKUs'}`,
       },
       {
         id: 'sd',
-        label: 'Security Money Held',
+        label: 'SD Money Held',
         value: scopedData.sdHeld,
         color: '#059669',
         detail: `${scopedData.sdCount} held`,
@@ -200,10 +194,11 @@ export function CostAnalysisPieChart({
         detail: `${scopedData.emdCount} ${scopedData.emdCount === 1 ? 'entry' : 'entries'}`,
       },
     ];
-    return raw.filter((s) => s.value > 0).sort((a, b) => b.value - a.value);
+    return raw.filter((b) => b.value > 0).sort((a, b) => b.value - a.value);
   }, [mode, scopedData]);
 
-  const totalValue = useMemo(() => slices.reduce((s, sl) => s + sl.value, 0), [slices]);
+  const totalValue = useMemo(() => bars.reduce((s, b) => s + b.value, 0), [bars]);
+  const maxValue = useMemo(() => bars.reduce((m, b) => Math.max(m, b.value), 0), [bars]);
 
   const directOutflowTotal = useMemo(
     () => scopedData.labourPaid + scopedData.expenses.reduce((s, e) => s + e.amount, 0),
@@ -213,33 +208,57 @@ export function CostAnalysisPieChart({
   const costToContractPct =
     scopedData.contractValue > 0 ? (totalValue / scopedData.contractValue) * 100 : null;
 
-  const activeSlice = useMemo(
-    () => (hoveredId ? slices.find((s) => s.id === hoveredId) ?? null : null),
-    [hoveredId, slices],
+  const activeBar = useMemo(
+    () => (hoveredId ? (bars.find((b) => b.id === hoveredId) ?? null) : null),
+    [hoveredId, bars],
   );
 
-  const geometry = useMemo(() => {
-    if (totalValue <= 0) return [];
-    let angle = -Math.PI / 2;
-    return slices.map((slice) => {
-      const sweep = (slice.value / totalValue) * Math.PI * 2;
-      const startAngle = angle;
-      const endAngle = angle + sweep;
-      angle = endAngle;
+  // SVG chart layout geometry
+  const svgW = 600;
+  const svgH = 270;
+  const padLeft = 68;
+  const padRight = 20;
+  const padTop = 30;
+  const padBottom = 50;
+  const plotW = svgW - padLeft - padRight;
+  const plotH = svgH - padTop - padBottom;
+  const tickCount = 4;
+  const axisMax = maxValue > 0 ? maxValue * 1.12 : 1;
+
+  const yTicks = useMemo(
+    () =>
+      Array.from({ length: tickCount + 1 }, (_, i) => {
+        const ratio = i / tickCount;
+        const val = axisMax * ratio;
+        const y = padTop + plotH - plotH * ratio;
+        return { val, y };
+      }),
+    [axisMax, plotH],
+  );
+
+  const barGeometry = useMemo(() => {
+    if (bars.length === 0) return [];
+    const slotW = plotW / bars.length;
+    const barW = Math.min(64, Math.max(22, slotW * 0.56));
+    const maxChars = bars.length <= 3 ? 16 : bars.length <= 5 ? 13 : 10;
+    return bars.map((bar, idx) => {
+      const centerX = padLeft + slotW * idx + slotW / 2;
+      const x = centerX - barW / 2;
+      const h = Math.max(3, (bar.value / axisMax) * plotH);
+      const y = padTop + plotH - h;
+      const pct = totalValue > 0 ? (bar.value / totalValue) * 100 : 0;
       return {
-        slice,
-        startAngle,
-        endAngle,
-        pct: (slice.value / totalValue) * 100,
+        bar,
+        centerX,
+        x,
+        y,
+        w: barW,
+        h,
+        pct,
+        axisLabel: truncateAxisLabel(bar.label, maxChars),
       };
     });
-  }, [slices, totalValue]);
-
-  const cx = 120;
-  const cy = 120;
-  const innerR = 58;
-  const baseOuterR = 96;
-  const hoverOuterR = 104;
+  }, [bars, axisMax, plotW, plotH, totalValue]);
 
   return (
     <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -248,7 +267,7 @@ export function CostAnalysisPieChart({
           <h2 className="text-base font-semibold text-slate-900">Cost Analysis</h2>
           <p className="text-xs text-slate-500 mt-0.5">
             {mode === 'overall'
-              ? 'Distribution of direct project costs, site inventory, and deposits held'
+              ? 'Comparison of direct project costs, site inventory, and deposits held'
               : 'Breakdown of logged project expenses by category'}
           </p>
         </div>
@@ -314,135 +333,186 @@ export function CostAnalysisPieChart({
           </p>
         </div>
       ) : (
-        <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-          {/* Interactive Donut / Pie Chart */}
-          <div className="lg:col-span-5 flex flex-col items-center justify-center">
-            <div className="relative w-[240px] h-[240px]">
-              <svg
-                viewBox="0 0 240 240"
-                className="w-full h-full overflow-visible"
-                role="img"
-                aria-label={mode === 'overall' ? 'Cost mix pie chart' : 'Expense categories pie chart'}
-              >
-                {geometry.length === 1 ? (
-                  <path
-                    d={buildFullRingPath(
-                      cx,
-                      cy,
-                      innerR,
-                      hoveredId === geometry[0].slice.id ? hoverOuterR : baseOuterR,
-                    )}
-                    fill={geometry[0].slice.color}
-                    fillRule="evenodd"
-                    className="transition-all duration-150 cursor-pointer"
-                    onMouseEnter={() => setHoveredId(geometry[0].slice.id)}
-                    onMouseLeave={() => setHoveredId(null)}
-                  />
-                ) : (
-                  geometry.map(({ slice, startAngle, endAngle }) => {
-                    const isHovered = hoveredId === slice.id;
-                    const dimmed = hoveredId !== null && !isHovered;
-                    return (
-                      <path
-                        key={slice.id}
-                        d={buildDonutArcPath(
-                          cx,
-                          cy,
-                          innerR,
-                          isHovered ? hoverOuterR : baseOuterR,
-                          startAngle,
-                          endAngle,
-                        )}
-                        fill={slice.color}
-                        stroke="#ffffff"
-                        strokeWidth={2}
-                        style={{ opacity: dimmed ? 0.45 : 1 }}
-                        className="transition-all duration-150 cursor-pointer"
-                        onMouseEnter={() => setHoveredId(slice.id)}
-                        onMouseLeave={() => setHoveredId(null)}
-                      />
-                    );
-                  })
-                )}
-              </svg>
+        <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Interactive Bar Chart */}
+          <div className="lg:col-span-7 space-y-3">
+            <div className="rounded-md border border-slate-100 bg-slate-50/50 px-4 py-2.5 flex items-center justify-between gap-4 min-h-[44px]">
+              {activeBar ? (
+                <>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-xs shrink-0"
+                      style={{ backgroundColor: activeBar.color }}
+                    />
+                    <span className="text-xs font-semibold text-slate-900 truncate">
+                      {activeBar.label}
+                    </span>
+                    <span className="text-[11px] text-slate-500 whitespace-nowrap">
+                      ({activeBar.detail})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums text-xs">
+                    <span className="font-bold text-slate-900">
+                      {formatCurrency(activeBar.value, currency)}
+                    </span>
+                    <span className="text-blue-700 font-semibold">
+                      {((activeBar.value / totalValue) * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span className="text-xs font-medium text-slate-500">
+                    {mode === 'overall' ? 'Total Analyzed' : 'Total Expenses'} ({bars.length}{' '}
+                    {bars.length === 1 ? 'category' : 'categories'})
+                  </span>
+                  <span className="text-xs font-bold font-mono tabular-nums text-slate-900">
+                    {formatCurrency(totalValue, currency)}
+                  </span>
+                </>
+              )}
+            </div>
 
-              {/* Center Readout */}
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-                {activeSlice ? (
-                  <>
-                    <span className="text-[11px] font-medium text-slate-500 leading-tight line-clamp-2">
-                      {activeSlice.label}
-                    </span>
-                    <span className="mt-1 text-sm font-bold font-mono tabular-nums text-slate-900 leading-tight">
-                      {formatCurrency(activeSlice.value, currency)}
-                    </span>
-                    <span className="mt-0.5 text-xs font-semibold font-mono tabular-nums text-blue-700">
-                      {((activeSlice.value / totalValue) * 100).toFixed(1)}%
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="text-[11px] font-medium text-slate-500">
-                      {mode === 'overall' ? 'Total Analyzed' : 'Total Expenses'}
-                    </span>
-                    <span className="mt-1 text-sm font-bold font-mono tabular-nums text-slate-900 leading-tight">
-                      {formatCurrency(totalValue, currency)}
-                    </span>
-                    <span className="mt-0.5 text-[11px] text-slate-500 font-mono tabular-nums">
-                      {slices.length} {slices.length === 1 ? 'category' : 'categories'}
-                    </span>
-                  </>
-                )}
-              </div>
+            <div className="w-full overflow-x-auto">
+              <svg
+                viewBox={`0 0 ${svgW} ${svgH}`}
+                className="w-full min-w-[420px] h-auto"
+                role="img"
+                aria-label={mode === 'overall' ? 'Cost mix bar chart' : 'Expense categories bar chart'}
+              >
+                {/* Horizontal gridlines and Y-axis ticks */}
+                {yTicks.map((tick, i) => (
+                  <g key={i}>
+                    <line
+                      x1={padLeft}
+                      y1={tick.y}
+                      x2={svgW - padRight}
+                      y2={tick.y}
+                      stroke={i === 0 ? '#cbd5e1' : '#e2e8f0'}
+                      strokeWidth={i === 0 ? 1.2 : 1}
+                      strokeDasharray={i === 0 ? undefined : '4 4'}
+                    />
+                    <text
+                      x={padLeft - 8}
+                      y={tick.y + 4}
+                      textAnchor="end"
+                      fill="#64748b"
+                      fontSize="10.5"
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      {formatCompactAxis(tick.val, currency)}
+                    </text>
+                  </g>
+                ))}
+
+                {/* Bars */}
+                {barGeometry.map(({ bar, centerX, x, y, w, h, pct, axisLabel }) => {
+                  const isHovered = hoveredId === bar.id;
+                  const dimmed = hoveredId !== null && !isHovered;
+                  return (
+                    <g
+                      key={bar.id}
+                      className="cursor-pointer"
+                      onMouseEnter={() => setHoveredId(bar.id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                    >
+                      {/* Hover column hit target */}
+                      <rect
+                        x={centerX - w / 2 - 8}
+                        y={padTop}
+                        width={w + 16}
+                        height={plotH}
+                        fill="transparent"
+                      />
+                      <rect
+                        x={x}
+                        y={y}
+                        width={w}
+                        height={h}
+                        rx={4}
+                        ry={4}
+                        fill={bar.color}
+                        opacity={dimmed ? 0.35 : 1}
+                        className="transition-opacity duration-150"
+                      />
+                      {/* Value label above bar */}
+                      <text
+                        x={centerX}
+                        y={Math.max(14, y - 6)}
+                        textAnchor="middle"
+                        fill={isHovered ? '#0f172a' : '#475569'}
+                        fontSize="10"
+                        fontWeight={isHovered ? 700 : 600}
+                        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                        opacity={dimmed ? 0.45 : 1}
+                      >
+                        {formatCompactAxis(bar.value, currency)}
+                      </text>
+                      {/* X-axis category label */}
+                      <text
+                        x={centerX}
+                        y={padTop + plotH + 17}
+                        textAnchor="middle"
+                        fill={isHovered ? '#0f172a' : '#475569'}
+                        fontSize="10.5"
+                        fontWeight={isHovered ? 600 : 500}
+                      >
+                        {axisLabel}
+                      </text>
+                      <text
+                        x={centerX}
+                        y={padTop + plotH + 31}
+                        textAnchor="middle"
+                        fill="#64748b"
+                        fontSize="9.5"
+                        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      >
+                        {pct.toFixed(1)}%
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
             </div>
           </div>
 
           {/* Interactive Breakdown Legend & Summary */}
-          <div className="lg:col-span-7 space-y-4">
-            <div className="space-y-2.5">
-              {geometry.map(({ slice, pct }) => {
-                const isHovered = hoveredId === slice.id;
+          <div className="lg:col-span-5 space-y-4">
+            <div className="space-y-2">
+              {barGeometry.map(({ bar, pct }) => {
+                const isHovered = hoveredId === bar.id;
                 return (
                   <div
-                    key={slice.id}
-                    onMouseEnter={() => setHoveredId(slice.id)}
+                    key={bar.id}
+                    onMouseEnter={() => setHoveredId(bar.id)}
                     onMouseLeave={() => setHoveredId(null)}
-                    className={`rounded-md border px-3.5 py-2.5 transition-colors cursor-default ${
+                    className={`rounded-md border px-3 py-2 transition-colors cursor-default ${
                       isHovered
                         ? 'border-slate-300 bg-slate-50'
                         : 'border-slate-100 bg-white hover:bg-slate-50/70'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
                         <span
-                          className="w-3 h-3 rounded-xs shrink-0"
-                          style={{ backgroundColor: slice.color }}
+                          className="w-2.5 h-2.5 rounded-xs shrink-0"
+                          style={{ backgroundColor: bar.color }}
                         />
                         <div className="min-w-0">
                           <div className="text-xs font-semibold text-slate-900 truncate">
-                            {slice.label}
+                            {bar.label}
                           </div>
-                          <div className="text-[11px] text-slate-500">{slice.detail}</div>
+                          <div className="text-[11px] text-slate-500">{bar.detail}</div>
                         </div>
                       </div>
                       <div className="text-right shrink-0">
                         <div className="text-xs font-bold font-mono tabular-nums text-slate-900">
-                          {formatCurrency(slice.value, currency)}
+                          {formatCurrency(bar.value, currency)}
                         </div>
                         <div className="text-[11px] font-mono tabular-nums text-slate-500">
                           {pct.toFixed(1)}%
                         </div>
                       </div>
-                    </div>
-                    <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-200"
-                        style={{
-                          width: `${Math.max(2, pct)}%`,
-                          backgroundColor: slice.color,
-                        }}
-                      />
                     </div>
                   </div>
                 );
@@ -450,7 +520,7 @@ export function CostAnalysisPieChart({
             </div>
 
             {/* Key Ratio Strip */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-200">
+            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3 gap-3 pt-3 border-t border-slate-200">
               <div>
                 <div className="text-[11px] text-slate-500">Contract Value</div>
                 <div className="text-xs font-bold font-mono tabular-nums text-slate-900 mt-0.5">
@@ -458,14 +528,14 @@ export function CostAnalysisPieChart({
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-slate-500">Direct Outflow (Labour + Exp.)</div>
+                <div className="text-[11px] text-slate-500">Direct Outflow</div>
                 <div className="text-xs font-bold font-mono tabular-nums text-slate-900 mt-0.5">
                   {formatCurrency(directOutflowTotal, currency)}
                 </div>
               </div>
               <div>
                 <div className="text-[11px] text-slate-500">
-                  {mode === 'overall' ? 'Analyzed % of Contract' : 'Expenses % of Contract'}
+                  {mode === 'overall' ? 'Analyzed %' : 'Expenses %'}
                 </div>
                 <div className="text-xs font-bold font-mono tabular-nums text-blue-700 mt-0.5">
                   {costToContractPct !== null ? `${costToContractPct.toFixed(1)}%` : '—'}
