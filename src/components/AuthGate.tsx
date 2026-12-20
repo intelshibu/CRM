@@ -272,7 +272,7 @@ export function AuthGate() {
                         : 'Dashboard Login'}
                   </h2>
                   <p className="text-xs text-slate-400">
-                    {IS_MARIADB_MODE ? 'MariaDB VPS Workspace' : 'Shiv Enterprise ERP Workspace'}
+                    Shiv Enterprise ERP Workspace
                   </p>
                 </div>
               </div>
@@ -492,18 +492,18 @@ export function AuthGate() {
               </form>
             )}
 
-            <p className="text-xs text-slate-400 text-center">
-              {IS_MARIADB_MODE
-                ? 'Authenticated against your local MariaDB database on this VPS.'
-                : 'Authorized account authentication required for cloud ledger sync.'}
-            </p>
+            {!IS_MARIADB_MODE && (
+              <p className="text-xs text-slate-400 text-center">
+                Authorized account authentication required for cloud ledger sync.
+              </p>
+            )}
           </section>
         </div>
       </main>
 
       <footer className="relative z-10 px-6 py-4 border-t border-slate-200 bg-white/95 backdrop-blur-[2px] text-xs text-slate-500 flex items-center justify-between">
         <span>Shiv Enterprise ERP — Financial & Operations Suite</span>
-        <span>{IS_MARIADB_MODE ? 'MariaDB VPS Sync' : 'Cloud Sync Enabled'}</span>
+        {!IS_MARIADB_MODE && <span>Cloud Sync Enabled</span>}
       </footer>
     </div>
   );

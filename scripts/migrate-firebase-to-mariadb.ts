@@ -219,11 +219,11 @@ async function main() {
   try {
     await conn.beginTransaction();
 
-    // Upsert user account with the exact same Firebase email & password hash
+    // Insert user on first migration, but preserve any VPS password changes on subsequent syncs
     await conn.query(
       `INSERT INTO users (id, email, password_hash, email_verified)
        VALUES (?, ?, ?, 1)
-       ON DUPLICATE KEY UPDATE email = VALUES(email), password_hash = VALUES(password_hash), email_verified = 1`,
+       ON DUPLICATE KEY UPDATE email = VALUES(email), email_verified = 1`,
       [uid, normalizedEmail, hashPassword(password)],
     );
 
