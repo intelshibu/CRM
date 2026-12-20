@@ -281,7 +281,7 @@ export function OverviewView({
 
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>EMD & Security Money Deposit Held</span>
+            <span>EMD & SD Money Held</span>
             <span className="font-mono tabular-nums">
               {earnestMoney.length + securityDeposits.length} Entries
             </span>

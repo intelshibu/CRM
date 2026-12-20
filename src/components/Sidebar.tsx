@@ -51,7 +51,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }
   { id: 'work-orders', label: 'Work Orders & P.O.', icon: ClipboardList },
   { id: 'invoices', label: 'Invoices', icon: FileText },
   { id: 'earnest-money', label: 'Earnest Money (EMD)', icon: Landmark },
-  { id: 'security-deposit', label: 'Security Money Deposit', icon: ShieldCheck },
+  { id: 'security-deposit', label: 'SD Money', icon: ShieldCheck },
   { id: 'inventory', label: 'Inventory Monitor', icon: Package },
   { id: 'labour', label: 'Labour Payments', icon: HardHat },
   { id: 'vendors', label: 'Vendor Ledger', icon: Users },

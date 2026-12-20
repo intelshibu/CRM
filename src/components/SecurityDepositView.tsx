@@ -213,7 +213,7 @@ export function SecurityDepositView({
       selectedPo?.poNumber ?? (editingEntry && !form.poKey ? '' : editingEntry?.poNumber ?? '');
     if (!wo && !selectedPo) {
       setFormError(
-        'Select at least one Work Order or Purchase Order (P.O.) to link this Security Money Deposit.',
+        'Select at least one Work Order or Purchase Order (P.O.) to link this SD Money entry.',
       );
       return;
     }
@@ -249,7 +249,7 @@ export function SecurityDepositView({
       setModalOpen(false);
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : 'Failed to save Security Money Deposit record.',
+        err instanceof Error ? err.message : 'Failed to save SD Money record.',
       );
     } finally {
       setSaving(false);
@@ -311,7 +311,7 @@ export function SecurityDepositView({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            aria-label="Filter Security Money Deposit status"
+            aria-label="Filter SD Money status"
             className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Statuses</option>
@@ -349,7 +349,7 @@ export function SecurityDepositView({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Record Security Money Deposit</span>
+            <span>Record SD Money</span>
           </button>
         </div>
       </div>
@@ -376,8 +376,8 @@ export function SecurityDepositView({
                 <tr>
                   <td colSpan={9} className="py-12 px-4 text-center text-slate-500">
                     {workOrders.length === 0 && purchaseOrders.length === 0
-                      ? 'Create a Work Order or P.O. first, then record a Security Money Deposit.'
-                      : 'No Security Money Deposit entries match the current filter.'}
+                      ? 'Create a Work Order or P.O. first, then record SD Money.'
+                      : 'No SD Money entries match the current filter.'}
                   </td>
                 </tr>
               ) : (
@@ -453,7 +453,7 @@ export function SecurityDepositView({
                                 type="button"
                                 onClick={() => openEditModal(entry)}
                                 className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
-                                title="Edit Security Money Deposit"
+                                title="Edit SD Money"
                               >
                                 <Pencil className="w-3.5 h-3.5" />
                               </button>
@@ -463,7 +463,7 @@ export function SecurityDepositView({
                             type="button"
                             onClick={() => deleteSecurityDeposit(entry.id)}
                             className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                            title="Delete Security Money Deposit"
+                            title="Delete SD Money"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -478,14 +478,14 @@ export function SecurityDepositView({
         </div>
       </div>
 
-      {/* Create / Edit Security Money Deposit Modal */}
+      {/* Create / Edit SD Money Modal */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={
           editingEntry
-            ? `Edit Security Money Deposit — ${editingEntry.workOrderNo || editingEntry.poNumber}`
-            : 'Record Security Money Deposit'
+            ? `Edit SD Money — ${editingEntry.workOrderNo || editingEntry.poNumber}`
+            : 'Record SD Money'
         }
         subtitle="Record bill value, auto-calculated 10% rounded security money, Sub-Division, C.B., and M.B. details."
       >
@@ -696,7 +696,7 @@ export function SecurityDepositView({
               disabled={saving}
               className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
             >
-              {saving ? 'Saving...' : editingEntry ? 'Save Changes' : 'Save Security Money Deposit'}
+              {saving ? 'Saving...' : editingEntry ? 'Save Changes' : 'Save SD Money'}
             </button>
           </div>
         </form>

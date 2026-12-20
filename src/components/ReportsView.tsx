@@ -154,7 +154,7 @@ export function ReportsView({
       id: 'executive',
       title: 'Executive Financial & Operations Audit (Complete)',
       description:
-        'Consolidated multi-table audit covering Work Orders, P.O. numbers, EMD & Security Money Deposit withdrawals, inventory, labour wages, project expenses, loans, and vendor remaining balances.',
+        'Consolidated multi-table audit covering Work Orders, P.O. numbers, EMD & SD Money withdrawals, inventory, labour wages, project expenses, loans, and vendor remaining balances.',
       summary: `${scoped.wos.length} WOs · ${scoped.exps.length} Expenses · ${scoped.scopedLoans.length} Loans · ${scoped.vSums.length} Vendors`,
       onExportPdf: () =>
         exportExecutiveFinancialPdf({
@@ -211,10 +211,10 @@ export function ReportsView({
     },
     {
       id: 'security-deposit',
-      title: 'Security Money Deposit Report',
+      title: 'SD Money Report',
       description:
         'Tracks Work Orders, P.O. numbers, Sub-Division, Commencement/Completion dates, C.B. & MB details, Total Bill Value, and 10% rounded Security Amount.',
-      summary: `${scoped.sds.length} Security Money Deposits · Held ${formatCurrency(
+      summary: `${scoped.sds.length} SD Money Entries · Held ${formatCurrency(
         scoped.sds
           .filter((e) => e.status === 'Held')
           .reduce((s, e) => s + e.securityAmount, 0),

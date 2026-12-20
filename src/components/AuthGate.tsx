@@ -145,7 +145,7 @@ export function AuthGate() {
                   <span>Work Orders, POs & Deposits</span>
                 </div>
                 <p className="text-xs text-slate-500">
-                  Track contract values, dated PO entries, EMD, and Security Money Deposits.
+                  Track contract values, dated PO entries, EMD, and SD Money.
                 </p>
               </div>
               <div className="space-y-1">

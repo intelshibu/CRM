@@ -77,7 +77,7 @@ export function exportSecurityDepositsExcel(
   ];
 
   saveWorkbook(
-    [{ name: 'Security Money Deposit', rows }],
+    [{ name: 'SD Money', rows }],
     `security-money-deposit-${todayIsoDate()}.xlsx`,
   );
 }
@@ -487,7 +487,7 @@ export function exportExecutiveFinancialExcel(params: {
     ['Work Orders Contract Value', params.workOrders.length, params.workOrders.reduce((s, w) => s + w.contractValue, 0)],
     ['Purchase Orders Issued', params.purchaseOrders.length, params.purchaseOrders.reduce((s, p) => s + p.poAmount, 0)],
     ['Earnest Money Held', params.earnestMoney.length, params.earnestMoney.reduce((s, e) => s + (e.depositedAmount - e.withdrawnAmount), 0)],
-    ['Security Money Deposit Held', params.securityDeposits.length, params.securityDeposits.filter((e) => e.status === 'Held').reduce((s, e) => s + e.securityAmount, 0)],
+    ['SD Money Held', params.securityDeposits.length, params.securityDeposits.filter((e) => e.status === 'Held').reduce((s, e) => s + e.securityAmount, 0)],
     ['Inventory Valuation', params.inventoryItems.length, params.inventoryItems.reduce((s, i) => s + i.quantity * i.unitCost, 0)],
     ['Total Labour Paid', params.labourPayments.length, params.labourPayments.reduce((s, l) => s + l.netPaid, 0)],
     ['Project Expenses', projectExpenses.length, projectExpenses.reduce((s, e) => s + e.amount, 0)],
@@ -531,7 +531,7 @@ export function exportExecutiveFinancialExcel(params: {
         ],
       },
       {
-        name: 'Security Money Deposit',
+        name: 'SD Money',
         rows: [
           ['Work Order No', 'P.O. Number', 'Name of Sub-Division', 'Date of Commencement', 'Date of Completion', 'C.B No', 'CB Date', 'MB Page No', 'Total Bill Value', '10% Security Amount', 'Status'],
           ...params.securityDeposits.map((s) => [s.workOrderNo || '-', s.poNumber || '-', s.subDivisionName || '-', s.commencementDate || '-', s.completionDate || '-', s.cbNo || '-', s.cbDate || '-', s.mbPageNo || '-', s.totalBillValue, s.securityAmount, s.status]),

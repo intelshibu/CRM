@@ -35,7 +35,7 @@ const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = 
   'work-orders': { title: 'Work Orders & P.O. Ledger', breadcrumb: 'Workspace / Work Orders & P.O.' },
   invoices: { title: 'Project Tax Invoices', breadcrumb: 'Workspace / Invoices' },
   'earnest-money': { title: 'Earnest Money Withdrawals', breadcrumb: 'Workspace / Earnest Money (EMD)' },
-  'security-deposit': { title: 'Security Money Deposit', breadcrumb: 'Workspace / Security Money Deposit' },
+  'security-deposit': { title: 'SD Money', breadcrumb: 'Workspace / SD Money' },
   inventory: { title: 'Inventory Monitoring', breadcrumb: 'Workspace / Inventory Monitor' },
   labour: { title: 'Labour Payment Register', breadcrumb: 'Workspace / Labour Payments' },
   vendors: { title: 'Vendor Purchases & Balances', breadcrumb: 'Workspace / Vendor Ledger' },

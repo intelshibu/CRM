@@ -232,8 +232,8 @@ export function exportSecurityDepositsPdf(
 ): void {
   const { doc, currency, startY } = createReportDoc({
     workspace,
-    reportTitle: 'Security Money Deposit Register',
-    subtitle: subtitle || `Total Security Money Deposit Entries: ${entries.length}`,
+    reportTitle: 'SD Money Register',
+    subtitle: subtitle || `Total SD Money Entries: ${entries.length}`,
   });
 
   const totalBill = entries.reduce((s, e) => s + e.totalBillValue, 0);
@@ -690,7 +690,7 @@ export function exportExecutiveFinancialPdf(params: {
     reportTitle: 'Executive Financial Tracking & Operations Audit Report',
     subtitle:
       params.subtitle ||
-      'Consolidated Work Orders, EMD, Security Money Deposit, Inventory, Labour, Vendors, Expenses & Loans',
+      'Consolidated Work Orders, EMD, SD Money, Inventory, Labour, Vendors, Expenses & Loans',
   });
 
   const totalContract = params.workOrders.reduce((s, w) => s + w.contractValue, 0);
@@ -723,7 +723,7 @@ export function exportExecutiveFinancialPdf(params: {
       ['Active & Total Work Orders Contract Value', `${params.workOrders.length} Work Orders`, formatPdfCurrency(totalContract, currency)],
       ['Issued Purchase Orders (P.O.)', `${params.purchaseOrders.length} POs`, formatPdfCurrency(totalPo, currency)],
       ['Earnest Money Deposited / Held', `${params.earnestMoney.length} Instruments (Withdrawn: ${formatPdfCurrency(totalEmdWithdrawn, currency)})`, formatPdfCurrency(totalEmdHeld, currency)],
-      ['Security Money Deposit Held', `${securityDeposits.length} Entries (Total: ${formatPdfCurrency(totalSdTotal, currency)} · Released: ${formatPdfCurrency(totalSdReleased, currency)})`, formatPdfCurrency(totalSdHeld, currency)],
+      ['SD Money Held', `${securityDeposits.length} Entries (Total: ${formatPdfCurrency(totalSdTotal, currency)} · Released: ${formatPdfCurrency(totalSdReleased, currency)})`, formatPdfCurrency(totalSdHeld, currency)],
       ['Site Inventory Valuation', `${params.inventoryItems.length} SKUs (${lowStockCount} Low Stock)`, formatPdfCurrency(totalInvValue, currency)],
       ['Total Labour Wages Paid', `${params.labourPayments.length} Disbursements`, formatPdfCurrency(totalLabourPaid, currency)],
       ['Project Expenses Logged', `${projectExpenses.length} Entries`, formatPdfCurrency(totalProjectExpenses, currency)],
@@ -811,7 +811,7 @@ export function exportExecutiveFinancialPdf(params: {
   y = getLastY(doc, y + 60);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
-  doc.text('4. Security Money Deposit (Work Order & P.O. Linked)', 40, y);
+  doc.text('4. SD Money (Work Order & P.O. Linked)', 40, y);
   autoTable(doc, {
     startY: y + 8,
     head: [['WO / P.O.', 'Sub-Division', 'Start / End', 'C.B No (Date) / MB', 'Bill Value', '10% Security', 'Status']],
