@@ -1,5 +1,5 @@
-// In-memory session token and operations refresh bus for MariaDB VPS mode.
-// Token is intentionally held only in JS memory (never written to localStorage/sessionStorage).
+// Session client and operations refresh bus for MariaDB VPS mode.
+// Auth persists securely via HttpOnly server cookie + optional in-memory Bearer token (never localStorage).
 
 let inMemoryToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
@@ -35,6 +35,7 @@ export async function apiRequest<T = unknown>(
   init: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(init.headers ?? undefined);
+  headers.set('X-Requested-With', 'ShivERP');
   if (!headers.has('Content-Type') && init.body && typeof init.body === 'string') {
     headers.set('Content-Type', 'application/json');
   }
@@ -42,8 +43,12 @@ export async function apiRequest<T = unknown>(
     headers.set('Authorization', `Bearer ${inMemoryToken}`);
   }
 
-  const res = await fetch(path, { ...init, headers });
-  if (res.status === 401 && inMemoryToken) {
+  const res = await fetch(path, {
+    ...init,
+    headers,
+    credentials: 'same-origin',
+  });
+  if (res.status === 401 && path !== '/api/auth/me' && path !== '/api/auth/login') {
     unauthorizedHandler?.();
   }
 
@@ -71,12 +76,13 @@ export async function apiRequest<T = unknown>(
 
 export async function apiFetchBlob(path: string): Promise<Blob | null> {
   const headers = new Headers();
+  headers.set('X-Requested-With', 'ShivERP');
   if (inMemoryToken) {
     headers.set('Authorization', `Bearer ${inMemoryToken}`);
   }
-  const res = await fetch(path, { headers });
+  const res = await fetch(path, { headers, credentials: 'same-origin' });
   if (res.status === 404) return null;
-  if (res.status === 401 && inMemoryToken) {
+  if (res.status === 401) {
     unauthorizedHandler?.();
   }
   if (!res.ok) {

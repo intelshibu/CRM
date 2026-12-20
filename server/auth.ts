@@ -11,6 +11,8 @@ export interface AuthedRequest extends Request {
   authUser?: AuthUserPayload;
 }
 
+export const SESSION_COOKIE_NAME = 'shiv_erp_session';
+
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32);
 
 function getSigningKey(): Buffer | string {
@@ -95,14 +97,115 @@ export function verifyAuthToken(token: string): AuthUserPayload | null {
   }
 }
 
+function parseCookieHeader(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const name = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (name) {
+      try {
+        out[name] = decodeURIComponent(val);
+      } catch {
+        out[name] = val;
+      }
+    }
+  }
+  return out;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  const origin = String(req.headers.origin || '').toLowerCase();
+  return Boolean(req.secure || proto.includes('https') || origin.startsWith('https://'));
+}
+
+export function setSessionCookie(req: Request, res: Response, token: string): void {
+  const maxAgeSec = Math.floor(TOKEN_TTL_MS / 1000);
+  const https = isHttpsRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${maxAgeSec}`,
+    'HttpOnly',
+    https ? 'Secure' : '',
+    https ? 'SameSite=None' : 'SameSite=Lax',
+    https ? 'Partitioned' : '',
+  ]
+    .filter(Boolean)
+    .join('; ');
+  res.setHeader('Set-Cookie', attrs);
+}
+
+export function clearSessionCookie(req: Request, res: Response): void {
+  const https = isHttpsRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+    'HttpOnly',
+    https ? 'Secure' : '',
+    https ? 'SameSite=None' : 'SameSite=Lax',
+    https ? 'Partitioned' : '',
+  ]
+    .filter(Boolean)
+    .join('; ');
+  res.setHeader('Set-Cookie', attrs);
+}
+
+function isSameOriginForCookieMutation(req: Request): boolean {
+  // Require explicit custom header set by the SPA fetch client
+  if (req.headers['x-requested-with'] !== 'ShivERP') {
+    return false;
+  }
+  const originHeader = req.headers.origin;
+  if (!originHeader) {
+    return true;
+  }
+  try {
+    const originHost = new URL(originHeader).host.toLowerCase();
+    const forwardedHost = String(req.headers['x-forwarded-host'] || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const hostHeader = String(req.headers.host || '').toLowerCase();
+    return Boolean(
+      (forwardedHost && originHost === forwardedHost) || (hostHeader && originHost === hostHeader),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
   const header = req.headers.authorization || '';
   const match = /^Bearer\s+(.+)$/i.exec(header);
-  if (!match) {
+
+  let token = match ? match[1].trim() : '';
+  let usedCookieAuth = false;
+
+  if (!token) {
+    const cookies = parseCookieHeader(req.headers.cookie);
+    token = cookies[SESSION_COOKIE_NAME] || '';
+    usedCookieAuth = Boolean(token);
+  }
+
+  if (!token) {
     res.status(401).json({ error: 'Authentication required. Please sign in.' });
     return;
   }
-  const verified = verifyAuthToken(match[1].trim());
+
+  if (usedCookieAuth && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase())) {
+    if (!isSameOriginForCookieMutation(req)) {
+      res.status(403).json({ error: 'Cross-origin request blocked.' });
+      return;
+    }
+  }
+
+  const verified = verifyAuthToken(token);
   if (!verified) {
     res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
     return;

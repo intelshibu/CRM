@@ -2,8 +2,10 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { getMariaPool, parseJsonArray } from './db.ts';
 import {
+  clearSessionCookie,
   hashPassword,
   requireAuth,
+  setSessionCookie,
   signAuthToken,
   verifyPassword,
   type AuthedRequest,
@@ -417,6 +419,7 @@ export function createApiRouter(): Router {
 
       const user = { uid, email, emailVerified: true };
       const token = signAuthToken(user);
+      setSessionCookie(req, res, token);
       res.status(201).json({ token, user });
     }),
   );
@@ -447,7 +450,16 @@ export function createApiRouter(): Router {
         emailVerified: Boolean(userRow.email_verified),
       };
       const token = signAuthToken(user);
+      setSessionCookie(req, res, token);
       res.json({ token, user });
+    }),
+  );
+
+  router.post(
+    '/auth/logout',
+    asyncHandler(async (req, res) => {
+      clearSessionCookie(req, res);
+      res.json({ ok: true });
     }),
   );
 
