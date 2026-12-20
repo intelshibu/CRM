@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { getMariaPool, parseJsonArray } from './db.ts';
+import { isSmtpConfigured, sendPasswordResetEmail } from './mailer.ts';
 import {
   clearSessionCookie,
   hashPassword,
@@ -362,6 +364,66 @@ function buildSanitizedInvoiceFields(input: Record<string, unknown>) {
   };
 }
 
+let resetTableEnsured = false;
+
+async function ensurePasswordResetTable(pool: Pool): Promise<void> {
+  if (resetTableEnsured) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      user_id VARCHAR(128) NOT NULL,
+      token_hash VARCHAR(64) NOT NULL UNIQUE,
+      expires_at BIGINT NOT NULL,
+      used TINYINT(1) NOT NULL DEFAULT 0,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_prt_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  resetTableEnsured = true;
+}
+
+function resolveAppBaseUrl(req: Request): string {
+  const envUrl = (process.env.APP_URL || '').trim();
+  if (envUrl && envUrl !== 'MY_APP_URL') {
+    try {
+      const parsed = new URL(envUrl);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through to request headers
+    }
+  }
+
+  const originHeader = String(req.headers.origin || '').trim();
+  if (originHeader) {
+    try {
+      const parsed = new URL(originHeader);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through to forwarded host
+    }
+  }
+
+  const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const proto = rawProto === 'https' ? 'https' : 'http';
+  const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000')
+    .split(',')[0]
+    .trim();
+
+  try {
+    const parsed = new URL(`${proto}://${rawHost}`);
+    return parsed.origin;
+  } catch {
+    return 'http://localhost:3000';
+  }
+}
+
 export function createApiRouter(): Router {
   const router = Router();
   const pool = getMariaPool();
@@ -495,7 +557,158 @@ export function createApiRouter(): Router {
         hashPassword(newPassword),
         uid,
       ]);
+      await ensurePasswordResetTable(pool);
+      await pool.query('UPDATE password_reset_tokens SET used = 1 WHERE user_id = ? AND used = 0', [
+        uid,
+      ]);
       res.json({ ok: true });
+    }),
+  );
+
+  router.post(
+    '/auth/forgot-password',
+    asyncHandler(async (req, res) => {
+      const email = String(req.body?.email ?? '').trim().toLowerCase();
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+
+      if (!isSmtpConfigured()) {
+        res.status(503).json({
+          error:
+            'Email password reset is not configured yet. Add SMTP_USER and SMTP_PASS (Gmail App Password) to .env, or reset via SSH: npm run set-password:vps',
+        });
+        return;
+      }
+
+      await ensurePasswordResetTable(pool);
+      await pool.query('DELETE FROM password_reset_tokens WHERE expires_at < ? OR used = 1', [
+        Date.now(),
+      ]);
+
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT id, email FROM users WHERE LOWER(email) = ? LIMIT 1',
+        [email],
+      );
+      const userRow = rows[0];
+
+      if (userRow) {
+        const userId = String(userRow.id);
+        const userEmail = String(userRow.email);
+        const rawToken = crypto.randomBytes(32).toString('hex');
+        const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+        const tokenId = makeId('prt');
+        const expiresAt = Date.now() + 15 * 60 * 1000; // 15 minutes
+
+        await pool.query(
+          'UPDATE password_reset_tokens SET used = 1 WHERE user_id = ? AND used = 0',
+          [userId],
+        );
+        await pool.query(
+          'INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, used) VALUES (?, ?, ?, ?, 0)',
+          [tokenId, userId, tokenHash, expiresAt],
+        );
+
+        const baseUrl = resolveAppBaseUrl(req);
+        const resetUrl = `${baseUrl}/?resetToken=${rawToken}`;
+
+        try {
+          await sendPasswordResetEmail({ toEmail: userEmail, resetUrl });
+        } catch (mailErr) {
+          await pool.query('DELETE FROM password_reset_tokens WHERE id = ?', [tokenId]);
+          const msg = mailErr instanceof Error ? mailErr.message : 'SMTP delivery failed.';
+          console.error('[SMTP] Failed to send password reset email:', msg);
+          res.status(502).json({
+            error:
+              'Unable to send reset email via SMTP. Check your Gmail SMTP_USER / SMTP_PASS App Password in .env and try again.',
+          });
+          return;
+        }
+      }
+
+      res.json({
+        ok: true,
+        message:
+          'If an account with that email exists, a password reset link has been sent. Please check your inbox and spam folder.',
+      });
+    }),
+  );
+
+  router.post(
+    '/auth/reset-password',
+    asyncHandler(async (req, res) => {
+      const token = String(req.body?.token ?? '').trim();
+      const newPassword = String(req.body?.newPassword ?? '');
+
+      if (!/^[a-f0-9]{64}$/i.test(token)) {
+        res.status(400).json({
+          error: 'This password reset link is invalid or malformed. Please request a new one.',
+        });
+        return;
+      }
+      if (newPassword.length < 8) {
+        res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+        return;
+      }
+
+      await ensurePasswordResetTable(pool);
+      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        const [rows] = await conn.query<RowDataPacket[]>(
+          'SELECT id, user_id, expires_at, used FROM password_reset_tokens WHERE token_hash = ? LIMIT 1 FOR UPDATE',
+          [tokenHash],
+        );
+        const tokenRow = rows[0];
+        if (
+          !tokenRow ||
+          Number(tokenRow.used) !== 0 ||
+          Number(tokenRow.expires_at) < Date.now()
+        ) {
+          await conn.rollback();
+          res.status(400).json({
+            error: 'This password reset link is invalid or has expired. Please request a new one.',
+          });
+          return;
+        }
+
+        const [markRes] = await conn.query<ResultSetHeader>(
+          'UPDATE password_reset_tokens SET used = 1 WHERE id = ? AND used = 0',
+          [String(tokenRow.id)],
+        );
+        if (markRes.affectedRows !== 1) {
+          await conn.rollback();
+          res.status(400).json({
+            error: 'This password reset link has already been used. Please request a new one.',
+          });
+          return;
+        }
+
+        const userId = String(tokenRow.user_id);
+        await conn.query('UPDATE users SET password_hash = ? WHERE id = ?', [
+          hashPassword(newPassword),
+          userId,
+        ]);
+        await conn.query(
+          'UPDATE password_reset_tokens SET used = 1 WHERE user_id = ? AND used = 0',
+          [userId],
+        );
+        await conn.commit();
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      } finally {
+        conn.release();
+      }
+
+      clearSessionCookie(req, res);
+      res.json({
+        ok: true,
+        message: 'Password updated successfully. You can now sign in with your new password.',
+      });
     }),
   );
 

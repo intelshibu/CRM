@@ -49,7 +49,12 @@ export async function apiRequest<T = unknown>(
     credentials: 'same-origin',
     cache: 'no-store',
   });
-  if (res.status === 401 && path !== '/api/auth/me' && path !== '/api/auth/login') {
+  if (
+    res.status === 401 &&
+    path !== '/api/auth/me' &&
+    path !== '/api/auth/login' &&
+    path !== '/api/auth/change-password'
+  ) {
     unauthorizedHandler?.();
   }
 

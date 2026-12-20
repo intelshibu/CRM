@@ -127,13 +127,43 @@ export async function bootstrapMariaAccount(email: string, password: string): Pr
   emitMariaAuth();
 }
 
-export async function requestPasswordReset(email: string): Promise<void> {
+export async function requestPasswordReset(email: string): Promise<string> {
   if (IS_MARIADB_MODE) {
-    throw new Error(
-      'On self-hosted MariaDB VPS, reset your password via SSH using: npm run set-password:vps',
+    const res = await apiRequest<{ ok: boolean; message?: string }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    return (
+      res?.message ||
+      `Password reset instructions sent to ${email} (if registered).`
     );
   }
   await sendPasswordResetEmail(auth, email);
+  return `Password reset email sent to ${email} (if registered).`;
+}
+
+export async function completeMariaPasswordReset(
+  token: string,
+  newPassword: string,
+): Promise<string> {
+  const res = await apiRequest<{ ok: boolean; message?: string }>('/api/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ token, newPassword }),
+  });
+  return (
+    res?.message ||
+    'Password updated successfully. You can now sign in with your new password.'
+  );
+}
+
+export async function changeMariaPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  await apiRequest<{ ok: boolean }>('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
 }
 
 export async function sendVerificationForCurrentUser(): Promise<void> {

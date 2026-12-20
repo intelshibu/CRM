@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   bootstrapMariaAccount,
+  completeMariaPasswordReset,
   getMariaAuthStatus,
   requestPasswordReset,
   signInAccount,
@@ -49,6 +50,14 @@ export function AuthGate() {
   const [signingIn, setSigningIn] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
+  const [resetToken, setResetToken] = useState<string | null>(() => {
+    if (!IS_MARIADB_MODE || typeof window === 'undefined') return null;
+    const token = new URLSearchParams(window.location.search).get('resetToken');
+    return token && token.trim() ? token.trim() : null;
+  });
+  const [resetPasswordVal, setResetPasswordVal] = useState('');
+  const [resetConfirmVal, setResetConfirmVal] = useState('');
+  const [completingReset, setCompletingReset] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -113,12 +122,49 @@ export function AuthGate() {
     }
     setResetting(true);
     try {
-      await requestPasswordReset(trimmedEmail);
-      setNotice(`Password reset email sent to ${trimmedEmail} (if registered).`);
+      const msg = await requestPasswordReset(trimmedEmail);
+      setNotice(msg);
     } catch (err) {
       setError(formatAuthError(err));
     } finally {
       setResetting(false);
+    }
+  };
+
+  const clearResetTokenParam = () => {
+    setResetToken(null);
+    setResetPasswordVal('');
+    setResetConfirmVal('');
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  };
+
+  const handleCompleteReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetToken) return;
+    setError(null);
+    setNotice(null);
+
+    if (resetPasswordVal.length < 8) {
+      setError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (resetPasswordVal !== resetConfirmVal) {
+      setError('Passwords do not match.');
+      return;
+    }
+
+    setCompletingReset(true);
+    try {
+      const msg = await completeMariaPasswordReset(resetToken, resetPasswordVal);
+      clearResetTokenParam();
+      setPassword('');
+      setNotice(msg);
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setCompletingReset(false);
     }
   };
 
@@ -219,7 +265,11 @@ export function AuthGate() {
                 </div>
                 <div>
                   <h2 className="text-xl font-semibold tracking-tight text-white">
-                    {IS_MARIADB_MODE && needsBootstrap ? 'First-Run Admin Setup' : 'Dashboard Login'}
+                    {IS_MARIADB_MODE && resetToken
+                      ? 'Set New Password'
+                      : IS_MARIADB_MODE && needsBootstrap
+                        ? 'First-Run Admin Setup'
+                        : 'Dashboard Login'}
                   </h2>
                   <p className="text-xs text-slate-400">
                     {IS_MARIADB_MODE ? 'MariaDB VPS Workspace' : 'Shiv Enterprise ERP Workspace'}
@@ -227,129 +277,220 @@ export function AuthGate() {
                 </div>
               </div>
               <p className="text-sm text-slate-300 leading-relaxed pt-1">
-                {IS_MARIADB_MODE && needsBootstrap
-                  ? 'No users exist in MariaDB yet. Create your first admin login below, or run the migration script on your VPS to import your Firebase account and data.'
-                  : 'Sign in with your authorized workspace username and password to access your financial records.'}
+                {IS_MARIADB_MODE && resetToken
+                  ? 'Enter a new password (at least 8 characters) to restore access to your workspace.'
+                  : IS_MARIADB_MODE && needsBootstrap
+                    ? 'No users exist in MariaDB yet. Create your first admin login below, or run the migration script on your VPS to import your Firebase account and data.'
+                    : 'Sign in with your authorized workspace username and password to access your financial records.'}
               </p>
             </div>
 
-            <form onSubmit={handleSignIn} className="space-y-4">
-              {error && (
-                <div className="p-3 rounded-md bg-red-950/70 border border-red-800 text-xs text-red-200 leading-relaxed">
-                  {error}
-                </div>
-              )}
-              {notice && (
-                <div className="p-3 rounded-md bg-emerald-950/70 border border-emerald-800 text-xs text-emerald-200 leading-relaxed">
-                  {notice}
-                </div>
-              )}
+            {IS_MARIADB_MODE && resetToken ? (
+              <form onSubmit={handleCompleteReset} className="space-y-4">
+                {error && (
+                  <div className="p-3 rounded-md bg-red-950/70 border border-red-800 text-xs text-red-200 leading-relaxed">
+                    {error}
+                  </div>
+                )}
+                {notice && (
+                  <div className="p-3 rounded-md bg-emerald-950/70 border border-emerald-800 text-xs text-emerald-200 leading-relaxed">
+                    {notice}
+                  </div>
+                )}
 
-              <div>
-                <label
-                  htmlFor="login-username"
-                  className="block text-xs font-medium text-slate-300 mb-1.5"
-                >
-                  Username
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="login-username"
-                    type="email"
-                    required
-                    autoComplete="username"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Enter your email address"
-                    className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label
-                    htmlFor="login-password"
-                    className="block text-xs font-medium text-slate-300"
-                  >
-                    Password
-                  </label>
-                  {!IS_MARIADB_MODE && (
-                    <button
-                      type="button"
-                      onClick={handlePasswordReset}
-                      disabled={resetting || signingIn}
-                      className="text-xs text-blue-400 hover:text-blue-300 cursor-pointer disabled:opacity-50"
-                    >
-                      {resetting ? 'Sending...' : 'Forgot password?'}
-                    </button>
-                  )}
-                </div>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="login-password"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    autoComplete={needsBootstrap ? 'new-password' : 'current-password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter your password"
-                    className="w-full pl-9 pr-10 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {IS_MARIADB_MODE && needsBootstrap && (
                 <div>
                   <label
-                    htmlFor="login-confirm-password"
+                    htmlFor="reset-new-password"
                     className="block text-xs font-medium text-slate-300 mb-1.5"
                   >
-                    Confirm Password
+                    New Password
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
-                      id="login-confirm-password"
+                      id="reset-new-password"
                       type={showPassword ? 'text' : 'password'}
                       required
+                      minLength={8}
                       autoComplete="new-password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Re-enter password (min 8 chars)"
+                      value={resetPasswordVal}
+                      onChange={(e) => setResetPasswordVal(e.target.value)}
+                      placeholder="Enter new password (min 8 chars)"
+                      className="w-full pl-9 pr-10 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reset-confirm-password"
+                    className="block text-xs font-medium text-slate-300 mb-1.5"
+                  >
+                    Confirm New Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="reset-confirm-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={resetConfirmVal}
+                      onChange={(e) => setResetConfirmVal(e.target.value)}
+                      placeholder="Re-enter new password"
                       className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
                     />
                   </div>
                 </div>
-              )}
 
-              <button
-                type="submit"
-                disabled={signingIn}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-semibold rounded-md transition-colors cursor-pointer"
-              >
-                <span>
-                  {signingIn
-                    ? IS_MARIADB_MODE && needsBootstrap
-                      ? 'Creating admin...'
-                      : 'Signing in...'
-                    : IS_MARIADB_MODE && needsBootstrap
-                      ? 'Create Admin & Sign In'
-                      : 'Sign In'}
-                </span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </form>
+                <button
+                  type="submit"
+                  disabled={completingReset}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-semibold rounded-md transition-colors cursor-pointer"
+                >
+                  <span>{completingReset ? 'Updating password...' : 'Reset Password'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    clearResetTokenParam();
+                  }}
+                  className="w-full text-center text-xs text-slate-400 hover:text-slate-200 cursor-pointer pt-1"
+                >
+                  Back to Sign In
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleSignIn} className="space-y-4">
+                {error && (
+                  <div className="p-3 rounded-md bg-red-950/70 border border-red-800 text-xs text-red-200 leading-relaxed">
+                    {error}
+                  </div>
+                )}
+                {notice && (
+                  <div className="p-3 rounded-md bg-emerald-950/70 border border-emerald-800 text-xs text-emerald-200 leading-relaxed">
+                    {notice}
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="login-username"
+                    className="block text-xs font-medium text-slate-300 mb-1.5"
+                  >
+                    Username
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="login-username"
+                      type="email"
+                      required
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="Enter your email address"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="login-password"
+                      className="block text-xs font-medium text-slate-300"
+                    >
+                      Password
+                    </label>
+                    {!(IS_MARIADB_MODE && needsBootstrap) && (
+                      <button
+                        type="button"
+                        onClick={handlePasswordReset}
+                        disabled={resetting || signingIn}
+                        className="text-xs text-blue-400 hover:text-blue-300 cursor-pointer disabled:opacity-50"
+                      >
+                        {resetting ? 'Sending...' : 'Forgot password?'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete={needsBootstrap ? 'new-password' : 'current-password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="w-full pl-9 pr-10 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {IS_MARIADB_MODE && needsBootstrap && (
+                  <div>
+                    <label
+                      htmlFor="login-confirm-password"
+                      className="block text-xs font-medium text-slate-300 mb-1.5"
+                    >
+                      Confirm Password
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        id="login-confirm-password"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="new-password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Re-enter password (min 8 chars)"
+                        className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={signingIn}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-semibold rounded-md transition-colors cursor-pointer"
+                >
+                  <span>
+                    {signingIn
+                      ? IS_MARIADB_MODE && needsBootstrap
+                        ? 'Creating admin...'
+                        : 'Signing in...'
+                      : IS_MARIADB_MODE && needsBootstrap
+                        ? 'Create Admin & Sign In'
+                        : 'Sign In'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </form>
+            )}
 
             <p className="text-xs text-slate-400 text-center">
               {IS_MARIADB_MODE
