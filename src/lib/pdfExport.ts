@@ -567,7 +567,7 @@ export function exportLoansPdf(
       [
         'Loan Date',
         'Borrower Name',
-        'Custom Field',
+        'Payment Type',
         'Loan Amount',
         'Repayments (Amt / Date / Mode)',
         'Total Paid',
@@ -580,9 +580,11 @@ export function exportLoansPdf(
       ...loans.map((l) => [
         l.loanDate,
         l.borrowerName,
-        l.customFieldLabel || l.customFieldValue
-          ? `${l.customFieldLabel ? `${l.customFieldLabel}: ` : ''}${l.customFieldValue || '-'}`
-          : '-',
+        l.status === 'Paid' || (l.loanAmount > 0 && l.paidAmount >= l.loanAmount)
+          ? 'Full Payment'
+          : l.paidAmount > 0 || l.status === 'Partially Paid'
+            ? 'Part Payment'
+            : 'Unpaid',
         formatPdfCurrency(l.loanAmount, currency),
         l.repayments.length > 0
           ? l.repayments
@@ -887,13 +889,15 @@ export function exportExecutiveFinancialPdf(params: {
     doc.text('7. Loans & Repayments', 40, y);
     autoTable(doc, {
       startY: y + 8,
-      head: [['Loan Date', 'Borrower', 'Custom Field', 'Loan Amount', 'Repayments (Amt / Date / Mode)', 'Total Paid', 'Balance', 'Status']],
+      head: [['Loan Date', 'Borrower', 'Payment Type', 'Loan Amount', 'Repayments (Amt / Date / Mode)', 'Total Paid', 'Balance', 'Status']],
       body: loans.map((l) => [
         l.loanDate,
         l.borrowerName,
-        l.customFieldLabel || l.customFieldValue
-          ? `${l.customFieldLabel ? `${l.customFieldLabel}: ` : ''}${l.customFieldValue || '-'}`
-          : '-',
+        l.status === 'Paid' || (l.loanAmount > 0 && l.paidAmount >= l.loanAmount)
+          ? 'Full Payment'
+          : l.paidAmount > 0 || l.status === 'Partially Paid'
+            ? 'Part Payment'
+            : 'Unpaid',
         formatPdfCurrency(l.loanAmount, currency),
         l.repayments.length > 0
           ? l.repayments

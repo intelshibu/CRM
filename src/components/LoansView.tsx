@@ -42,6 +42,19 @@ interface RepaymentDraft {
   paymentMode: PaymentMode;
 }
 
+type LoanPaymentKind = 'none' | 'part' | 'full';
+type InstallmentPaymentKind = 'full' | 'part';
+
+export function getLoanPaymentTypeLabel(loan: Pick<Loan, 'loanAmount' | 'paidAmount' | 'status'>): string {
+  if (loan.status === 'Paid' || (loan.loanAmount > 0 && loan.paidAmount >= loan.loanAmount)) {
+    return 'Full Payment';
+  }
+  if (loan.paidAmount > 0 || loan.status === 'Partially Paid') {
+    return 'Part Payment';
+  }
+  return 'Unpaid';
+}
+
 export function LoansView({ uid, workspace, loans }: LoansViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
@@ -49,12 +62,11 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingLoan, setEditingLoan] = useState<Loan | null>(null);
+  const [loanPaymentKind, setLoanPaymentKind] = useState<LoanPaymentKind>('none');
   const [form, setForm] = useState({
     borrowerName: '',
     loanAmount: '',
     loanDate: todayIsoDate(),
-    customFieldLabel: '',
-    customFieldValue: '',
     repayments: [] as RepaymentDraft[],
     paymentDetails: '',
   });
@@ -62,6 +74,7 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
   const [formError, setFormError] = useState<string | null>(null);
 
   const [paymentLoan, setPaymentLoan] = useState<Loan | null>(null);
+  const [installmentKind, setInstallmentKind] = useState<InstallmentPaymentKind>('full');
   const [paymentForm, setPaymentForm] = useState({
     amount: '',
     paidDate: todayIsoDate(),
@@ -71,9 +84,10 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
 
   const { formPaidTotal, formRemaining } = useMemo(() => {
     const loanAmt = Number(form.loanAmount || 0);
-    const paidSum = Math.round(
-      form.repayments.reduce((s, r) => s + Number(r.amount || 0), 0) * 100,
-    ) / 100;
+    const paidSum =
+      Math.round(
+        form.repayments.reduce((s, r) => s + Number(r.amount || 0), 0) * 100,
+      ) / 100;
     const rem = Math.max(0, Math.round((loanAmt - paidSum) * 100) / 100);
     return { formPaidTotal: paidSum, formRemaining: rem };
   }, [form.loanAmount, form.repayments]);
@@ -84,10 +98,10 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
       .filter((l) => {
         if (statusFilter !== 'ALL' && l.status !== statusFilter) return false;
         if (!q) return true;
+        const paymentTypeLabel = getLoanPaymentTypeLabel(l).toLowerCase();
         return (
           l.borrowerName.toLowerCase().includes(q) ||
-          l.customFieldLabel.toLowerCase().includes(q) ||
-          l.customFieldValue.toLowerCase().includes(q) ||
+          paymentTypeLabel.includes(q) ||
           l.paymentDetails.toLowerCase().includes(q) ||
           l.repayments.some(
             (r) =>
@@ -110,12 +124,11 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
 
   const openCreateModal = () => {
     setEditingLoan(null);
+    setLoanPaymentKind('none');
     setForm({
       borrowerName: '',
       loanAmount: '',
       loanDate: todayIsoDate(),
-      customFieldLabel: 'Site / Purpose',
-      customFieldValue: '',
       repayments: [],
       paymentDetails: '',
     });
@@ -125,12 +138,17 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
 
   const openEditModal = (loan: Loan) => {
     setEditingLoan(loan);
+    const initialKind: LoanPaymentKind =
+      loan.repayments.length === 0
+        ? 'none'
+        : loan.paidAmount >= loan.loanAmount
+          ? 'full'
+          : 'part';
+    setLoanPaymentKind(initialKind);
     setForm({
       borrowerName: loan.borrowerName,
       loanAmount: String(loan.loanAmount),
       loanDate: loan.loanDate,
-      customFieldLabel: loan.customFieldLabel,
-      customFieldValue: loan.customFieldValue,
       repayments: loan.repayments.map((r) => ({
         amount: String(r.amount),
         paidDate: r.paidDate,
@@ -142,14 +160,73 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
     setModalOpen(true);
   };
 
+  const handleSelectLoanPaymentKind = (kind: LoanPaymentKind) => {
+    setLoanPaymentKind(kind);
+    if (kind === 'none') {
+      setForm((prev) => ({ ...prev, repayments: [] }));
+      return;
+    }
+    if (kind === 'full') {
+      const fullAmt = Number(form.loanAmount || 0);
+      setForm((prev) => ({
+        ...prev,
+        repayments: [
+          {
+            amount: fullAmt > 0 ? String(fullAmt) : '',
+            paidDate: prev.repayments[0]?.paidDate || todayIsoDate(),
+            paymentMode: prev.repayments[0]?.paymentMode || 'Bank Transfer',
+          },
+        ],
+      }));
+      return;
+    }
+    // Part payment
+    setForm((prev) => {
+      if (prev.repayments.length === 0) {
+        return {
+          ...prev,
+          repayments: [
+            {
+              amount: '',
+              paidDate: todayIsoDate(),
+              paymentMode: 'Bank Transfer',
+            },
+          ],
+        };
+      }
+      return prev;
+    });
+  };
+
+  const handleLoanAmountChange = (nextLoanAmount: string) => {
+    setForm((prev) => {
+      if (loanPaymentKind === 'full') {
+        const parsed = Number(nextLoanAmount || 0);
+        return {
+          ...prev,
+          loanAmount: nextLoanAmount,
+          repayments: [
+            {
+              amount: parsed > 0 ? String(parsed) : '',
+              paidDate: prev.repayments[0]?.paidDate || todayIsoDate(),
+              paymentMode: prev.repayments[0]?.paymentMode || 'Bank Transfer',
+            },
+          ],
+        };
+      }
+      return { ...prev, loanAmount: nextLoanAmount };
+    });
+  };
+
   const addRepaymentRow = () => {
     if (form.repayments.length >= BLUEPRINT_LIMITS.Loan.maxRepayments) return;
+    setLoanPaymentKind('part');
     setForm((prev) => ({
       ...prev,
       repayments: [
         ...prev.repayments,
         {
-          amount: formRemaining > 0 ? String(formRemaining) : '',
+          amount: '',
           paidDate: todayIsoDate(),
           paymentMode: 'Bank Transfer',
         },
@@ -167,10 +244,13 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
   };
 
   const removeRepaymentRow = (index: number) => {
-    setForm((prev) => ({
-      ...prev,
-      repayments: prev.repayments.filter((_, idx) => idx !== index),
-    }));
+    setForm((prev) => {
+      const next = prev.repayments.filter((_, idx) => idx !== index);
+      if (next.length === 0) {
+        setLoanPaymentKind('none');
+      }
+      return { ...prev, repayments: next };
+    });
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -206,11 +286,18 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
       });
     }
 
-    const paidAmount = Math.round(
-      parsedRepayments.reduce((s, r) => s + r.amount, 0) * 100,
-    ) / 100;
+    const paidAmount =
+      Math.round(
+        parsedRepayments.reduce((s, r) => s + r.amount, 0) * 100,
+      ) / 100;
     if (paidAmount > loanAmount + 0.001) {
       setFormError('Total Amount Paid Back cannot exceed total loan amount.');
+      return;
+    }
+    if (loanPaymentKind === 'part' && paidAmount >= loanAmount - 0.001 && parsedRepayments.length > 0) {
+      setFormError(
+        'Part Payment total must be less than the Loan Amount, or switch to Full Payment.',
+      );
       return;
     }
 
@@ -227,8 +314,8 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
       borrowerName: form.borrowerName,
       loanAmount,
       loanDate: form.loanDate,
-      customFieldLabel: form.customFieldLabel,
-      customFieldValue: form.customFieldValue,
+      customFieldLabel: '',
+      customFieldValue: '',
       paidAmount,
       paidDate: latestPaidDate,
       paymentMode: latestMode,
@@ -255,6 +342,7 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
   const openPaymentModal = (loan: Loan) => {
     const remaining = Math.max(0, Math.round((loan.loanAmount - loan.paidAmount) * 100) / 100);
     setPaymentLoan(loan);
+    setInstallmentKind('full');
     setPaymentForm({
       amount: remaining > 0 ? String(remaining) : '',
       paidDate: todayIsoDate(),
@@ -262,6 +350,20 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
       paymentDetails: loan.paymentDetails,
     });
     setFormError(null);
+  };
+
+  const handleInstallmentKindChange = (kind: InstallmentPaymentKind) => {
+    if (!paymentLoan) return;
+    const remaining = Math.max(
+      0,
+      Math.round((paymentLoan.loanAmount - paymentLoan.paidAmount) * 100) / 100,
+    );
+    setInstallmentKind(kind);
+    setFormError(null);
+    setPaymentForm((prev) => ({
+      ...prev,
+      amount: kind === 'full' ? (remaining > 0 ? String(remaining) : '') : '',
+    }));
   };
 
   const handlePaymentSubmit = async (e: React.FormEvent) => {
@@ -352,7 +454,7 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search borrower, custom field, mode..."
+              placeholder="Search borrower, payment type, mode..."
               className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-64"
             />
           </div>
@@ -410,7 +512,7 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
                 <th className="py-3 px-4 whitespace-nowrap">Loan Date</th>
                 <th className="py-3 px-4">Name of Borrower</th>
-                <th className="py-3 px-4">Custom Field</th>
+                <th className="py-3 px-4 whitespace-nowrap">Payment Type</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Loan Amount</th>
                 <th className="py-3 px-4">Repayments (Amount, Date & Mode)</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Total Paid Back</th>
@@ -430,6 +532,7 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
                 filtered.map((loan) => {
                   const balance = Math.max(0, Math.round((loan.loanAmount - loan.paidAmount) * 100) / 100);
                   const isPaid = loan.status === 'Paid';
+                  const paymentTypeLabel = getLoanPaymentTypeLabel(loan);
                   return (
                     <tr key={loan.id} className="hover:bg-slate-50/70 transition-colors align-top">
                       <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
@@ -438,21 +541,18 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
                       <td className="py-3 px-4 font-medium text-slate-900">
                         {loan.borrowerName}
                       </td>
-                      <td className="py-3 px-4">
-                        {loan.customFieldLabel || loan.customFieldValue ? (
-                          <div>
-                            {loan.customFieldLabel && (
-                              <div className="text-xs font-medium text-slate-500">
-                                {loan.customFieldLabel}
-                              </div>
-                            )}
-                            <div className="text-xs text-slate-800">
-                              {loan.customFieldValue || '—'}
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-slate-400">—</span>
-                        )}
+                      <td className="py-3 px-4 text-xs whitespace-nowrap">
+                        <span
+                          className={`font-medium ${
+                            paymentTypeLabel === 'Full Payment'
+                              ? 'text-emerald-700'
+                              : paymentTypeLabel === 'Part Payment'
+                                ? 'text-blue-700'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          {paymentTypeLabel}
+                        </span>
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                         {formatCurrency(loan.loanAmount, currency)}
@@ -495,8 +595,8 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
                             loan.status === 'Paid'
                               ? 'text-emerald-700'
                               : loan.status === 'Partially Paid'
-                              ? 'text-blue-700'
-                              : 'text-amber-700'
+                                ? 'text-blue-700'
+                                : 'text-amber-700'
                           }`}
                         >
                           {isPaid && <Lock className="w-3 h-3" />}
@@ -549,7 +649,7 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingLoan ? `Edit Loan — ${editingLoan.borrowerName}` : 'Record Loan Entry'}
-        subtitle="Enter borrower name, loan amount, date, custom field, and one or more repayment installments."
+        subtitle="Enter borrower name, loan amount, date, and select Full Payment or Part Payment."
       >
         <form onSubmit={handleSave} className="space-y-4">
           {formError && (
@@ -584,7 +684,7 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
                 step="0.01"
                 required
                 value={form.loanAmount}
-                onChange={(e) => setForm({ ...form, loanAmount: e.target.value })}
+                onChange={(e) => handleLoanAmountChange(e.target.value)}
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
               />
             </div>
@@ -603,42 +703,12 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Custom Field Label
-              </label>
-              <input
-                type="text"
-                maxLength={BLUEPRINT_LIMITS.Loan.customFieldLabel.maxLength}
-                value={form.customFieldLabel}
-                onChange={(e) => setForm({ ...form, customFieldLabel: e.target.value })}
-                placeholder="e.g., Purpose, Phone, Agreement No"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Custom Field Value
-              </label>
-              <input
-                type="text"
-                maxLength={BLUEPRINT_LIMITS.Loan.customFieldValue.maxLength}
-                value={form.customFieldValue}
-                onChange={(e) => setForm({ ...form, customFieldValue: e.target.value })}
-                placeholder="Enter custom field details"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-              />
-            </div>
-          </div>
-
-          {/* Multiple Repayments Section */}
+          {/* Full Payment / Part Payment Section */}
           <div className="bg-slate-50 border border-slate-200 rounded-md p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-semibold text-slate-800">
-                  Repayment Details (Optional)
+                  Repayment Option
                 </div>
                 <div className="text-[11px] font-mono text-slate-600 tabular-nums mt-0.5">
                   Paid Back: <span className="font-semibold text-emerald-700">{formatCurrency(formPaidTotal, currency)}</span>
@@ -646,20 +716,58 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
                   Balance: <span className="font-semibold text-slate-900">{formatCurrency(formRemaining, currency)}</span>
                 </div>
               </div>
+              {loanPaymentKind === 'part' && (
+                <button
+                  type="button"
+                  onClick={addRepaymentRow}
+                  disabled={form.repayments.length >= BLUEPRINT_LIMITS.Loan.maxRepayments}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-300 text-slate-800 text-xs font-medium rounded-md cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Part Payment</span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={addRepaymentRow}
-                disabled={form.repayments.length >= BLUEPRINT_LIMITS.Loan.maxRepayments}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-300 text-slate-800 text-xs font-medium rounded-md cursor-pointer"
+                onClick={() => handleSelectLoanPaymentKind('none')}
+                className={`px-3 py-2 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                  loanPaymentKind === 'none'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Repayment</span>
+                No Payment Yet
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectLoanPaymentKind('part')}
+                className={`px-3 py-2 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                  loanPaymentKind === 'part'
+                    ? 'bg-blue-700 text-white border-blue-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                Part Payment
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectLoanPaymentKind('full')}
+                className={`px-3 py-2 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                  loanPaymentKind === 'full'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                Full Payment
               </button>
             </div>
 
-            {form.repayments.length === 0 ? (
+            {loanPaymentKind === 'none' ? (
               <p className="text-xs text-slate-500">
-                No repayments recorded yet. Click "Add Repayment" to enter one or more Amount Paid Back, Date Loan Amount Paid, and Payment Mode entries.
+                No payment recorded yet. Select Part Payment or Full Payment above if any amount has been repaid.
               </p>
             ) : (
               <div className="space-y-2.5">
@@ -670,7 +778,9 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-semibold text-slate-600">
-                        Repayment #{idx + 1}
+                        {loanPaymentKind === 'full'
+                          ? 'Full Payment Settlement'
+                          : `Part Payment #${idx + 1}`}
                       </span>
                       <button
                         type="button"
@@ -692,12 +802,15 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
                           min="0.01"
                           step="0.01"
                           required
+                          readOnly={loanPaymentKind === 'full'}
                           value={rep.amount}
                           onChange={(e) =>
                             updateRepaymentRow(idx, { amount: e.target.value })
                           }
                           placeholder="0.00"
-                          className="w-full px-2.5 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md"
+                          className={`w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-md ${
+                            loanPaymentKind === 'full' ? 'bg-slate-100 text-slate-700' : 'bg-white'
+                          }`}
                         />
                       </div>
                       <div>
@@ -817,6 +930,34 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
             </div>
           )}
 
+          <div>
+            <div className="text-xs font-medium text-slate-700 mb-1.5">Payment Type *</div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleInstallmentKindChange('full')}
+                className={`px-3 py-2 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                  installmentKind === 'full'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                Full Payment
+              </button>
+              <button
+                type="button"
+                onClick={() => handleInstallmentKindChange('part')}
+                className={`px-3 py-2 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                  installmentKind === 'part'
+                    ? 'bg-blue-700 text-white border-blue-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                Part Payment
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -832,9 +973,13 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
                 }
                 step="0.01"
                 required
+                readOnly={installmentKind === 'full'}
                 value={paymentForm.amount}
                 onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                placeholder={installmentKind === 'part' ? 'Enter part amount' : ''}
+                className={`w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md ${
+                  installmentKind === 'full' ? 'bg-slate-100 text-slate-700' : 'bg-white'
+                }`}
               />
             </div>
 
@@ -906,3 +1051,4 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
     </div>
   );
 }
+

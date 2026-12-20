@@ -396,8 +396,7 @@ export function exportLoansExcel(
     [
       'Loan Date',
       'Name of Borrower',
-      'Custom Field Label',
-      'Custom Field Value',
+      'Payment Type',
       `Loan Amount (${currency})`,
       'Repayment Dates',
       'Payment Modes',
@@ -410,8 +409,11 @@ export function exportLoansExcel(
     ...loans.map((l) => [
       l.loanDate,
       l.borrowerName,
-      l.customFieldLabel || '-',
-      l.customFieldValue || '-',
+      l.status === 'Paid' || (l.loanAmount > 0 && l.paidAmount >= l.loanAmount)
+        ? 'Full Payment'
+        : l.paidAmount > 0 || l.status === 'Partially Paid'
+          ? 'Part Payment'
+          : 'Unpaid',
       l.loanAmount,
       l.repayments.length > 0 ? l.repayments.map((r) => r.paidDate).join(', ') : '-',
       l.repayments.length > 0 ? l.repayments.map((r) => r.paymentMode).join(', ') : '-',
@@ -423,7 +425,7 @@ export function exportLoansExcel(
       l.paymentDetails || '',
       l.status,
     ]),
-    ['TOTAL', `${loans.length} Loans`, '', '', totalLoan, '', '', '', totalPaid, totalRemaining, '', ''],
+    ['TOTAL', `${loans.length} Loans`, '', totalLoan, '', '', '', totalPaid, totalRemaining, '', ''],
   ];
   saveWorkbook([{ name: 'Loans Register', rows }], `loans-register-${todayIsoDate()}.xlsx`);
 }
@@ -602,8 +604,7 @@ export function exportExecutiveFinancialExcel(params: {
           [
             'Loan Date',
             'Name of Borrower',
-            'Custom Field Label',
-            'Custom Field Value',
+            'Payment Type',
             `Loan Amount (${currency})`,
             'Repayment Dates',
             'Payment Modes',
@@ -616,8 +617,11 @@ export function exportExecutiveFinancialExcel(params: {
           ...loans.map((l) => [
             l.loanDate,
             l.borrowerName,
-            l.customFieldLabel || '-',
-            l.customFieldValue || '-',
+            l.status === 'Paid' || (l.loanAmount > 0 && l.paidAmount >= l.loanAmount)
+              ? 'Full Payment'
+              : l.paidAmount > 0 || l.status === 'Partially Paid'
+                ? 'Part Payment'
+                : 'Unpaid',
             l.loanAmount,
             l.repayments.length > 0 ? l.repayments.map((r) => r.paidDate).join(', ') : '-',
             l.repayments.length > 0 ? l.repayments.map((r) => r.paymentMode).join(', ') : '-',
