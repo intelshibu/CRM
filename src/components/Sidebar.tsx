@@ -1,6 +1,7 @@
 import {
   Building2,
   ClipboardList,
+  Database,
   FileDown,
   FileText,
   FolderCheck,
@@ -33,6 +34,7 @@ export type NavSection =
   | 'loans'
   | 'documents'
   | 'reports'
+  | 'database'
   | 'settings';
 
 interface SidebarProps {
@@ -60,6 +62,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }
   { id: 'loans', label: 'Loans & Repayments', icon: HandCoins },
   { id: 'documents', label: 'Official Documents', icon: FolderCheck },
   { id: 'reports', label: 'PDF & Excel Reports', icon: FileDown },
+  { id: 'database', label: 'Database Backup', icon: Database },
   { id: 'settings', label: 'Workspace Settings', icon: Settings },
 ];
 

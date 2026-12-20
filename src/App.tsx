@@ -18,6 +18,7 @@ import {
   setAutoLogoutNotice,
 } from './lib/sessionTimeout';
 import { AuthGate } from './components/AuthGate';
+import { DatabaseView } from './components/DatabaseView';
 import { EarnestMoneyView } from './components/EarnestMoneyView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GstView } from './components/GstView';
@@ -50,6 +51,7 @@ const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = 
   loans: { title: 'Loans & Repayments', breadcrumb: 'Workspace / Loans & Repayments' },
   documents: { title: 'Firm Official Documents', breadcrumb: 'Workspace / Official Documents' },
   reports: { title: 'Automated PDF & Excel Reports', breadcrumb: 'Workspace / Report Center' },
+  database: { title: 'Database Backup & Restore', breadcrumb: 'Workspace / Database Backup' },
   settings: { title: 'Workspace Settings', breadcrumb: 'Workspace / Settings' },
 };
 
@@ -457,6 +459,10 @@ function DashboardShell() {
               projectExpenses={ops.projectExpenses}
               loans={ops.loans}
             />
+          )}
+
+          {activeSection === 'database' && (
+            <DatabaseView uid={user.uid} ops={ops} />
           )}
 
           {activeSection === 'settings' && (

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { getMariaPool, parseJsonArray } from './db.ts';
+import { registerBackupRoutes } from './backupRoutes.ts';
 import { isSmtpConfigured, sendPasswordResetEmail } from './mailer.ts';
 import {
   clearSessionCookie,
@@ -714,6 +715,7 @@ export function createApiRouter(): Router {
 
   // All data endpoints require valid Bearer auth
   router.use(requireAuth);
+  registerBackupRoutes(router, pool);
 
   // ---------------------------------------------------------------------------
   // Full Operations Snapshot (used by useOperationsData hook in MariaDB mode)

@@ -1,0 +1,1286 @@
+import type { NextFunction, Request, Response, Router } from 'express';
+import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import type { AuthedRequest } from './auth.ts';
+import { parseJsonArray } from './db.ts';
+import {
+  BLUEPRINT_LIMITS,
+  clampString,
+  deriveVendorPurchaseBreakdown,
+  toNonNegNumber,
+} from '../src/lib/validation.ts';
+
+function toNum(val: unknown): number {
+  return toNonNegNumber(typeof val === 'string' || typeof val === 'number' ? val : 0);
+}
+import type {
+  BackupSummaryCounts,
+  ErpBackupPayload,
+  FirmDocumentBackupFile,
+  RestoreMode,
+} from '../src/types/backup.ts';
+import type {
+  BalancePaymentEntry,
+  CurrencyCode,
+  EarnestMoney,
+  EarnestMoneyStatus,
+  FirmDocument,
+  GstPayment,
+  InventoryItem,
+  Invoice,
+  InvoiceItem,
+  InvoiceStatus,
+  LabourPayment,
+  Loan,
+  LoanRepaymentEntry,
+  LoanStatus,
+  PaymentMode,
+  ProjectExpense,
+  PurchaseOrder,
+  PurchaseOrderStatus,
+  SecurityDeposit,
+  SecurityDepositStatus,
+  Vendor,
+  VendorTransaction,
+  VendorTxType,
+  WorkOrder,
+  WorkOrderStatus,
+  WorkspaceProfile,
+} from '../src/types/domain.ts';
+
+const MAX_RECORDS_PER_TABLE = 25000;
+const MAX_DOC_FILE_BYTES = 15 * 1024 * 1024; // 15 MB per uploaded document
+
+function asyncHandler(
+  fn: (req: AuthedRequest, res: Response, next: NextFunction) => Promise<void>,
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    void fn(req as AuthedRequest, res, next).catch(next);
+  };
+}
+
+function coercePaymentMode(val: unknown, fallback: PaymentMode = 'Bank Transfer'): PaymentMode {
+  return BLUEPRINT_LIMITS.LabourPayment.paymentModes.includes(val as PaymentMode)
+    ? (val as PaymentMode)
+    : fallback;
+}
+
+function coerceLoanPaymentMode(val: unknown): PaymentMode {
+  return BLUEPRINT_LIMITS.Loan.paymentModes.includes(val as PaymentMode)
+    ? (val as PaymentMode)
+    : 'Bank Transfer';
+}
+
+function sanitizeId(raw: unknown, fallbackPrefix: string, index: number): string {
+  const cleaned = clampString(String(raw ?? '').trim(), 128);
+  if (!cleaned) {
+    return `${fallbackPrefix}_restored_${Date.now()}_${index}`;
+  }
+  return cleaned;
+}
+
+function assertArray(val: unknown, label: string): Record<string, unknown>[] {
+  if (val === undefined || val === null) return [];
+  if (!Array.isArray(val)) {
+    throw Object.assign(new Error(`Invalid backup format: "${label}" must be an array.`), {
+      status: 400,
+    });
+  }
+  if (val.length > MAX_RECORDS_PER_TABLE) {
+    throw Object.assign(
+      new Error(`Backup "${label}" exceeds maximum allowed ${MAX_RECORDS_PER_TABLE} records.`),
+      { status: 400 },
+    );
+  }
+  return val.map((item) =>
+    typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : {},
+  );
+}
+
+const DATA_TABLES_WITH_ID = [
+  'work_orders',
+  'purchase_orders',
+  'earnest_money',
+  'security_deposits',
+  'inventory_items',
+  'labour_payments',
+  'vendors',
+  'vendor_transactions',
+  'project_expenses',
+  'gst_payments',
+  'loans',
+  'firm_documents',
+  'invoices',
+] as const;
+
+async function assertNoForeignIdConflict(
+  conn: PoolConnection,
+  tableName: (typeof DATA_TABLES_WITH_ID)[number],
+  ids: string[],
+  uid: string,
+): Promise<void> {
+  if (ids.length === 0) return;
+  const CHUNK = 500;
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const slice = ids.slice(i, i + CHUNK);
+    const placeholders = slice.map(() => '?').join(', ');
+    const [rows] = await conn.query<RowDataPacket[]>(
+      `SELECT id FROM ${tableName} WHERE id IN (${placeholders}) AND owner_id <> ? LIMIT 1`,
+      [...slice, uid],
+    );
+    if (rows.length > 0) {
+      throw Object.assign(
+        new Error(`Restore blocked: record ID "${String(rows[0].id)}" belongs to another account.`),
+        { status: 403 },
+      );
+    }
+  }
+}
+
+export function registerBackupRoutes(router: Router, pool: Pool): void {
+  router.get(
+    '/backup/export',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+
+      const [
+        [wsRows],
+        [woRows],
+        [poRows],
+        [emdRows],
+        [sdRows],
+        [invItemRows],
+        [labourRows],
+        [vendorRows],
+        [vtxRows],
+        [expRows],
+        [gstRows],
+        [loanRows],
+        [docRows],
+        [invoiceRows],
+        [docFileRows],
+      ] = await Promise.all([
+        pool.query<RowDataPacket[]>('SELECT * FROM workspaces WHERE owner_id = ? LIMIT 1', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM work_orders WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM purchase_orders WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM earnest_money WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM security_deposits WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM inventory_items WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM labour_payments WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM vendors WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM vendor_transactions WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM project_expenses WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM gst_payments WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM firm_documents WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM invoices WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>(
+          'SELECT doc_id, file_name, file_type, file_size, file_data FROM firm_document_files WHERE owner_id = ?',
+          [uid],
+        ),
+      ]);
+
+      const workspace: WorkspaceProfile | null = wsRows[0]
+        ? {
+            id: String(wsRows[0].id),
+            ownerId: String(wsRows[0].owner_id),
+            companyName: String(wsRows[0].company_name ?? 'Shiv Enterprise ERP'),
+            companyAddress: String(wsRows[0].company_address ?? ''),
+            currencyCode: (wsRows[0].currency_code as CurrencyCode) ?? 'INR',
+            seeded: Boolean(wsRows[0].seeded),
+          }
+        : null;
+
+      const workOrders: WorkOrder[] = woRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderNo: String(d.work_order_no ?? ''),
+        workOrderDate: String(d.work_order_date ?? ''),
+        poNumber: String(d.po_number ?? ''),
+        poDate: String(d.po_date ?? ''),
+        title: String(d.title ?? ''),
+        clientName: String(d.client_name ?? ''),
+        contractValue: Number(d.contract_value ?? 0),
+        startDate: String(d.start_date ?? ''),
+        targetDate: String(d.target_date ?? ''),
+        status: (d.status as WorkOrderStatus) ?? 'Active',
+        notes: String(d.notes ?? ''),
+      }));
+
+      const purchaseOrders: PurchaseOrder[] = poRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        poNumber: String(d.po_number ?? ''),
+        poDate: String(d.po_date ?? ''),
+        poAmount: Number(d.po_amount ?? 0),
+        description: String(d.description ?? ''),
+        status: (d.status as PurchaseOrderStatus) ?? 'Issued',
+      }));
+
+      const earnestMoney: EarnestMoney[] = emdRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        instrumentNo: String(d.instrument_no ?? ''),
+        depositedAmount: Number(d.deposited_amount ?? 0),
+        depositDate: String(d.deposit_date ?? ''),
+        withdrawnAmount: Number(d.withdrawn_amount ?? 0),
+        withdrawalDate: String(d.withdrawal_date ?? ''),
+        status: (d.status as EarnestMoneyStatus) ?? 'Held',
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const securityDeposits: SecurityDeposit[] = sdRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        poId: String(d.po_id ?? ''),
+        poNumber: String(d.po_number ?? ''),
+        subDivisionName: String(d.sub_division_name ?? ''),
+        commencementDate: String(d.commencement_date ?? ''),
+        completionDate: String(d.completion_date ?? ''),
+        cbNo: String(d.cb_no ?? ''),
+        cbDate: String(d.cb_date ?? ''),
+        mbPageNo: String(d.mb_page_no ?? ''),
+        totalBillValue: Number(d.total_bill_value ?? 0),
+        securityAmount: Number(d.security_amount ?? 0),
+        status: (d.status as SecurityDepositStatus) ?? 'Held',
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const inventoryItems: InventoryItem[] = invItemRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        sku: String(d.sku ?? ''),
+        name: String(d.name ?? ''),
+        category: String(d.category ?? ''),
+        unit: String(d.unit ?? ''),
+        quantity: Number(d.quantity ?? 0),
+        minThreshold: Number(d.min_threshold ?? 0),
+        unitCost: Number(d.unit_cost ?? 0),
+        workOrderNo: String(d.work_order_no ?? ''),
+        lastUpdatedDate: String(d.last_updated_date ?? ''),
+      }));
+
+      const labourPayments: LabourPayment[] = labourRows.map((d) => {
+        const balancePayments: BalancePaymentEntry[] = parseJsonArray<Record<string, unknown>>(
+          d.balance_payments,
+        ).map((item) => ({
+          amount: Number(item.amount ?? 0),
+          paymentDate: String(item.paymentDate ?? ''),
+          voucherNo: String(item.voucherNo ?? ''),
+        }));
+        return {
+          id: String(d.id),
+          ownerId: String(d.owner_id),
+          workOrderId: String(d.work_order_id ?? ''),
+          workOrderNo: String(d.work_order_no ?? ''),
+          workerName: String(d.worker_name ?? ''),
+          trade: String(d.trade ?? ''),
+          paymentDate: String(d.payment_date ?? ''),
+          daysWorked: Number(d.days_worked ?? 0),
+          dailyRate: Number(d.daily_rate ?? 0),
+          deductions: Number(d.deductions ?? 0),
+          totalAmount: Number(d.total_amount ?? 0),
+          initialPaid: Number(d.initial_paid ?? 0),
+          balancePaidAmount: Number(d.balance_paid_amount ?? 0),
+          balancePaymentDate: String(d.balance_payment_date ?? ''),
+          balanceVoucherNo: String(d.balance_voucher_no ?? ''),
+          balancePayments,
+          netPaid: Number(d.net_paid ?? 0),
+          balanceAmount: Number(d.balance_amount ?? 0),
+          paymentMode: coercePaymentMode(d.payment_mode),
+          voucherNo: String(d.voucher_no ?? ''),
+        };
+      });
+
+      const vendors: Vendor[] = vendorRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        vendorName: String(d.vendor_name ?? ''),
+        contactPerson: String(d.contact_person ?? ''),
+        phone: String(d.phone ?? ''),
+        category: String(d.category ?? ''),
+        gstOrTaxId: String(d.gst_or_tax_id ?? ''),
+        openingBalance: Number(d.opening_balance ?? 0),
+      }));
+
+      const vendorTransactions: VendorTransaction[] = vtxRows.map((d) => {
+        const txType = (d.tx_type as VendorTxType) ?? 'Purchase';
+        const breakdown = deriveVendorPurchaseBreakdown({
+          txType,
+          amount: Number(d.amount ?? 0),
+          baseAmount: typeof d.base_amount === 'number' ? d.base_amount : Number(d.base_amount ?? 0),
+          gstAmount: typeof d.gst_amount === 'number' ? d.gst_amount : Number(d.gst_amount ?? 0),
+        });
+        return {
+          id: String(d.id),
+          ownerId: String(d.owner_id),
+          vendorId: String(d.vendor_id ?? ''),
+          vendorName: String(d.vendor_name ?? ''),
+          workOrderNo: String(d.work_order_no ?? ''),
+          txType,
+          txDate: String(d.tx_date ?? ''),
+          amount: breakdown.totalAmount,
+          baseAmount: breakdown.baseAmount,
+          gstAmount: breakdown.gstAmount,
+          referenceNo: String(d.reference_no ?? ''),
+          paymentMode: String(d.payment_mode ?? 'Credit'),
+          description: String(d.description ?? ''),
+        };
+      });
+
+      const projectExpenses: ProjectExpense[] = expRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        expenseDate: String(d.expense_date ?? ''),
+        category: String(d.category ?? ''),
+        title: String(d.title ?? ''),
+        paidTo: String(d.paid_to ?? ''),
+        amount: Number(d.amount ?? 0),
+        paymentMode: coercePaymentMode(d.payment_mode),
+        voucherNo: String(d.voucher_no ?? ''),
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const gstPayments: GstPayment[] = gstRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        paymentDate: String(d.payment_date ?? ''),
+        amount: Number(d.amount ?? 0),
+        paymentMode: coercePaymentMode(d.payment_mode),
+        challanNo: String(d.challan_no ?? ''),
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const loans: Loan[] = loanRows.map((d) => {
+        const repayments: LoanRepaymentEntry[] = parseJsonArray<Record<string, unknown>>(
+          d.repayments,
+        ).map((r) => ({
+          amount: Number(r.amount ?? 0),
+          paidDate: String(r.paidDate ?? ''),
+          paymentMode: coerceLoanPaymentMode(r.paymentMode),
+        }));
+        return {
+          id: String(d.id),
+          ownerId: String(d.owner_id),
+          borrowerName: String(d.borrower_name ?? ''),
+          loanAmount: Number(d.loan_amount ?? 0),
+          loanDate: String(d.loan_date ?? ''),
+          customFieldLabel: String(d.custom_field_label ?? ''),
+          customFieldValue: String(d.custom_field_value ?? ''),
+          paidAmount: Number(d.paid_amount ?? 0),
+          paidDate: String(d.paid_date ?? ''),
+          paymentMode: coerceLoanPaymentMode(d.payment_mode),
+          repayments,
+          paymentDetails: String(d.payment_details ?? ''),
+          status: (d.status as LoanStatus) ?? 'Pending',
+        };
+      });
+
+      const firmDocuments: FirmDocument[] = docRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        documentType: String(d.document_type ?? ''),
+        documentTitle: String(d.document_title ?? ''),
+        documentNumber: String(d.document_number ?? ''),
+        issuingAuthority: String(d.issuing_authority ?? ''),
+        issueDate: String(d.issue_date ?? ''),
+        expiryDate: String(d.expiry_date ?? ''),
+        fileName: String(d.file_name ?? ''),
+        fileType: String(d.file_type ?? 'application/pdf'),
+        fileSize: Number(d.file_size ?? 0),
+        hasLocalFile: Boolean(d.has_local_file),
+        hasCloudFile: Boolean(d.has_cloud_file),
+        chunkCount: Number(d.chunk_count ?? 0),
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const invoices: Invoice[] = invoiceRows.map((d) => {
+        const items: InvoiceItem[] = parseJsonArray<Record<string, unknown>>(d.items).map((it) => ({
+          description: String(it.description ?? ''),
+          sac: String(it.sac ?? ''),
+          taxableAmount: Number(it.taxableAmount ?? 0),
+          cgstRate: Number(it.cgstRate ?? 0),
+          cgstAmount: Number(it.cgstAmount ?? 0),
+          sgstRate: Number(it.sgstRate ?? 0),
+          sgstAmount: Number(it.sgstAmount ?? 0),
+          lineTotal: Number(it.lineTotal ?? 0),
+        }));
+        return {
+          id: String(d.id),
+          ownerId: String(d.owner_id),
+          workOrderId: String(d.work_order_id ?? ''),
+          workOrderNo: String(d.work_order_no ?? ''),
+          invoiceNo: String(d.invoice_no ?? ''),
+          invoiceDate: String(d.invoice_date ?? ''),
+          supplierName: String(d.supplier_name ?? ''),
+          supplierAddress: String(d.supplier_address ?? ''),
+          supplierGstin: String(d.supplier_gstin ?? ''),
+          supplierPan: String(d.supplier_pan ?? ''),
+          supplierState: String(d.supplier_state ?? ''),
+          supplierStateCode: String(d.supplier_state_code ?? ''),
+          supplierContact: String(d.supplier_contact ?? ''),
+          billedToName: String(d.billed_to_name ?? ''),
+          billedToAddress: String(d.billed_to_address ?? ''),
+          billedToGstin: String(d.billed_to_gstin ?? ''),
+          billedToPan: String(d.billed_to_pan ?? ''),
+          buyersOrderNo: String(d.buyers_order_no ?? ''),
+          buyersOrderDate: String(d.buyers_order_date ?? ''),
+          mbNo: String(d.mb_no ?? ''),
+          pageNo: String(d.page_no ?? ''),
+          receiptVoucherNo: String(d.receipt_voucher_no ?? ''),
+          receiptVoucherDate: String(d.receipt_voucher_date ?? ''),
+          dateOfCompletion: String(d.date_of_completion ?? ''),
+          poNo: String(d.po_no ?? ''),
+          poDate: String(d.po_date ?? ''),
+          items,
+          totalTaxableAmount: Number(d.total_taxable_amount ?? 0),
+          totalCgstAmount: Number(d.total_cgst_amount ?? 0),
+          totalSgstAmount: Number(d.total_sgst_amount ?? 0),
+          totalInvoiceValue: Number(d.total_invoice_value ?? 0),
+          roundedOffTotal: Number(d.rounded_off_total ?? 0),
+          amountInWords: String(d.amount_in_words ?? ''),
+          bankName: String(d.bank_name ?? ''),
+          bankAccountNo: String(d.bank_account_no ?? ''),
+          bankIfsc: String(d.bank_ifsc ?? ''),
+          jurisdictionNote: String(d.jurisdiction_note ?? ''),
+          certificationNote: String(d.certification_note ?? ''),
+          status: (d.status as InvoiceStatus) ?? 'Draft',
+        };
+      });
+
+      const firmDocumentFiles: FirmDocumentBackupFile[] = docFileRows.map((d) => {
+        const rawData = d.file_data;
+        const buf = Buffer.isBuffer(rawData) ? rawData : Buffer.from(rawData ?? '');
+        return {
+          docId: String(d.doc_id),
+          fileName: String(d.file_name ?? ''),
+          fileType: String(d.file_type ?? 'application/octet-stream'),
+          fileSize: Number(d.file_size ?? buf.length),
+          base64Data: buf.toString('base64'),
+        };
+      });
+
+      const payload: ErpBackupPayload = {
+        format: 'shiv-erp-backup',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        sourceBackend: 'mariadb',
+        workspace,
+        workOrders,
+        purchaseOrders,
+        earnestMoney,
+        securityDeposits,
+        inventoryItems,
+        labourPayments,
+        vendors,
+        vendorTransactions,
+        gstPayments,
+        projectExpenses,
+        loans,
+        firmDocuments,
+        invoices,
+        firmDocumentFiles,
+      };
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(payload);
+    }),
+  );
+
+  router.post(
+    '/backup/restore',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const modeRaw = req.body?.mode;
+      const mode: RestoreMode =
+        modeRaw === 'merge' || modeRaw === 'replace' ? modeRaw : ('' as RestoreMode);
+      if (!mode) {
+        res.status(400).json({ error: 'Invalid restore mode. Choose "merge" or "replace".' });
+        return;
+      }
+
+      const rawBackup = req.body?.backup as Record<string, unknown> | undefined;
+      if (
+        !rawBackup ||
+        typeof rawBackup !== 'object' ||
+        rawBackup.format !== 'shiv-erp-backup' ||
+        Number(rawBackup.version) !== 1
+      ) {
+        res.status(400).json({
+          error: 'Unrecognized backup file. Please upload a valid Shiv Enterprise ERP (.json) backup.',
+        });
+        return;
+      }
+
+      const rawWorkspace =
+        typeof rawBackup.workspace === 'object' && rawBackup.workspace !== null
+          ? (rawBackup.workspace as Record<string, unknown>)
+          : null;
+      const workOrders = assertArray(rawBackup.workOrders, 'workOrders');
+      const purchaseOrders = assertArray(rawBackup.purchaseOrders, 'purchaseOrders');
+      const earnestMoney = assertArray(rawBackup.earnestMoney, 'earnestMoney');
+      const securityDeposits = assertArray(rawBackup.securityDeposits, 'securityDeposits');
+      const inventoryItems = assertArray(rawBackup.inventoryItems, 'inventoryItems');
+      const labourPayments = assertArray(rawBackup.labourPayments, 'labourPayments');
+      const vendors = assertArray(rawBackup.vendors, 'vendors');
+      const vendorTransactions = assertArray(rawBackup.vendorTransactions, 'vendorTransactions');
+      const projectExpenses = assertArray(rawBackup.projectExpenses, 'projectExpenses');
+      const gstPayments = assertArray(rawBackup.gstPayments, 'gstPayments');
+      const loans = assertArray(rawBackup.loans, 'loans');
+      const firmDocuments = assertArray(rawBackup.firmDocuments, 'firmDocuments');
+      const invoices = assertArray(rawBackup.invoices, 'invoices');
+      const firmDocumentFiles = assertArray(rawBackup.firmDocumentFiles, 'firmDocumentFiles');
+
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+
+        if (mode === 'replace') {
+          await conn.query('DELETE FROM workspaces WHERE owner_id = ?', [uid]);
+          await conn.query('DELETE FROM firm_document_files WHERE owner_id = ?', [uid]);
+          for (const tableName of DATA_TABLES_WITH_ID) {
+            await conn.query(`DELETE FROM ${tableName} WHERE owner_id = ?`, [uid]);
+          }
+        } else {
+          const tableIdMap: Record<(typeof DATA_TABLES_WITH_ID)[number], string[]> = {
+            work_orders: workOrders.map((r, i) => sanitizeId(r.id, 'wo', i)),
+            purchase_orders: purchaseOrders.map((r, i) => sanitizeId(r.id, 'po', i)),
+            earnest_money: earnestMoney.map((r, i) => sanitizeId(r.id, 'emd', i)),
+            security_deposits: securityDeposits.map((r, i) => sanitizeId(r.id, 'sd', i)),
+            inventory_items: inventoryItems.map((r, i) => sanitizeId(r.id, 'inv', i)),
+            labour_payments: labourPayments.map((r, i) => sanitizeId(r.id, 'lab', i)),
+            vendors: vendors.map((r, i) => sanitizeId(r.id, 'ven', i)),
+            vendor_transactions: vendorTransactions.map((r, i) => sanitizeId(r.id, 'vtx', i)),
+            project_expenses: projectExpenses.map((r, i) => sanitizeId(r.id, 'exp', i)),
+            gst_payments: gstPayments.map((r, i) => sanitizeId(r.id, 'gst', i)),
+            loans: loans.map((r, i) => sanitizeId(r.id, 'ln', i)),
+            firm_documents: firmDocuments.map((r, i) => sanitizeId(r.id, 'doc', i)),
+            invoices: invoices.map((r, i) => sanitizeId(r.id, 'invoice', i)),
+          };
+          for (const tableName of DATA_TABLES_WITH_ID) {
+            await assertNoForeignIdConflict(conn, tableName, tableIdMap[tableName], uid);
+          }
+
+          const docIds = firmDocumentFiles
+            .map((f) => clampString(String(f.docId ?? '').trim(), 128))
+            .filter(Boolean);
+          if (docIds.length > 0) {
+            const placeholders = docIds.map(() => '?').join(', ');
+            const [conflicts] = await conn.query<RowDataPacket[]>(
+              `SELECT doc_id FROM firm_document_files WHERE doc_id IN (${placeholders}) AND owner_id <> ? LIMIT 1`,
+              [...docIds, uid],
+            );
+            if (conflicts.length > 0) {
+              throw Object.assign(
+                new Error(
+                  `Restore blocked: document file "${String(conflicts[0].doc_id)}" belongs to another account.`,
+                ),
+                { status: 403 },
+              );
+            }
+          }
+        }
+
+        if (rawWorkspace) {
+          const currencyRaw = String(rawWorkspace.currencyCode ?? 'INR');
+          const currency = (
+            BLUEPRINT_LIMITS.WorkspaceProfile.currencyCodes as readonly string[]
+          ).includes(currencyRaw)
+            ? currencyRaw
+            : 'INR';
+          await conn.query(
+            `INSERT INTO workspaces (id, owner_id, company_name, company_address, currency_code, seeded)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               owner_id = VALUES(owner_id),
+               company_name = VALUES(company_name),
+               company_address = VALUES(company_address),
+               currency_code = VALUES(currency_code),
+               seeded = VALUES(seeded)`,
+            [
+              uid,
+              uid,
+              clampString(
+                String(rawWorkspace.companyName ?? 'Shiv Enterprise ERP'),
+                BLUEPRINT_LIMITS.WorkspaceProfile.companyName.maxLength,
+              ),
+              clampString(
+                String(rawWorkspace.companyAddress ?? ''),
+                BLUEPRINT_LIMITS.WorkspaceProfile.companyAddress.maxLength,
+              ),
+              currency,
+              rawWorkspace.seeded ? 1 : 0,
+            ],
+          );
+        }
+
+        for (let i = 0; i < workOrders.length; i++) {
+          const d = workOrders[i];
+          const statusRaw = String(d.status ?? 'Active');
+          const status = (BLUEPRINT_LIMITS.WorkOrder.statuses as readonly string[]).includes(
+            statusRaw,
+          )
+            ? statusRaw
+            : 'Active';
+          await conn.query(
+            `INSERT INTO work_orders (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_no = VALUES(work_order_no),
+               work_order_date = VALUES(work_order_date),
+               po_number = VALUES(po_number),
+               po_date = VALUES(po_date),
+               title = VALUES(title),
+               client_name = VALUES(client_name),
+               contract_value = VALUES(contract_value),
+               start_date = VALUES(start_date),
+               target_date = VALUES(target_date),
+               status = VALUES(status),
+               notes = VALUES(notes)`,
+            [
+              sanitizeId(d.id, 'wo', i),
+              uid,
+              clampString(String(d.workOrderNo ?? ''), BLUEPRINT_LIMITS.WorkOrder.workOrderNo.maxLength),
+              clampString(String(d.workOrderDate ?? ''), 10),
+              clampString(String(d.poNumber ?? ''), BLUEPRINT_LIMITS.WorkOrder.poNumber.maxLength),
+              clampString(String(d.poDate ?? ''), 10),
+              clampString(String(d.title ?? ''), BLUEPRINT_LIMITS.WorkOrder.title.maxLength),
+              clampString(String(d.clientName ?? ''), BLUEPRINT_LIMITS.WorkOrder.clientName.maxLength),
+              toNum(d.contractValue),
+              clampString(String(d.startDate ?? ''), 10),
+              clampString(String(d.targetDate ?? ''), 10),
+              status,
+              clampString(String(d.notes ?? ''), BLUEPRINT_LIMITS.WorkOrder.notes.maxLength),
+            ],
+          );
+        }
+
+        for (let i = 0; i < purchaseOrders.length; i++) {
+          const d = purchaseOrders[i];
+          const statusRaw = String(d.status ?? 'Issued');
+          const status = (BLUEPRINT_LIMITS.PurchaseOrder.statuses as readonly string[]).includes(
+            statusRaw,
+          )
+            ? statusRaw
+            : 'Issued';
+          await conn.query(
+            `INSERT INTO purchase_orders (id, owner_id, work_order_id, work_order_no, po_number, po_date, po_amount, description, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_id = VALUES(work_order_id),
+               work_order_no = VALUES(work_order_no),
+               po_number = VALUES(po_number),
+               po_date = VALUES(po_date),
+               po_amount = VALUES(po_amount),
+               description = VALUES(description),
+               status = VALUES(status)`,
+            [
+              sanitizeId(d.id, 'po', i),
+              uid,
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(String(d.workOrderNo ?? ''), BLUEPRINT_LIMITS.WorkOrder.workOrderNo.maxLength),
+              clampString(String(d.poNumber ?? ''), BLUEPRINT_LIMITS.PurchaseOrder.poNumber.maxLength),
+              clampString(String(d.poDate ?? ''), 10),
+              toNum(d.poAmount),
+              clampString(String(d.description ?? ''), BLUEPRINT_LIMITS.PurchaseOrder.description.maxLength),
+              status,
+            ],
+          );
+        }
+
+        for (let i = 0; i < earnestMoney.length; i++) {
+          const d = earnestMoney[i];
+          const statusRaw = String(d.status ?? 'Held');
+          const status = (BLUEPRINT_LIMITS.EarnestMoney.statuses as readonly string[]).includes(
+            statusRaw,
+          )
+            ? statusRaw
+            : 'Held';
+          await conn.query(
+            `INSERT INTO earnest_money (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, deposit_date, withdrawn_amount, withdrawal_date, status, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_id = VALUES(work_order_id),
+               work_order_no = VALUES(work_order_no),
+               instrument_no = VALUES(instrument_no),
+               deposited_amount = VALUES(deposited_amount),
+               deposit_date = VALUES(deposit_date),
+               withdrawn_amount = VALUES(withdrawn_amount),
+               withdrawal_date = VALUES(withdrawal_date),
+               status = VALUES(status),
+               remarks = VALUES(remarks)`,
+            [
+              sanitizeId(d.id, 'emd', i),
+              uid,
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(String(d.workOrderNo ?? ''), 64),
+              clampString(String(d.instrumentNo ?? ''), BLUEPRINT_LIMITS.EarnestMoney.instrumentNo.maxLength),
+              toNum(d.depositedAmount),
+              clampString(String(d.depositDate ?? ''), 10),
+              toNum(d.withdrawnAmount),
+              clampString(String(d.withdrawalDate ?? ''), 10),
+              status,
+              clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.EarnestMoney.remarks.maxLength),
+            ],
+          );
+        }
+
+        for (let i = 0; i < securityDeposits.length; i++) {
+          const d = securityDeposits[i];
+          const statusRaw = String(d.status ?? 'Held');
+          const status = (BLUEPRINT_LIMITS.SecurityDeposit.statuses as readonly string[]).includes(
+            statusRaw,
+          )
+            ? statusRaw
+            : 'Held';
+          await conn.query(
+            `INSERT INTO security_deposits (id, owner_id, work_order_id, work_order_no, po_id, po_number, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_id = VALUES(work_order_id),
+               work_order_no = VALUES(work_order_no),
+               po_id = VALUES(po_id),
+               po_number = VALUES(po_number),
+               sub_division_name = VALUES(sub_division_name),
+               commencement_date = VALUES(commencement_date),
+               completion_date = VALUES(completion_date),
+               cb_no = VALUES(cb_no),
+               cb_date = VALUES(cb_date),
+               mb_page_no = VALUES(mb_page_no),
+               total_bill_value = VALUES(total_bill_value),
+               security_amount = VALUES(security_amount),
+               status = VALUES(status),
+               remarks = VALUES(remarks)`,
+            [
+              sanitizeId(d.id, 'sd', i),
+              uid,
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(String(d.workOrderNo ?? ''), 64),
+              clampString(String(d.poId ?? ''), 128),
+              clampString(String(d.poNumber ?? ''), 64),
+              clampString(String(d.subDivisionName ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.subDivisionName.maxLength),
+              clampString(String(d.commencementDate ?? ''), 10),
+              clampString(String(d.completionDate ?? ''), 10),
+              clampString(String(d.cbNo ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.cbNo.maxLength),
+              clampString(String(d.cbDate ?? ''), 10),
+              clampString(String(d.mbPageNo ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.mbPageNo.maxLength),
+              toNum(d.totalBillValue),
+              toNum(d.securityAmount),
+              status,
+              clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+            ],
+          );
+        }
+
+        for (let i = 0; i < inventoryItems.length; i++) {
+          const d = inventoryItems[i];
+          await conn.query(
+            `INSERT INTO inventory_items (id, owner_id, sku, name, category, unit, quantity, min_threshold, unit_cost, work_order_no, last_updated_date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               sku = VALUES(sku),
+               name = VALUES(name),
+               category = VALUES(category),
+               unit = VALUES(unit),
+               quantity = VALUES(quantity),
+               min_threshold = VALUES(min_threshold),
+               unit_cost = VALUES(unit_cost),
+               work_order_no = VALUES(work_order_no),
+               last_updated_date = VALUES(last_updated_date)`,
+            [
+              sanitizeId(d.id, 'inv', i),
+              uid,
+              clampString(String(d.sku ?? ''), BLUEPRINT_LIMITS.InventoryItem.sku.maxLength),
+              clampString(String(d.name ?? ''), BLUEPRINT_LIMITS.InventoryItem.name.maxLength),
+              clampString(String(d.category ?? ''), BLUEPRINT_LIMITS.InventoryItem.category.maxLength),
+              clampString(String(d.unit ?? ''), BLUEPRINT_LIMITS.InventoryItem.unit.maxLength),
+              toNum(d.quantity),
+              toNum(d.minThreshold),
+              toNum(d.unitCost),
+              clampString(String(d.workOrderNo ?? ''), 64),
+              clampString(String(d.lastUpdatedDate ?? ''), 10),
+            ],
+          );
+        }
+
+        for (let i = 0; i < labourPayments.length; i++) {
+          const d = labourPayments[i];
+          const balancePayments = Array.isArray(d.balancePayments)
+            ? d.balancePayments.slice(0, BLUEPRINT_LIMITS.LabourPayment.maxBalancePayments).map((bp) => {
+                const entry = typeof bp === 'object' && bp !== null ? (bp as Record<string, unknown>) : {};
+                return {
+                  amount: toNum(entry.amount),
+                  paymentDate: clampString(String(entry.paymentDate ?? ''), 10),
+                  voucherNo: clampString(
+                    String(entry.voucherNo ?? ''),
+                    BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength,
+                  ),
+                };
+              })
+            : [];
+          await conn.query(
+            `INSERT INTO labour_payments (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, voucher_no)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_id = VALUES(work_order_id),
+               work_order_no = VALUES(work_order_no),
+               worker_name = VALUES(worker_name),
+               trade = VALUES(trade),
+               payment_date = VALUES(payment_date),
+               days_worked = VALUES(days_worked),
+               daily_rate = VALUES(daily_rate),
+               deductions = VALUES(deductions),
+               total_amount = VALUES(total_amount),
+               initial_paid = VALUES(initial_paid),
+               balance_paid_amount = VALUES(balance_paid_amount),
+               balance_payment_date = VALUES(balance_payment_date),
+               balance_voucher_no = VALUES(balance_voucher_no),
+               balance_payments = VALUES(balance_payments),
+               net_paid = VALUES(net_paid),
+               balance_amount = VALUES(balance_amount),
+               payment_mode = VALUES(payment_mode),
+               voucher_no = VALUES(voucher_no)`,
+            [
+              sanitizeId(d.id, 'lab', i),
+              uid,
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(String(d.workOrderNo ?? ''), 64),
+              clampString(String(d.workerName ?? ''), BLUEPRINT_LIMITS.LabourPayment.workerName.maxLength),
+              clampString(String(d.trade ?? ''), BLUEPRINT_LIMITS.LabourPayment.trade.maxLength),
+              clampString(String(d.paymentDate ?? ''), 10),
+              toNum(d.daysWorked),
+              toNum(d.dailyRate),
+              toNum(d.deductions),
+              toNum(d.totalAmount),
+              toNum(d.initialPaid),
+              toNum(d.balancePaidAmount),
+              clampString(String(d.balancePaymentDate ?? ''), 10),
+              clampString(
+                String(d.balanceVoucherNo ?? ''),
+                BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength,
+              ),
+              JSON.stringify(balancePayments),
+              toNum(d.netPaid),
+              toNum(d.balanceAmount),
+              coercePaymentMode(d.paymentMode),
+              clampString(String(d.voucherNo ?? ''), BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
+            ],
+          );
+        }
+
+        for (let i = 0; i < vendors.length; i++) {
+          const d = vendors[i];
+          await conn.query(
+            `INSERT INTO vendors (id, owner_id, vendor_name, contact_person, phone, category, gst_or_tax_id, opening_balance)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               vendor_name = VALUES(vendor_name),
+               contact_person = VALUES(contact_person),
+               phone = VALUES(phone),
+               category = VALUES(category),
+               gst_or_tax_id = VALUES(gst_or_tax_id),
+               opening_balance = VALUES(opening_balance)`,
+            [
+              sanitizeId(d.id, 'ven', i),
+              uid,
+              clampString(String(d.vendorName ?? ''), BLUEPRINT_LIMITS.Vendor.vendorName.maxLength),
+              clampString(String(d.contactPerson ?? ''), BLUEPRINT_LIMITS.Vendor.contactPerson.maxLength),
+              clampString(String(d.phone ?? ''), BLUEPRINT_LIMITS.Vendor.phone.maxLength),
+              clampString(String(d.category ?? ''), BLUEPRINT_LIMITS.Vendor.category.maxLength),
+              clampString(String(d.gstOrTaxId ?? ''), BLUEPRINT_LIMITS.Vendor.gstOrTaxId.maxLength),
+              toNum(d.openingBalance),
+            ],
+          );
+        }
+
+        for (let i = 0; i < vendorTransactions.length; i++) {
+          const d = vendorTransactions[i];
+          const txType: VendorTxType = d.txType === 'Payment' ? 'Payment' : 'Purchase';
+          const breakdown = deriveVendorPurchaseBreakdown({
+            txType,
+            amount: toNum(d.amount),
+            baseAmount: d.baseAmount !== undefined ? toNum(d.baseAmount) : undefined,
+            gstAmount: d.gstAmount !== undefined ? toNum(d.gstAmount) : undefined,
+          });
+          await conn.query(
+            `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, description)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               vendor_id = VALUES(vendor_id),
+               vendor_name = VALUES(vendor_name),
+               work_order_no = VALUES(work_order_no),
+               tx_type = VALUES(tx_type),
+               tx_date = VALUES(tx_date),
+               amount = VALUES(amount),
+               base_amount = VALUES(base_amount),
+               gst_amount = VALUES(gst_amount),
+               reference_no = VALUES(reference_no),
+               payment_mode = VALUES(payment_mode),
+               description = VALUES(description)`,
+            [
+              sanitizeId(d.id, 'vtx', i),
+              uid,
+              clampString(String(d.vendorId ?? ''), 128),
+              clampString(String(d.vendorName ?? ''), 120),
+              clampString(String(d.workOrderNo ?? ''), 64),
+              txType,
+              clampString(String(d.txDate ?? ''), 10),
+              breakdown.totalAmount,
+              breakdown.baseAmount,
+              breakdown.gstAmount,
+              clampString(String(d.referenceNo ?? ''), BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
+              clampString(String(d.paymentMode ?? 'Credit'), 32),
+              clampString(String(d.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
+            ],
+          );
+        }
+
+        for (let i = 0; i < projectExpenses.length; i++) {
+          const d = projectExpenses[i];
+          await conn.query(
+            `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, voucher_no, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_id = VALUES(work_order_id),
+               work_order_no = VALUES(work_order_no),
+               expense_date = VALUES(expense_date),
+               category = VALUES(category),
+               title = VALUES(title),
+               paid_to = VALUES(paid_to),
+               amount = VALUES(amount),
+               payment_mode = VALUES(payment_mode),
+               voucher_no = VALUES(voucher_no),
+               remarks = VALUES(remarks)`,
+            [
+              sanitizeId(d.id, 'exp', i),
+              uid,
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(String(d.workOrderNo ?? ''), 64),
+              clampString(String(d.expenseDate ?? ''), 10),
+              clampString(String(d.category ?? ''), BLUEPRINT_LIMITS.ProjectExpense.category.maxLength),
+              clampString(String(d.title ?? ''), BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
+              clampString(String(d.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
+              toNum(d.amount),
+              coercePaymentMode(d.paymentMode),
+              clampString(String(d.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
+              clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
+            ],
+          );
+        }
+
+        for (let i = 0; i < gstPayments.length; i++) {
+          const d = gstPayments[i];
+          await conn.query(
+            `INSERT INTO gst_payments (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, challan_no, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_id = VALUES(work_order_id),
+               work_order_no = VALUES(work_order_no),
+               payment_date = VALUES(payment_date),
+               amount = VALUES(amount),
+               payment_mode = VALUES(payment_mode),
+               challan_no = VALUES(challan_no),
+               remarks = VALUES(remarks)`,
+            [
+              sanitizeId(d.id, 'gst', i),
+              uid,
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(String(d.workOrderNo ?? ''), 64),
+              clampString(String(d.paymentDate ?? ''), 10),
+              toNum(d.amount),
+              coercePaymentMode(d.paymentMode),
+              clampString(String(d.challanNo ?? ''), BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
+              clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
+            ],
+          );
+        }
+
+        for (let i = 0; i < loans.length; i++) {
+          const d = loans[i];
+          const repayments = Array.isArray(d.repayments)
+            ? d.repayments.slice(0, BLUEPRINT_LIMITS.Loan.maxRepayments).map((rep) => {
+                const r = typeof rep === 'object' && rep !== null ? (rep as Record<string, unknown>) : {};
+                return {
+                  amount: toNum(r.amount),
+                  paidDate: clampString(String(r.paidDate ?? ''), 10),
+                  paymentMode: coerceLoanPaymentMode(r.paymentMode),
+                };
+              })
+            : [];
+          const statusRaw = String(d.status ?? 'Pending');
+          const status = (BLUEPRINT_LIMITS.Loan.statuses as readonly string[]).includes(statusRaw)
+            ? statusRaw
+            : 'Pending';
+          await conn.query(
+            `INSERT INTO loans (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, repayments, payment_details, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               borrower_name = VALUES(borrower_name),
+               loan_amount = VALUES(loan_amount),
+               loan_date = VALUES(loan_date),
+               custom_field_label = VALUES(custom_field_label),
+               custom_field_value = VALUES(custom_field_value),
+               paid_amount = VALUES(paid_amount),
+               paid_date = VALUES(paid_date),
+               payment_mode = VALUES(payment_mode),
+               repayments = VALUES(repayments),
+               payment_details = VALUES(payment_details),
+               status = VALUES(status)`,
+            [
+              sanitizeId(d.id, 'ln', i),
+              uid,
+              clampString(String(d.borrowerName ?? ''), BLUEPRINT_LIMITS.Loan.borrowerName.maxLength),
+              toNum(d.loanAmount),
+              clampString(String(d.loanDate ?? ''), 10),
+              clampString(String(d.customFieldLabel ?? ''), BLUEPRINT_LIMITS.Loan.customFieldLabel.maxLength),
+              clampString(String(d.customFieldValue ?? ''), BLUEPRINT_LIMITS.Loan.customFieldValue.maxLength),
+              toNum(d.paidAmount),
+              clampString(String(d.paidDate ?? ''), 10),
+              coerceLoanPaymentMode(d.paymentMode),
+              JSON.stringify(repayments),
+              clampString(String(d.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
+              status,
+            ],
+          );
+        }
+
+        const fileDocIds = new Set(
+          firmDocumentFiles.map((f) => clampString(String(f.docId ?? '').trim(), 128)).filter(Boolean),
+        );
+
+        for (let i = 0; i < firmDocuments.length; i++) {
+          const d = firmDocuments[i];
+          const id = sanitizeId(d.id, 'doc', i);
+          const hasBinary = fileDocIds.has(id);
+          await conn.query(
+            `INSERT INTO firm_documents (id, owner_id, document_type, document_title, document_number, issuing_authority, issue_date, expiry_date, file_name, file_type, file_size, has_local_file, has_cloud_file, chunk_count, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               document_type = VALUES(document_type),
+               document_title = VALUES(document_title),
+               document_number = VALUES(document_number),
+               issuing_authority = VALUES(issuing_authority),
+               issue_date = VALUES(issue_date),
+               expiry_date = VALUES(expiry_date),
+               file_name = VALUES(file_name),
+               file_type = VALUES(file_type),
+               file_size = VALUES(file_size),
+               has_local_file = VALUES(has_local_file),
+               has_cloud_file = VALUES(has_cloud_file),
+               chunk_count = VALUES(chunk_count),
+               remarks = VALUES(remarks)`,
+            [
+              id,
+              uid,
+              clampString(String(d.documentType ?? ''), BLUEPRINT_LIMITS.FirmDocument.documentType.maxLength),
+              clampString(String(d.documentTitle ?? ''), BLUEPRINT_LIMITS.FirmDocument.documentTitle.maxLength),
+              clampString(String(d.documentNumber ?? ''), BLUEPRINT_LIMITS.FirmDocument.documentNumber.maxLength),
+              clampString(
+                String(d.issuingAuthority ?? ''),
+                BLUEPRINT_LIMITS.FirmDocument.issuingAuthority.maxLength,
+              ),
+              clampString(String(d.issueDate ?? ''), 10),
+              clampString(String(d.expiryDate ?? ''), 10),
+              clampString(String(d.fileName ?? ''), BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength),
+              clampString(String(d.fileType ?? 'application/pdf'), BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength),
+              toNum(d.fileSize),
+              hasBinary ? 1 : d.hasLocalFile ? 1 : 0,
+              hasBinary ? 1 : d.hasCloudFile ? 1 : 0,
+              hasBinary ? 1 : Number(d.chunkCount ?? 0),
+              clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.FirmDocument.remarks.maxLength),
+            ],
+          );
+        }
+
+        let restoredFilesCount = 0;
+        for (let i = 0; i < firmDocumentFiles.length; i++) {
+          const f = firmDocumentFiles[i];
+          const docId = clampString(String(f.docId ?? '').trim(), 128);
+          const base64Data = String(f.base64Data ?? '').trim();
+          if (!docId || !base64Data) continue;
+          if (!/^[A-Za-z0-9+/=\s]+$/.test(base64Data)) {
+            throw Object.assign(new Error(`Invalid file encoding for document "${docId}".`), {
+              status: 400,
+            });
+          }
+          const buffer = Buffer.from(base64Data, 'base64');
+          if (buffer.length === 0) continue;
+          if (buffer.length > MAX_DOC_FILE_BYTES) {
+            throw Object.assign(
+              new Error(`Document file "${docId}" exceeds the 15 MB per-file limit.`),
+              { status: 400 },
+            );
+          }
+
+          await conn.query(
+            `INSERT INTO firm_document_files (doc_id, owner_id, file_name, file_type, file_size, file_data)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               file_name = VALUES(file_name),
+               file_type = VALUES(file_type),
+               file_size = VALUES(file_size),
+               file_data = VALUES(file_data)`,
+            [
+              docId,
+              uid,
+              clampString(String(f.fileName ?? 'document.bin'), 255),
+              clampString(String(f.fileType ?? 'application/octet-stream'), 120),
+              buffer.length,
+              buffer,
+            ],
+          );
+          restoredFilesCount++;
+        }
+
+        for (let i = 0; i < invoices.length; i++) {
+          const d = invoices[i];
+          const items = Array.isArray(d.items)
+            ? d.items.slice(0, BLUEPRINT_LIMITS.Invoice.maxItems).map((rawItem) => {
+                const it = typeof rawItem === 'object' && rawItem !== null ? (rawItem as Record<string, unknown>) : {};
+                return {
+                  description: clampString(String(it.description ?? ''), BLUEPRINT_LIMITS.Invoice.itemDescription.maxLength),
+                  sac: clampString(String(it.sac ?? ''), BLUEPRINT_LIMITS.Invoice.itemSac.maxLength),
+                  taxableAmount: toNum(it.taxableAmount),
+                  cgstRate: toNum(it.cgstRate),
+                  cgstAmount: toNum(it.cgstAmount),
+                  sgstRate: toNum(it.sgstRate),
+                  sgstAmount: toNum(it.sgstAmount),
+                  lineTotal: toNum(it.lineTotal),
+                };
+              })
+            : [];
+          const statusRaw = String(d.status ?? 'Draft');
+          const status = (BLUEPRINT_LIMITS.Invoice.statuses as readonly string[]).includes(statusRaw)
+            ? statusRaw
+            : 'Draft';
+
+          await conn.query(
+            `INSERT INTO invoices (
+               id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date,
+               supplier_name, supplier_address, supplier_gstin, supplier_pan, supplier_state, supplier_state_code, supplier_contact,
+               billed_to_name, billed_to_address, billed_to_gstin, billed_to_pan,
+               buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date,
+               date_of_completion, po_no, po_date, items,
+               total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words,
+               bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_id = VALUES(work_order_id),
+               work_order_no = VALUES(work_order_no),
+               invoice_no = VALUES(invoice_no),
+               invoice_date = VALUES(invoice_date),
+               supplier_name = VALUES(supplier_name),
+               supplier_address = VALUES(supplier_address),
+               supplier_gstin = VALUES(supplier_gstin),
+               supplier_pan = VALUES(supplier_pan),
+               supplier_state = VALUES(supplier_state),
+               supplier_state_code = VALUES(supplier_state_code),
+               supplier_contact = VALUES(supplier_contact),
+               billed_to_name = VALUES(billed_to_name),
+               billed_to_address = VALUES(billed_to_address),
+               billed_to_gstin = VALUES(billed_to_gstin),
+               billed_to_pan = VALUES(billed_to_pan),
+               buyers_order_no = VALUES(buyers_order_no),
+               buyers_order_date = VALUES(buyers_order_date),
+               mb_no = VALUES(mb_no),
+               page_no = VALUES(page_no),
+               receipt_voucher_no = VALUES(receipt_voucher_no),
+               receipt_voucher_date = VALUES(receipt_voucher_date),
+               date_of_completion = VALUES(date_of_completion),
+               po_no = VALUES(po_no),
+               po_date = VALUES(po_date),
+               items = VALUES(items),
+               total_taxable_amount = VALUES(total_taxable_amount),
+               total_cgst_amount = VALUES(total_cgst_amount),
+               total_sgst_amount = VALUES(total_sgst_amount),
+               total_invoice_value = VALUES(total_invoice_value),
+               rounded_off_total = VALUES(rounded_off_total),
+               amount_in_words = VALUES(amount_in_words),
+               bank_name = VALUES(bank_name),
+               bank_account_no = VALUES(bank_account_no),
+               bank_ifsc = VALUES(bank_ifsc),
+               jurisdiction_note = VALUES(jurisdiction_note),
+               certification_note = VALUES(certification_note),
+               status = VALUES(status)`,
+            [
+              sanitizeId(d.id, 'invoice', i),
+              uid,
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(String(d.workOrderNo ?? ''), 64),
+              clampString(String(d.invoiceNo ?? ''), BLUEPRINT_LIMITS.Invoice.invoiceNo.maxLength),
+              clampString(String(d.invoiceDate ?? ''), 10),
+              clampString(String(d.supplierName ?? ''), BLUEPRINT_LIMITS.Invoice.supplierName.maxLength),
+              clampString(String(d.supplierAddress ?? ''), BLUEPRINT_LIMITS.Invoice.supplierAddress.maxLength),
+              clampString(String(d.supplierGstin ?? ''), BLUEPRINT_LIMITS.Invoice.supplierGstin.maxLength),
+              clampString(String(d.supplierPan ?? ''), BLUEPRINT_LIMITS.Invoice.supplierPan.maxLength),
+              clampString(String(d.supplierState ?? ''), BLUEPRINT_LIMITS.Invoice.supplierState.maxLength),
+              clampString(String(d.supplierStateCode ?? ''), BLUEPRINT_LIMITS.Invoice.supplierStateCode.maxLength),
+              clampString(String(d.supplierContact ?? ''), BLUEPRINT_LIMITS.Invoice.supplierContact.maxLength),
+              clampString(String(d.billedToName ?? ''), BLUEPRINT_LIMITS.Invoice.billedToName.maxLength),
+              clampString(String(d.billedToAddress ?? ''), BLUEPRINT_LIMITS.Invoice.billedToAddress.maxLength),
+              clampString(String(d.billedToGstin ?? ''), BLUEPRINT_LIMITS.Invoice.billedToGstin.maxLength),
+              clampString(String(d.billedToPan ?? ''), BLUEPRINT_LIMITS.Invoice.billedToPan.maxLength),
+              clampString(String(d.buyersOrderNo ?? ''), BLUEPRINT_LIMITS.Invoice.buyersOrderNo.maxLength),
+              clampString(String(d.buyersOrderDate ?? ''), 10),
+              clampString(String(d.mbNo ?? ''), BLUEPRINT_LIMITS.Invoice.mbNo.maxLength),
+              clampString(String(d.pageNo ?? ''), BLUEPRINT_LIMITS.Invoice.pageNo.maxLength),
+              clampString(String(d.receiptVoucherNo ?? ''), BLUEPRINT_LIMITS.Invoice.receiptVoucherNo.maxLength),
+              clampString(String(d.receiptVoucherDate ?? ''), 10),
+              clampString(String(d.dateOfCompletion ?? ''), 10),
+              clampString(String(d.poNo ?? ''), BLUEPRINT_LIMITS.Invoice.poNo.maxLength),
+              clampString(String(d.poDate ?? ''), 10),
+              JSON.stringify(items),
+              toNum(d.totalTaxableAmount),
+              toNum(d.totalCgstAmount),
+              toNum(d.totalSgstAmount),
+              toNum(d.totalInvoiceValue),
+              toNum(d.roundedOffTotal),
+              clampString(String(d.amountInWords ?? ''), BLUEPRINT_LIMITS.Invoice.amountInWords.maxLength),
+              clampString(String(d.bankName ?? ''), BLUEPRINT_LIMITS.Invoice.bankName.maxLength),
+              clampString(String(d.bankAccountNo ?? ''), BLUEPRINT_LIMITS.Invoice.bankAccountNo.maxLength),
+              clampString(String(d.bankIfsc ?? ''), BLUEPRINT_LIMITS.Invoice.bankIfsc.maxLength),
+              clampString(String(d.jurisdictionNote ?? ''), BLUEPRINT_LIMITS.Invoice.jurisdictionNote.maxLength),
+              clampString(String(d.certificationNote ?? ''), BLUEPRINT_LIMITS.Invoice.certificationNote.maxLength),
+              status,
+            ],
+          );
+        }
+
+        await conn.commit();
+
+        const counts: BackupSummaryCounts = {
+          workOrders: workOrders.length,
+          purchaseOrders: purchaseOrders.length,
+          earnestMoney: earnestMoney.length,
+          securityDeposits: securityDeposits.length,
+          inventoryItems: inventoryItems.length,
+          labourPayments: labourPayments.length,
+          vendors: vendors.length,
+          vendorTransactions: vendorTransactions.length,
+          gstPayments: gstPayments.length,
+          projectExpenses: projectExpenses.length,
+          loans: loans.length,
+          firmDocuments: firmDocuments.length,
+          invoices: invoices.length,
+          firmDocumentFiles: restoredFilesCount,
+        };
+
+        res.json({ ok: true, mode, counts });
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      } finally {
+        conn.release();
+      }
+    }),
+  );
+}

@@ -1,0 +1,65 @@
+import type {
+  EarnestMoney,
+  FirmDocument,
+  GstPayment,
+  InventoryItem,
+  Invoice,
+  LabourPayment,
+  Loan,
+  ProjectExpense,
+  PurchaseOrder,
+  SecurityDeposit,
+  Vendor,
+  VendorTransaction,
+  WorkOrder,
+  WorkspaceProfile,
+} from './domain';
+
+export interface FirmDocumentBackupFile {
+  docId: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  base64Data: string;
+}
+
+export interface ErpBackupPayload {
+  format: 'shiv-erp-backup';
+  version: 1;
+  exportedAt: string;
+  sourceBackend: 'mariadb' | 'firebase';
+  workspace: WorkspaceProfile | null;
+  workOrders: WorkOrder[];
+  purchaseOrders: PurchaseOrder[];
+  earnestMoney: EarnestMoney[];
+  securityDeposits: SecurityDeposit[];
+  inventoryItems: InventoryItem[];
+  labourPayments: LabourPayment[];
+  vendors: Vendor[];
+  vendorTransactions: VendorTransaction[];
+  gstPayments: GstPayment[];
+  projectExpenses: ProjectExpense[];
+  loans: Loan[];
+  firmDocuments: FirmDocument[];
+  invoices: Invoice[];
+  firmDocumentFiles: FirmDocumentBackupFile[];
+}
+
+export type RestoreMode = 'merge' | 'replace';
+
+export interface BackupSummaryCounts {
+  workOrders: number;
+  purchaseOrders: number;
+  earnestMoney: number;
+  securityDeposits: number;
+  inventoryItems: number;
+  labourPayments: number;
+  vendors: number;
+  vendorTransactions: number;
+  gstPayments: number;
+  projectExpenses: number;
+  loans: number;
+  firmDocuments: number;
+  invoices: number;
+  firmDocumentFiles: number;
+}
