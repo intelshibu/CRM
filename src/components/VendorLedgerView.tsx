@@ -62,6 +62,7 @@ export function VendorLedgerView({
   // Transaction Modal (Purchase or Payment)
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<VendorTransaction | null>(null);
+  const [paymentOption, setPaymentOption] = useState<'FULL' | 'PART'>('FULL');
   const [txForm, setTxForm] = useState({
     vendorId: '',
     txType: 'Purchase' as VendorTxType,
@@ -130,6 +131,36 @@ export function VendorLedgerView({
     return computeVendorPurchaseGst(txForm.amount || 0);
   }, [txForm.txType, txForm.amount]);
 
+  const getEffectiveDueForVendor = (vendorId: string, currentEditingTx: VendorTransaction | null) => {
+    const summary = vendorSummaries.find((s) => s.vendor.id === vendorId);
+    const baseRemaining = summary?.remainingBalance ?? 0;
+    if (currentEditingTx && currentEditingTx.vendorId === vendorId) {
+      if (currentEditingTx.txType === 'Payment') {
+        return round2(Math.max(0, baseRemaining + currentEditingTx.amount));
+      }
+      return round2(Math.max(0, baseRemaining - currentEditingTx.amount));
+    }
+    return round2(Math.max(0, baseRemaining));
+  };
+
+  const effectiveVendorDue = useMemo(
+    () => getEffectiveDueForVendor(txForm.vendorId, editingTx),
+    [vendorSummaries, txForm.vendorId, editingTx],
+  );
+
+  const enteredPaymentAmount = useMemo(
+    () => (txForm.txType === 'Payment' ? round2(Math.max(0, Number(txForm.amount || 0))) : 0),
+    [txForm.txType, txForm.amount],
+  );
+
+  const balanceAfterPayment = useMemo(
+    () => round2(effectiveVendorDue - enteredPaymentAmount),
+    [effectiveVendorDue, enteredPaymentAmount],
+  );
+
+  const isLockedFullPayment =
+    txForm.txType === 'Payment' && paymentOption === 'FULL' && effectiveVendorDue > 0;
+
   const selectedVendorObj = vendors.find((v) => v.id === selectedVendorId) ?? null;
 
   const openNewVendor = () => {
@@ -196,12 +227,16 @@ export function VendorLedgerView({
       (selectedVendorId !== 'ALL' ? vendors.find((v) => v.id === selectedVendorId) : undefined) ??
       vendors[0];
 
+    const dueBalance = fallbackVendor ? getEffectiveDueForVendor(fallbackVendor.id, null) : 0;
+    const defaultOption: 'FULL' | 'PART' = txType === 'Payment' && dueBalance > 0 ? 'FULL' : 'PART';
+
     setEditingTx(null);
+    setPaymentOption(defaultOption);
     setTxForm({
       vendorId: fallbackVendor?.id ?? '',
       txType,
       txDate: todayIsoDate(),
-      amount: '',
+      amount: txType === 'Payment' && dueBalance > 0 ? String(dueBalance) : '',
       referenceNo:
         txType === 'Purchase'
           ? `INV-${String(vendorTransactions.length + 1001)}`
@@ -215,7 +250,11 @@ export function VendorLedgerView({
   };
 
   const openEditTx = (tx: VendorTransaction) => {
+    const dueBeforeEdit = getEffectiveDueForVendor(tx.vendorId, tx);
+    const isFull =
+      tx.txType === 'Payment' && dueBeforeEdit > 0 && Math.abs(tx.amount - dueBeforeEdit) <= 0.01;
     setEditingTx(tx);
+    setPaymentOption(isFull ? 'FULL' : 'PART');
     setTxForm({
       vendorId: tx.vendorId,
       txType: tx.txType,
@@ -257,6 +296,15 @@ export function VendorLedgerView({
     const gstAmount = isPurchase ? breakdown!.gstAmount : 0;
     const totalAmount = isPurchase ? breakdown!.totalAmount : round2(rawVal);
 
+    let resolvedDescription = txForm.description.trim();
+    if (!isPurchase && !resolvedDescription && effectiveVendorDue > 0) {
+      if (totalAmount < effectiveVendorDue - 0.009) {
+        resolvedDescription = 'Part payment';
+      } else if (Math.abs(totalAmount - effectiveVendorDue) <= 0.009) {
+        resolvedDescription = 'Full settlement';
+      }
+    }
+
     setSaving(true);
     try {
       if (editingTx) {
@@ -269,7 +317,7 @@ export function VendorLedgerView({
           gstAmount,
           referenceNo: txForm.referenceNo,
           paymentMode: txForm.paymentMode,
-          description: txForm.description,
+          description: resolvedDescription,
         });
       } else if (vendor) {
         await createVendorTransaction(uid, {
@@ -283,7 +331,7 @@ export function VendorLedgerView({
           gstAmount,
           referenceNo: txForm.referenceNo,
           paymentMode: txForm.paymentMode,
-          description: txForm.description,
+          description: resolvedDescription,
         });
       }
       setTxModalOpen(false);
@@ -619,65 +667,65 @@ export function VendorLedgerView({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
-                <th className="py-3 px-4 whitespace-nowrap">Date</th>
-                <th className="py-3 px-4">Vendor</th>
-                <th className="py-3 px-4 whitespace-nowrap">Entry Type</th>
-                <th className="py-3 px-4 whitespace-nowrap">Bill / Ref No</th>
-                <th className="py-3 px-4 whitespace-nowrap">Work Order</th>
-                <th className="py-3 px-4">Description & Mode</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Base Value</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">GST 18%</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Total Amount (+)</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Payment (−)</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Action</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">Date &amp; Type</th>
+                <th className="py-2.5 px-3">Vendor / Bill &amp; WO</th>
+                <th className="py-2.5 px-3">Description &amp; Mode</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Base Value</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">GST 18%</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Total Amount (+)</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Payment (−)</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
+            <tbody className="divide-y divide-slate-100 text-xs">
               {filteredTransactions.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-10 px-4 text-center text-slate-500">
+                  <td colSpan={8} className="py-10 px-4 text-center text-sm text-slate-500">
                     No purchase or payment entries recorded for this selection.
                   </td>
                 </tr>
               ) : (
                 filteredTransactions.map((tx) => (
                   <tr key={tx.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
-                      {tx.txDate}
-                    </td>
-                    <td className="py-3 px-4 font-medium text-slate-900">{tx.vendorName}</td>
-                    <td className="py-3 px-4 text-xs whitespace-nowrap">
-                      <span
-                        className={`font-semibold ${
+                    <td className="py-2.5 px-3 whitespace-nowrap align-top">
+                      <div className="font-mono text-slate-700 tabular-nums">{tx.txDate}</div>
+                      <div
+                        className={`font-semibold mt-0.5 ${
                           tx.txType === 'Purchase' ? 'text-amber-700' : 'text-emerald-700'
                         }`}
                       >
                         {tx.txType}
-                      </span>
+                      </div>
                     </td>
-                    <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
-                      {tx.referenceNo}
+                    <td className="py-2.5 px-3 align-top min-w-[160px]">
+                      <div className="font-medium text-slate-900 text-sm leading-snug">
+                        {tx.vendorName}
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                        {tx.referenceNo}
+                        {tx.workOrderNo ? (
+                          <span className="text-blue-700"> · {tx.workOrderNo}</span>
+                        ) : null}
+                      </div>
                     </td>
-                    <td className="py-3 px-4 font-mono text-xs text-blue-700 whitespace-nowrap">
-                      {tx.workOrderNo || '—'}
+                    <td className="py-2.5 px-3 align-top max-w-[200px]">
+                      <div className="text-slate-700 line-clamp-2">{tx.description || '—'}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">{tx.paymentMode}</div>
                     </td>
-                    <td className="py-3 px-4 text-xs text-slate-600 max-w-xs truncate">
-                      {tx.description || '—'} · {tx.paymentMode}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap align-top">
                       {tx.txType === 'Purchase' ? formatCurrency(tx.baseAmount, currency) : '—'}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap">
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap align-top">
                       {tx.txType === 'Purchase' ? formatCurrency(tx.gstAmount, currency) : '—'}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 font-medium whitespace-nowrap">
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 font-semibold whitespace-nowrap align-top">
                       {tx.txType === 'Purchase' ? formatCurrency(tx.amount, currency) : '—'}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-medium whitespace-nowrap">
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-700 font-semibold whitespace-nowrap align-top">
                       {tx.txType === 'Payment' ? formatCurrency(tx.amount, currency) : '—'}
                     </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
+                    <td className="py-2.5 px-3 text-right whitespace-nowrap align-top">
+                      <div className="inline-flex items-center gap-0.5">
                         <button
                           type="button"
                           onClick={() => openEditTx(tx)}
@@ -703,22 +751,22 @@ export function VendorLedgerView({
             {filteredTransactions.length > 0 && (
               <tfoot>
                 <tr className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
-                  <td colSpan={6} className="py-3 px-4">
+                  <td colSpan={3} className="py-2.5 px-3">
                     Totals ({filteredTransactions.length} Entries)
                   </td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
                     {formatCurrency(txTotals.basePurchased, currency)}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap">
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap">
                     {formatCurrency(txTotals.gstAmount, currency)}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
                     {formatCurrency(txTotals.totalPurchased, currency)}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
                     {formatCurrency(txTotals.totalPaid, currency)}
                   </td>
-                  <td className="py-3 px-4" />
+                  <td className="py-2.5 px-3" />
                 </tr>
               </tfoot>
             )}
@@ -857,7 +905,22 @@ export function VendorLedgerView({
                 required
                 disabled={Boolean(editingTx)}
                 value={txForm.vendorId}
-                onChange={(e) => setTxForm({ ...txForm, vendorId: e.target.value })}
+                onChange={(e) => {
+                  const nextVendorId = e.target.value;
+                  if (txForm.txType === 'Payment') {
+                    const nextDue = getEffectiveDueForVendor(nextVendorId, editingTx);
+                    if (nextDue > 0 && paymentOption === 'FULL') {
+                      setTxForm({ ...txForm, vendorId: nextVendorId, amount: String(nextDue) });
+                    } else if (nextDue <= 0) {
+                      setPaymentOption('PART');
+                      setTxForm({ ...txForm, vendorId: nextVendorId, amount: '' });
+                    } else {
+                      setTxForm({ ...txForm, vendorId: nextVendorId });
+                    }
+                  } else {
+                    setTxForm({ ...txForm, vendorId: nextVendorId });
+                  }
+                }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100 disabled:text-slate-600"
               >
                 {vendors.map((v) => (
@@ -871,13 +934,26 @@ export function VendorLedgerView({
               <label className="block text-xs font-medium text-slate-700 mb-1">Entry Type *</label>
               <select
                 value={txForm.txType}
-                onChange={(e) =>
-                  setTxForm({
-                    ...txForm,
-                    txType: e.target.value as VendorTxType,
-                    paymentMode: e.target.value === 'Purchase' ? 'Credit' : 'NEFT',
-                  })
-                }
+                onChange={(e) => {
+                  const nextType = e.target.value as VendorTxType;
+                  if (nextType === 'Payment') {
+                    const due = getEffectiveDueForVendor(txForm.vendorId, editingTx);
+                    setPaymentOption(due > 0 ? 'FULL' : 'PART');
+                    setTxForm({
+                      ...txForm,
+                      txType: nextType,
+                      paymentMode: 'NEFT',
+                      amount: due > 0 ? String(due) : '',
+                    });
+                  } else {
+                    setTxForm({
+                      ...txForm,
+                      txType: nextType,
+                      paymentMode: 'Credit',
+                      amount: '',
+                    });
+                  }
+                }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
                 <option value="Purchase">Purchase Entry (Increases Balance)</option>
@@ -885,6 +961,71 @@ export function VendorLedgerView({
               </select>
             </div>
           </div>
+
+          {txForm.txType === 'Payment' && (
+            <div className="space-y-2.5 bg-slate-50 border border-slate-200 rounded-md p-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700">Payment Option</span>
+                <div className="inline-flex items-center p-0.5 bg-slate-200/80 rounded-md self-start sm:self-auto">
+                  <button
+                    type="button"
+                    disabled={effectiveVendorDue <= 0}
+                    onClick={() => {
+                      setPaymentOption('FULL');
+                      setTxForm({ ...txForm, amount: String(effectiveVendorDue) });
+                    }}
+                    className={`px-3 py-1 text-xs font-medium rounded cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+                      paymentOption === 'FULL' && effectiveVendorDue > 0
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Full Payment
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentOption('PART');
+                      if (effectiveVendorDue > 0 && enteredPaymentAmount === effectiveVendorDue) {
+                        setTxForm({ ...txForm, amount: String(round2(effectiveVendorDue * 0.5)) });
+                      }
+                    }}
+                    className={`px-3 py-1 text-xs font-medium rounded cursor-pointer transition-colors ${
+                      paymentOption === 'PART' || effectiveVendorDue <= 0
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Part Payment
+                  </button>
+                </div>
+              </div>
+
+              {(paymentOption === 'PART' || effectiveVendorDue <= 0) && effectiveVendorDue > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="text-[11px] text-slate-500">Quick fill:</span>
+                  {[0.25, 0.5, 0.75].map((pct) => {
+                    const presetAmt = round2(effectiveVendorDue * pct);
+                    const isSelected = Math.abs(enteredPaymentAmount - presetAmt) <= 0.01;
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => setTxForm({ ...txForm, amount: String(presetAmt) })}
+                        className={`px-2.5 py-1 text-[11px] font-mono font-medium rounded border cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-blue-700 border-blue-700 text-white'
+                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {Math.round(pct * 100)}% ({formatCurrency(presetAmt, currency)})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
@@ -899,16 +1040,23 @@ export function VendorLedgerView({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                {txForm.txType === 'Purchase' ? 'Base Value *' : 'Amount *'}
+                {txForm.txType === 'Purchase'
+                  ? 'Base Value *'
+                  : isLockedFullPayment
+                    ? 'Full Amount *'
+                    : 'Part Amount *'}
               </label>
               <input
                 type="number"
                 min="0.01"
                 step="0.01"
                 required
+                readOnly={isLockedFullPayment}
                 value={txForm.amount}
                 onChange={(e) => setTxForm({ ...txForm, amount: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                className={`w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md ${
+                  isLockedFullPayment ? 'bg-slate-100 text-slate-700 cursor-not-allowed' : ''
+                }`}
               />
             </div>
             <div>
@@ -944,6 +1092,39 @@ export function VendorLedgerView({
                 <div className="text-[11px] text-slate-500">Total Amount (Incl. GST)</div>
                 <div className="text-sm font-mono tabular-nums font-bold text-slate-900 mt-0.5">
                   {formatCurrency(purchasePreview.totalAmount, currency)}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {txForm.txType === 'Payment' && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3">
+              <div>
+                <div className="text-[11px] text-slate-500">Remaining Due</div>
+                <div className="text-sm font-mono tabular-nums font-medium text-slate-900 mt-0.5">
+                  {formatCurrency(effectiveVendorDue, currency)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">This Payment</div>
+                <div className="text-sm font-mono tabular-nums font-medium text-emerald-700 mt-0.5">
+                  {formatCurrency(enteredPaymentAmount, currency)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">
+                  {balanceAfterPayment < 0 ? 'Advance / Overpaid' : 'Balance After Payment'}
+                </div>
+                <div
+                  className={`text-sm font-mono tabular-nums font-bold mt-0.5 ${
+                    balanceAfterPayment < 0
+                      ? 'text-amber-700'
+                      : balanceAfterPayment > 0
+                        ? 'text-red-700'
+                        : 'text-emerald-700'
+                  }`}
+                >
+                  {formatCurrency(Math.abs(balanceAfterPayment), currency)}
                 </div>
               </div>
             </div>
@@ -986,6 +1167,13 @@ export function VendorLedgerView({
               maxLength={BLUEPRINT_LIMITS.VendorTransaction.description.maxLength}
               value={txForm.description}
               onChange={(e) => setTxForm({ ...txForm, description: e.target.value })}
+              placeholder={
+                txForm.txType === 'Payment'
+                  ? paymentOption === 'PART'
+                    ? 'e.g., Part payment against bill (auto-filled if left blank)'
+                    : 'e.g., Full settlement (auto-filled if left blank)'
+                  : ''
+              }
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
             />
           </div>

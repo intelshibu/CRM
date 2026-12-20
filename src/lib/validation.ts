@@ -287,7 +287,8 @@ export function deriveVendorPurchaseBreakdown(tx: {
     typeof tx.baseAmount === 'number' &&
     Number.isFinite(tx.baseAmount) &&
     typeof tx.gstAmount === 'number' &&
-    Number.isFinite(tx.gstAmount)
+    Number.isFinite(tx.gstAmount) &&
+    (tx.baseAmount > 0 || totalAmount === 0)
   ) {
     return {
       baseAmount: round2(tx.baseAmount),

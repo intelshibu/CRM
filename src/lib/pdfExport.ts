@@ -356,7 +356,7 @@ export function exportLabourPaymentsPdf(
     head: [
       [
         'WO No',
-        'Worker / Gang',
+        'Worker',
         'Total Amt',
         '1st Paid (Date / Vch)',
         'Bal. Paid (Date / Vch)',
@@ -835,7 +835,7 @@ export function exportExecutiveFinancialPdf(params: {
   doc.text('5. Labour Payments Summary', 40, y);
   autoTable(doc, {
     startY: y + 8,
-    head: [['WO No', 'Worker / Gang', 'Total Amt', '1st Paid (Date / Vch)', 'Bal. Paid (Date / Vch)', 'Total Paid', 'Balance']],
+    head: [['WO No', 'Worker', 'Total Amt', '1st Paid (Date / Vch)', 'Bal. Paid (Date / Vch)', 'Total Paid', 'Balance']],
     body: params.labourPayments.map((l) => [
       l.workOrderNo,
       `${l.workerName} (${l.trade})`,

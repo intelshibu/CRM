@@ -220,7 +220,7 @@ export function exportLabourPaymentsExcel(
   const rows: (string | number)[][] = [
     [
       'Work Order No',
-      'Worker / Gang',
+      'Worker',
       'Trade',
       `Total Amount (${currency})`,
       '1st Payment Date',
