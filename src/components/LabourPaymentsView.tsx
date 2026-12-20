@@ -82,6 +82,14 @@ export function LabourPaymentsView({
     return { totalBalancePaid: balRounded, totalPaid: paid, remainingBalance: rem };
   }, [form.totalAmount, form.initialPaid, form.balancePayments]);
 
+  const workOrderById = useMemo(() => {
+    const map = new Map<string, WorkOrder>();
+    for (const w of workOrders) {
+      map.set(w.id, w);
+    }
+    return map;
+  }, [workOrders]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return labourPayments
@@ -90,10 +98,12 @@ export function LabourPaymentsView({
         if (fromDate && p.paymentDate < fromDate) return false;
         if (toDate && p.paymentDate > toDate) return false;
         if (!q) return true;
+        const clientName = workOrderById.get(p.workOrderId)?.clientName ?? '';
         return (
           p.workerName.toLowerCase().includes(q) ||
           p.trade.toLowerCase().includes(q) ||
           p.workOrderNo.toLowerCase().includes(q) ||
+          clientName.toLowerCase().includes(q) ||
           p.voucherNo.toLowerCase().includes(q) ||
           p.balanceVoucherNo.toLowerCase().includes(q) ||
           p.balancePayments.some(
@@ -102,7 +112,7 @@ export function LabourPaymentsView({
         );
       })
       .sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
-  }, [labourPayments, search, woFilter, fromDate, toDate]);
+  }, [labourPayments, workOrderById, search, woFilter, fromDate, toDate]);
 
   const totals = useMemo(() => {
     return {
@@ -271,7 +281,7 @@ export function LabourPaymentsView({
     setError(null);
     const wo = workOrders.find((w) => w.id === form.workOrderId);
     if (!wo && !editing) {
-      setError('Please create or select a Work Order first.');
+      setError('Please select a Client / Work Order first.');
       return;
     }
     if (!form.workerName.trim() || !form.paymentDate) {
@@ -604,7 +614,7 @@ export function LabourPaymentsView({
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Work Order *</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Client Name *</label>
               <select
                 required
                 disabled={Boolean(editing)}
@@ -614,7 +624,7 @@ export function LabourPaymentsView({
               >
                 {workOrders.map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.workOrderNo} — {w.title}
+                    {w.clientName ? `${w.clientName} (${w.workOrderNo})` : `${w.workOrderNo} — ${w.title}`}
                   </option>
                 ))}
               </select>
