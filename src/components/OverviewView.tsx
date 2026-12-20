@@ -422,6 +422,9 @@ export function OverviewView({
         labourPayments={labourPayments}
         projectExpenses={projectExpenses}
         inventoryItems={inventoryItems}
+        invoices={invoices}
+        vendorTransactions={vendorTransactions}
+        gstPayments={gstPayments}
       />
 
       {/* Work Order Financial Tracking Matrix */}
