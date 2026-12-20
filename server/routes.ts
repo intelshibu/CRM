@@ -467,6 +467,7 @@ export function createApiRouter(): Router {
     '/auth/me',
     requireAuth,
     asyncHandler(async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
       res.json({ user: req.authUser });
     }),
   );

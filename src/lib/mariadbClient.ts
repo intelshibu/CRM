@@ -47,6 +47,7 @@ export async function apiRequest<T = unknown>(
     ...init,
     headers,
     credentials: 'same-origin',
+    cache: 'no-store',
   });
   if (res.status === 401 && path !== '/api/auth/me' && path !== '/api/auth/login') {
     unauthorizedHandler?.();
