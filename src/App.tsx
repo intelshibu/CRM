@@ -332,6 +332,7 @@ function DashboardShell() {
               projectExpenses={ops.projectExpenses}
               loans={ops.loans}
               invoices={ops.invoices}
+              gstPayments={ops.gstPayments}
               onNavigate={setActiveSection}
             />
           )}

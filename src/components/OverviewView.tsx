@@ -3,11 +3,13 @@ import { Database, FileDown, FileSpreadsheet, ArrowUpRight } from 'lucide-react'
 import { formatCurrency, formatDisplayDate, formatNumber } from '../lib/format';
 import { seedSampleOperationsData } from '../lib/firestoreService';
 import { exportExecutiveFinancialExcel } from '../lib/excelExport';
+import { buildGstSummary } from '../lib/gstSummary';
 import { exportExecutiveFinancialPdf } from '../lib/pdfExport';
 import { CostAnalysisBarChart } from './CostAnalysisBarChart';
 import type {
   CurrencyCode,
   EarnestMoney,
+  GstPayment,
   InventoryItem,
   Invoice,
   LabourPayment,
@@ -37,6 +39,7 @@ interface OverviewViewProps {
   projectExpenses: ProjectExpense[];
   loans: Loan[];
   invoices: Invoice[];
+  gstPayments: GstPayment[];
   onNavigate: (section: NavSection) => void;
 }
 
@@ -55,6 +58,7 @@ export function OverviewView({
   projectExpenses,
   loans,
   invoices,
+  gstPayments,
   onNavigate,
 }: OverviewViewProps) {
   const [seeding, setSeeding] = useState(false);
@@ -127,6 +131,18 @@ export function OverviewView({
       invoiceGstTotal,
     };
   }, [workOrders, purchaseOrders, earnestMoney, securityDeposits, inventoryItems, labourPayments, vendorSummaries, projectExpenses, loans, invoices]);
+
+  const gstTotals = useMemo(
+    () =>
+      buildGstSummary({
+        workOrders,
+        invoices,
+        vendorTransactions,
+        gstPayments,
+        invoiceScope: 'ACTIVE',
+      }).totals,
+    [workOrders, invoices, vendorTransactions, gstPayments],
+  );
 
   const workOrderRollup = useMemo(() => {
     return workOrders.map((wo) => {
@@ -358,22 +374,40 @@ export function OverviewView({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-lg p-5 flex items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="text-xs text-slate-500">Loans Outstanding</div>
-            <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
-              {formatCurrency(metrics.loanRemaining, currency)}
+          <div className="space-y-1 min-w-0">
+            <div className="text-xs text-slate-500">
+              {gstTotals.gstBalanceDue > 0
+                ? 'GST Payable Due'
+                : gstTotals.netGst < 0
+                  ? 'GST Input Tax Credit (ITC)'
+                  : 'GST Payable Due'}
+            </div>
+            <div
+              className={`text-xl font-bold font-mono tabular-nums ${
+                gstTotals.gstBalanceDue > 0 ? 'text-red-700' : 'text-emerald-700'
+              }`}
+            >
+              {formatCurrency(
+                gstTotals.gstBalanceDue > 0
+                  ? gstTotals.gstBalanceDue
+                  : gstTotals.netGst < 0
+                    ? Math.abs(gstTotals.netGst)
+                    : 0,
+                currency,
+              )}
             </div>
             <div className="text-xs text-slate-500 font-mono tabular-nums">
-              Paid: {formatCurrency(metrics.loanPaid, currency)} / Total:{' '}
-              {formatCurrency(metrics.loanTotal, currency)} ({loans.length} Loans)
+              Out: {formatCurrency(gstTotals.outputGst, currency)} · In:{' '}
+              {formatCurrency(gstTotals.inputGst, currency)} · Paid:{' '}
+              {formatCurrency(gstTotals.gstPaid, currency)}
             </div>
           </div>
           <button
             type="button"
-            onClick={() => onNavigate('loans')}
+            onClick={() => onNavigate('gst')}
             className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline cursor-pointer whitespace-nowrap shrink-0"
           >
-            <span>Open Loans</span>
+            <span>Open GST</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
         </div>
