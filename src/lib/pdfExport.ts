@@ -22,87 +22,389 @@ import type {
   WorkspaceProfile,
 } from '../types/domain';
 
+const PDF_NAVY: [number, number, number] = [15, 23, 42];
+const PDF_SLATE_TEXT: [number, number, number] = [51, 65, 85];
+const PDF_CRIMSON: [number, number, number] = [185, 28, 28];
+const PDF_BORDER: [number, number, number] = [30, 41, 59];
+const PDF_TINT_HEADER: [number, number, number] = [241, 245, 249];
+const PDF_TINT_LABEL: [number, number, number] = [248, 250, 252];
+const PDF_TINT_TOTAL: [number, number, number] = [226, 232, 240];
+const PDF_MARGIN = 28;
+const PDF_FOOTER_SAFE_BOTTOM = 48;
+
 interface ReportMeta {
   workspace: WorkspaceProfile | null;
   reportTitle: string;
   subtitle?: string;
 }
 
-function createReportDoc(meta: ReportMeta): { doc: jsPDF; currency: CurrencyCode; startY: number } {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
-  const currency = meta.workspace?.currencyCode ?? 'INR';
-  const companyName = meta.workspace?.companyName || 'Shiv Enterprise ERP';
-  const companyAddress = meta.workspace?.companyAddress || '';
-
-  // Top Header Band
-  doc.setFillColor(15, 23, 42); // Slate 900
-  doc.rect(0, 0, doc.internal.pageSize.getWidth(), 78, 'F');
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(15);
-  doc.text(companyName, 40, 32);
-
-  if (companyAddress) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.setTextColor(203, 213, 225);
-    doc.text(companyAddress, 40, 48);
-  }
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(203, 213, 225);
-  doc.text(`Generated: ${todayIsoDate()}`, doc.internal.pageSize.getWidth() - 40, 32, {
-    align: 'right',
-  });
-  doc.text(`Currency: ${currency}`, doc.internal.pageSize.getWidth() - 40, 48, {
-    align: 'right',
-  });
-
-  // Report Title
-  doc.setTextColor(15, 23, 42);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text(meta.reportTitle, 40, 108);
-
-  if (meta.subtitle) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.5);
-    doc.setTextColor(71, 85, 105);
-    doc.text(meta.subtitle, 40, 124);
-  }
-
-  return { doc, currency, startY: meta.subtitle ? 140 : 126 };
+function drawPdfText(
+  doc: jsPDF,
+  text: string,
+  x: number,
+  y: number,
+  maxW: number,
+  opts?: {
+    bold?: boolean;
+    italic?: boolean;
+    size?: number;
+    align?: 'left' | 'center' | 'right';
+    color?: [number, number, number];
+  },
+): void {
+  const style =
+    opts?.bold && opts?.italic
+      ? 'bolditalic'
+      : opts?.bold
+        ? 'bold'
+        : opts?.italic
+          ? 'italic'
+          : 'normal';
+  doc.setFont('helvetica', style);
+  doc.setFontSize(opts?.size ?? 8);
+  const [r, g, b] = opts?.color ?? PDF_NAVY;
+  doc.setTextColor(r, g, b);
+  doc.text(text, x, y, { maxWidth: maxW, align: opts?.align ?? 'left' });
 }
 
-function addPageNumbers(doc: jsPDF): void {
+function drawTopBrandAccentBar(doc: jsPDF): void {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const contentW = pageWidth - PDF_MARGIN * 2;
+  doc.setFillColor(...PDF_CRIMSON);
+  doc.rect(PDF_MARGIN, 16, 130, 3.5, 'F');
+  doc.setFillColor(...PDF_NAVY);
+  doc.rect(PDF_MARGIN + 130, 16, contentW - 130, 3.5, 'F');
+}
+
+function drawInvoiceLetterhead(
+  doc: jsPDF,
+  logoDataUrl: string | null,
+): void {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const contentW = pageWidth - PDF_MARGIN * 2;
+
+  drawTopBrandAccentBar(doc);
+
+  const lhTop = 24;
+  const logoSize = 68;
+  if (logoDataUrl) {
+    doc.addImage(logoDataUrl, 'PNG', PDF_MARGIN + 2, lhTop + 4, logoSize, logoSize);
+  }
+
+  const textX = PDF_MARGIN + logoSize + 14;
+  const maxHeaderW = PDF_MARGIN + contentW - textX;
+
+  drawPdfText(doc, 'M/S Shiv Enterprise', textX, lhTop + 17, maxHeaderW, {
+    bold: true,
+    size: 14.5,
+    color: PDF_NAVY,
+  });
+  drawPdfText(
+    doc,
+    'Barthakur Mill Road, Ulubari, Guwahati - 781007',
+    textX,
+    lhTop + 31,
+    maxHeaderW,
+    { bold: false, size: 8.8, color: PDF_SLATE_TEXT },
+  );
+  drawPdfText(
+    doc,
+    'Govt Reg Electrical Contractor and Supplier',
+    textX,
+    lhTop + 44,
+    maxHeaderW,
+    { bold: true, size: 9.2, color: PDF_CRIMSON },
+  );
+  drawPdfText(doc, 'GSTIN No : 18ASKPM4238N1Z4', textX, lhTop + 57, maxHeaderW, {
+    bold: true,
+    size: 8.6,
+    color: PDF_NAVY,
+  });
+  drawPdfText(
+    doc,
+    'Phone No : 9864602637   |   Email : hello@shiventerprise.org',
+    textX,
+    lhTop + 70,
+    maxHeaderW,
+    { bold: false, size: 8.3, color: PDF_SLATE_TEXT },
+  );
+
+  // Double rule beneath letterhead
+  doc.setFillColor(...PDF_NAVY);
+  doc.rect(PDF_MARGIN, 104, contentW, 1.5, 'F');
+  doc.setFillColor(...PDF_CRIMSON);
+  doc.rect(PDF_MARGIN, 107, contentW, 0.75, 'F');
+}
+
+function drawInvoiceTitleBar(
+  doc: jsPDF,
+  title: string,
+  titleBarY = 115,
+  titleBarH = 22,
+  fontSize = 11,
+): void {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const contentW = pageWidth - PDF_MARGIN * 2;
+  doc.setFillColor(...PDF_TINT_HEADER);
+  doc.setDrawColor(...PDF_BORDER);
+  doc.setLineWidth(0.75);
+  doc.rect(PDF_MARGIN, titleBarY, contentW, titleBarH, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(fontSize);
+  doc.setTextColor(...PDF_NAVY);
+  const label = title.toUpperCase();
+  doc.text(label, pageWidth / 2, titleBarY + 14.8, { align: 'center' });
+  const titleW = doc.getTextWidth(label);
+  doc.setDrawColor(...PDF_NAVY);
+  doc.setLineWidth(0.8);
+  doc.line(pageWidth / 2 - titleW / 2, titleBarY + 17, pageWidth / 2 + titleW / 2, titleBarY + 17);
+}
+
+async function createReportDoc(
+  meta: ReportMeta,
+): Promise<{ doc: jsPDF; currency: CurrencyCode; startY: number }> {
+  const logoDataUrl = await loadInvoiceLogoDataUrl();
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const contentW = pageWidth - PDF_MARGIN * 2;
+  const currency = meta.workspace?.currencyCode ?? 'INR';
+
+  drawInvoiceLetterhead(doc, logoDataUrl);
+  drawInvoiceTitleBar(doc, meta.reportTitle, 115, 22, 10.6);
+
+  // Flush metadata strip below title bar matching invoice box grid
+  const metaY = 137;
+  const metaRight = `Generated: ${formatDisplayDate(todayIsoDate())}   |   Currency: ${currency}`;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  const rightW = doc.getTextWidth(metaRight) + 16;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.4);
+  const leftMaxW = Math.max(120, contentW - rightW - 14);
+  const subLines = meta.subtitle
+    ? (doc.splitTextToSize(meta.subtitle, leftMaxW) as string[])
+    : [];
+  const metaH = Math.max(19, subLines.length * 10 + 8);
+
+  doc.setFillColor(...PDF_TINT_LABEL);
+  doc.setDrawColor(...PDF_BORDER);
+  doc.setLineWidth(0.65);
+  doc.rect(PDF_MARGIN, metaY, contentW, metaH, 'FD');
+
+  if (subLines.length > 0) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.4);
+    doc.setTextColor(...PDF_SLATE_TEXT);
+    const textH = subLines.length * 9.5;
+    const textStartY = metaY + Math.max(11, (metaH - textH) / 2 + 6.5);
+    doc.text(subLines, PDF_MARGIN + 6, textStartY, { lineHeightFactor: 1.25 });
+  }
+
+  doc.line(PDF_MARGIN + contentW - rightW, metaY, PDF_MARGIN + contentW - rightW, metaY + metaH);
+  drawPdfText(
+    doc,
+    metaRight,
+    PDF_MARGIN + contentW - 6,
+    metaY + metaH / 2 + 2.5,
+    rightW - 10,
+    { bold: true, size: 7.2, align: 'right', color: PDF_NAVY },
+  );
+
+  return { doc, currency, startY: metaY + metaH + 12 };
+}
+
+function drawInvoiceFooterAndWatermark(
+  doc: jsPDF,
+  opts?: {
+    showPageNumbers?: boolean;
+    watermarkOpacity?: number;
+    leftFooterText?: string;
+    repeatTopAccentBar?: boolean;
+  },
+): void {
   const pageCount = doc.getNumberOfPages();
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
+  const contentW = pageWidth - PDF_MARGIN * 2;
+  const wmText = 'M/S Shiv Enterprise';
+  const wmFontSize = 44;
+  const wmAngleDeg = 35;
+  const wmAngleRad = (wmAngleDeg * Math.PI) / 180;
+  const wmOpacity = opts?.watermarkOpacity ?? 0.045;
+
   for (let i = 1; i <= pageCount; i++) {
     doc.setPage(i);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(100, 116, 139);
-    doc.text(`Page ${i} of ${pageCount}`, pageWidth - 40, pageHeight - 22, { align: 'right' });
-    doc.text('Shiv Enterprise ERP — Financial & Operations Report', 40, pageHeight - 22);
+
+    if (opts?.repeatTopAccentBar && i > 1) {
+      drawTopBrandAccentBar(doc);
+    }
+
+    // Footer rule & brand bar matching Tax Invoice PDF
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.6);
+    doc.line(PDF_MARGIN, pageHeight - 36, PDF_MARGIN + contentW, pageHeight - 36);
+
+    if (opts?.leftFooterText) {
+      drawPdfText(doc, opts.leftFooterText, PDF_MARGIN, pageHeight - 25, contentW * 0.35, {
+        size: 7.2,
+        align: 'left',
+        color: PDF_SLATE_TEXT,
+      });
+    }
+
+    drawPdfText(
+      doc,
+      'Printed by Shiv Enterprise ERP System',
+      pageWidth / 2,
+      pageHeight - 25,
+      contentW,
+      { size: 7.2, align: 'center', color: PDF_SLATE_TEXT },
+    );
+
+    if (opts?.showPageNumbers) {
+      drawPdfText(
+        doc,
+        `Page ${i} of ${pageCount}`,
+        PDF_MARGIN + contentW,
+        pageHeight - 25,
+        100,
+        { bold: true, size: 7.2, align: 'right', color: PDF_NAVY },
+      );
+    }
+
+    doc.setFillColor(...PDF_CRIMSON);
+    doc.rect(PDF_MARGIN, pageHeight - 16, 130, 3, 'F');
+    doc.setFillColor(...PDF_NAVY);
+    doc.rect(PDF_MARGIN + 130, pageHeight - 16, contentW - 130, 3, 'F');
+
+    // Subtle centered diagonal watermark
+    doc.saveGraphicsState();
+    doc.setGState(new GState({ opacity: wmOpacity }));
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(wmFontSize);
+    doc.setTextColor(...PDF_NAVY);
+    const textW = doc.getTextWidth(wmText);
+    const capH = wmFontSize * 0.35;
+    const wmX =
+      pageWidth / 2 - (textW / 2) * Math.cos(wmAngleRad) + (capH / 2) * Math.sin(wmAngleRad);
+    const wmY =
+      pageHeight / 2 + (textW / 2) * Math.sin(wmAngleRad) + (capH / 2) * Math.cos(wmAngleRad);
+    doc.text(wmText, wmX, wmY, { angle: wmAngleDeg });
+    doc.restoreGraphicsState();
   }
+}
+
+function addPageNumbers(doc: jsPDF): void {
+  drawInvoiceFooterAndWatermark(doc, {
+    showPageNumbers: true,
+    watermarkOpacity: 0.045,
+    leftFooterText: 'M/S Shiv Enterprise — Official Report',
+    repeatTopAccentBar: true,
+  });
+}
+
+function drawReportSectionHeading(doc: jsPDF, text: string, y: number): number {
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const nextY = y + 54 > pageHeight - PDF_FOOTER_SAFE_BOTTOM ? 38 : y;
+  if (nextY === 38) {
+    doc.addPage();
+  }
+  doc.setFillColor(...PDF_CRIMSON);
+  doc.rect(PDF_MARGIN, nextY - 8.5, 2.8, 11, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...PDF_NAVY);
+  doc.text(text, PDF_MARGIN + 7, nextY);
+  return nextY + 6;
+}
+
+type AutoTableOptions = Parameters<typeof autoTable>[1];
+
+function reportTable(doc: jsPDF, opts: AutoTableOptions): void {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const contentW = pageWidth - PDF_MARGIN * 2;
+  const userDidParseCell = opts.didParseCell;
+
+  autoTable(doc, {
+    ...opts,
+    margin: {
+      left: PDF_MARGIN,
+      right: PDF_MARGIN,
+      top: 28,
+      bottom: PDF_FOOTER_SAFE_BOTTOM,
+      ...(typeof opts.margin === 'object' && opts.margin !== null ? opts.margin : {}),
+    },
+    tableWidth: opts.tableWidth ?? contentW,
+    theme: 'grid',
+    showFoot: opts.showFoot ?? 'lastPage',
+    styles: {
+      font: 'helvetica',
+      fontSize: 7.2,
+      textColor: PDF_NAVY,
+      lineColor: PDF_BORDER,
+      lineWidth: 0.55,
+      cellPadding: 4.5,
+      valign: 'middle',
+      overflow: 'linebreak',
+      ...opts.styles,
+    },
+    headStyles: {
+      fillColor: PDF_TINT_HEADER,
+      textColor: PDF_NAVY,
+      fontStyle: 'bold',
+      fontSize: 7.2,
+      valign: 'middle',
+      lineColor: PDF_BORDER,
+      lineWidth: 0.65,
+      minCellHeight: 22,
+      ...opts.headStyles,
+    },
+    footStyles: {
+      fillColor: PDF_TINT_TOTAL,
+      textColor: PDF_NAVY,
+      fontStyle: 'bold',
+      fontSize: 7.2,
+      valign: 'middle',
+      lineColor: PDF_BORDER,
+      lineWidth: 0.65,
+      ...opts.footStyles,
+    },
+    alternateRowStyles: {
+      fillColor: [255, 255, 255],
+      ...opts.alternateRowStyles,
+    },
+    didParseCell: (data) => {
+      if (data.section === 'body') {
+        const rawRow = data.row.raw;
+        const firstCell = Array.isArray(rawRow) ? rawRow[0] : undefined;
+        if (firstCell === 'TOTAL') {
+          data.cell.styles.fillColor = PDF_TINT_TOTAL;
+          data.cell.styles.textColor = PDF_NAVY;
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.lineColor = PDF_BORDER;
+          data.cell.styles.lineWidth = 0.65;
+        }
+      }
+      if (userDidParseCell) userDidParseCell(data);
+    },
+  });
 }
 
 function getLastY(doc: jsPDF, fallback: number): number {
   const withTable = doc as jsPDF & { lastAutoTable?: { finalY: number } };
-  return (withTable.lastAutoTable?.finalY ?? fallback) + 22;
+  return (withTable.lastAutoTable?.finalY ?? fallback) + 18;
 }
 
-export function exportWorkOrdersAndPosPdf(
+export async function exportWorkOrdersAndPosPdf(
   workspace: WorkspaceProfile | null,
   workOrders: WorkOrder[],
   purchaseOrders: PurchaseOrder[],
   subtitle?: string,
-): void {
+): Promise<void> {
   const poCount = workOrders.filter((w) => Boolean(w.poNumber)).length + purchaseOrders.length;
-  const { doc, currency, startY } = createReportDoc({
+  const { doc, currency, startY } = await createReportDoc({
     workspace,
     reportTitle: 'Work Orders & P.O. Register',
     subtitle: subtitle || `Total Work Orders: ${workOrders.length} · P.O. References: ${poCount}`,
@@ -110,7 +412,7 @@ export function exportWorkOrdersAndPosPdf(
 
   const totalContract = workOrders.reduce((s, w) => s + w.contractValue, 0);
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [['WO No', 'WO Date', 'P.O. No', 'P.O. Date', 'Project Title', 'Client', 'Status', 'Contract Value']],
     body: [
@@ -126,21 +428,24 @@ export function exportWorkOrdersAndPosPdf(
       ]),
       ['TOTAL', `${workOrders.length} WOs`, '', '', '', '', '', formatPdfCurrency(totalContract, currency)],
     ],
-    styles: { fontSize: 7.5, cellPadding: 4.5 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
-    columnStyles: { 7: { halign: 'right' } },
+    columnStyles: {
+      1: { halign: 'center' },
+      3: { halign: 'center' },
+      6: { halign: 'center' },
+      7: { halign: 'right' },
+    },
   });
 
   if (purchaseOrders.length > 0) {
     const totalPo = purchaseOrders.reduce((s, p) => s + p.poAmount, 0);
-    const poStartY = getLastY(doc, startY + 80);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.setTextColor(15, 23, 42);
-    doc.text('Additional Purchase Orders (P.O. Number & Date Ledger)', 40, poStartY);
+    const poStartY = drawReportSectionHeading(
+      doc,
+      'Additional Purchase Orders (P.O. Number & Date Ledger)',
+      getLastY(doc, startY + 80),
+    );
 
-    autoTable(doc, {
-      startY: poStartY + 10,
+    reportTable(doc, {
+      startY: poStartY,
       head: [['P.O. Number', 'P.O. Date', 'Work Order No', 'Description', 'Status', 'P.O. Amount']],
       body: [
         ...purchaseOrders.map((p) => [
@@ -153,9 +458,11 @@ export function exportWorkOrdersAndPosPdf(
         ]),
         ['TOTAL', `${purchaseOrders.length} POs`, '', '', '', formatPdfCurrency(totalPo, currency)],
       ],
-      styles: { fontSize: 8.5, cellPadding: 5 },
-      headStyles: { fillColor: [29, 78, 216], textColor: 255 },
-      columnStyles: { 5: { halign: 'right' } },
+      columnStyles: {
+        1: { halign: 'center' },
+        4: { halign: 'center' },
+        5: { halign: 'right' },
+      },
     });
   }
 
@@ -163,12 +470,12 @@ export function exportWorkOrdersAndPosPdf(
   doc.save(`work-orders-${todayIsoDate()}.pdf`);
 }
 
-export function exportEarnestMoneyPdf(
+export async function exportEarnestMoneyPdf(
   workspace: WorkspaceProfile | null,
   entries: EarnestMoney[],
   subtitle?: string,
-): void {
-  const { doc, currency, startY } = createReportDoc({
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
     workspace,
     reportTitle: 'Earnest Money (EMD) Deposit & Withdrawal Report',
     subtitle: subtitle || `Total Entries: ${entries.length}`,
@@ -178,7 +485,7 @@ export function exportEarnestMoneyPdf(
   const totalWithdrawn = entries.reduce((s, e) => s + e.withdrawnAmount, 0);
   const totalHeld = totalDep - totalWithdrawn;
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [
       [
@@ -205,7 +512,7 @@ export function exportEarnestMoneyPdf(
       ]),
       [
         'TOTAL',
-        '',
+        `${entries.length} Entries`,
         '',
         formatPdfCurrency(totalDep, currency),
         '',
@@ -214,12 +521,13 @@ export function exportEarnestMoneyPdf(
         '',
       ],
     ],
-    styles: { fontSize: 8, cellPadding: 5 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
     columnStyles: {
+      2: { halign: 'center' },
       3: { halign: 'right' },
+      4: { halign: 'center' },
       5: { halign: 'right' },
       6: { halign: 'right' },
+      7: { halign: 'center' },
     },
   });
 
@@ -227,13 +535,13 @@ export function exportEarnestMoneyPdf(
   doc.save(`earnest-money-report-${todayIsoDate()}.pdf`);
 }
 
-export function exportSecurityDepositsPdf(
+export async function exportSecurityDepositsPdf(
   workspace: WorkspaceProfile | null,
   entries: SecurityDeposit[],
   subtitle?: string,
   invoices: Invoice[] = [],
-): void {
-  const { doc, currency, startY } = createReportDoc({
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
     workspace,
     reportTitle: 'SD Money Register',
     subtitle: subtitle || `Total SD Money Entries: ${entries.length}`,
@@ -242,7 +550,7 @@ export function exportSecurityDepositsPdf(
   const totalBill = entries.reduce((s, e) => s + e.totalBillValue, 0);
   const totalSecurity = entries.reduce((s, e) => s + e.securityAmount, 0);
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [
       [
@@ -284,11 +592,13 @@ export function exportSecurityDepositsPdf(
         '',
       ],
     ],
-    styles: { fontSize: 7.5, cellPadding: 4.5 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+    styles: { fontSize: 6.9, cellPadding: 4 },
+    headStyles: { fontSize: 6.9 },
     columnStyles: {
-      5: { halign: 'right' },
+      5: { halign: 'center' },
       6: { halign: 'right' },
+      7: { halign: 'right' },
+      8: { halign: 'center' },
     },
   });
 
@@ -296,12 +606,12 @@ export function exportSecurityDepositsPdf(
   doc.save(`security-money-deposit-report-${todayIsoDate()}.pdf`);
 }
 
-export function exportInventoryPdf(
+export async function exportInventoryPdf(
   workspace: WorkspaceProfile | null,
   items: InventoryItem[],
   subtitle?: string,
-): void {
-  const { doc, currency, startY } = createReportDoc({
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
     workspace,
     reportTitle: 'Inventory Monitoring & Valuation Report',
     subtitle: subtitle || `Tracked SKUs: ${items.length}`,
@@ -309,7 +619,7 @@ export function exportInventoryPdf(
 
   const totalVal = items.reduce((s, i) => s + i.quantity * i.unitCost, 0);
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [['SKU', 'Material Name', 'Category', 'WO Ref', 'Qty', 'Min', 'Status', 'Unit Cost', 'Total Value']],
     body: [
@@ -319,7 +629,7 @@ export function exportInventoryPdf(
           i.sku,
           i.name,
           i.category,
-          i.workOrderNo || '-',
+          i.workOrderNo || 'General Stock',
           `${formatNumber(i.quantity)} ${i.unit}`,
           `${formatNumber(i.minThreshold)}`,
           status,
@@ -329,11 +639,10 @@ export function exportInventoryPdf(
       }),
       ['TOTAL', `${items.length} Items`, '', '', '', '', '', '', formatPdfCurrency(totalVal, currency)],
     ],
-    styles: { fontSize: 8, cellPadding: 4.5 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
     columnStyles: {
       4: { halign: 'right' },
       5: { halign: 'right' },
+      6: { halign: 'center' },
       7: { halign: 'right' },
       8: { halign: 'right' },
     },
@@ -343,12 +652,12 @@ export function exportInventoryPdf(
   doc.save(`inventory-monitoring-${todayIsoDate()}.pdf`);
 }
 
-export function exportLabourPaymentsPdf(
+export async function exportLabourPaymentsPdf(
   workspace: WorkspaceProfile | null,
   payments: LabourPayment[],
   subtitle?: string,
-): void {
-  const { doc, currency, startY } = createReportDoc({
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
     workspace,
     reportTitle: 'Labour Payment Disbursement Register',
     subtitle: subtitle || `Total Payment Entries: ${payments.length}`,
@@ -360,7 +669,7 @@ export function exportLabourPaymentsPdf(
   const totalNet = payments.reduce((s, p) => s + p.netPaid, 0);
   const totalBal = payments.reduce((s, p) => s + p.balanceAmount, 0);
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [
       [
@@ -403,12 +712,13 @@ export function exportLabourPaymentsPdf(
         '',
       ],
     ],
-    styles: { fontSize: 7.2, cellPadding: 4 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+    styles: { fontSize: 6.9, cellPadding: 4 },
+    headStyles: { fontSize: 6.9 },
     columnStyles: {
       2: { halign: 'right' },
       5: { halign: 'right' },
       6: { halign: 'right' },
+      7: { halign: 'center' },
     },
   });
 
@@ -416,17 +726,17 @@ export function exportLabourPaymentsPdf(
   doc.save(`labour-payments-${todayIsoDate()}.pdf`);
 }
 
-export function exportVendorLedgerPdf(
+export async function exportVendorLedgerPdf(
   workspace: WorkspaceProfile | null,
   summaries: VendorBalanceSummary[],
   transactions: VendorTransaction[],
   selectedVendorName?: string,
-): void {
+): Promise<void> {
   const title = selectedVendorName
     ? `Vendor Ledger Statement — ${selectedVendorName}`
     : 'Vendor Purchases, Payments & Remaining Balance Report';
 
-  const { doc, currency, startY } = createReportDoc({
+  const { doc, currency, startY } = await createReportDoc({
     workspace,
     reportTitle: title,
     subtitle: `Vendors Included: ${summaries.length} · Transactions: ${transactions.length}`,
@@ -439,7 +749,7 @@ export function exportVendorLedgerPdf(
   const totPaid = summaries.reduce((s, v) => s + v.totalPaid, 0);
   const totRemaining = summaries.reduce((s, v) => s + v.remainingBalance, 0);
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [
       ['Vendor Name', 'Category', 'Opening Bal.', 'Base Value', 'GST 18%', 'Total Amount', 'Payments Done', 'Remaining Bal.'],
@@ -466,8 +776,8 @@ export function exportVendorLedgerPdf(
         formatPdfCurrency(totRemaining, currency),
       ],
     ],
-    styles: { fontSize: 7.5, cellPadding: 4 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+    styles: { fontSize: 6.9, cellPadding: 4 },
+    headStyles: { fontSize: 6.9 },
     columnStyles: {
       2: { halign: 'right' },
       3: { halign: 'right' },
@@ -478,16 +788,16 @@ export function exportVendorLedgerPdf(
     },
   });
 
-  const txStartY = getLastY(doc, startY + 80);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(15, 23, 42);
-  doc.text('Chronological Purchase & Payment Entries', 40, txStartY);
+  const txStartY = drawReportSectionHeading(
+    doc,
+    'Chronological Purchase & Payment Entries',
+    getLastY(doc, startY + 80),
+  );
 
   const sortedTx = [...transactions].sort((a, b) => a.txDate.localeCompare(b.txDate));
 
-  autoTable(doc, {
-    startY: txStartY + 10,
+  reportTable(doc, {
+    startY: txStartY,
     head: [
       ['Date', 'Vendor', 'Type', 'Ref / Bill No', 'WO Ref', 'Base Value', 'GST 18%', 'Total Amt (+)', 'Payment (-)'],
     ],
@@ -502,9 +812,10 @@ export function exportVendorLedgerPdf(
       t.txType === 'Purchase' ? formatPdfCurrency(t.amount, currency) : '-',
       t.txType === 'Payment' ? formatPdfCurrency(t.amount, currency) : '-',
     ]),
-    styles: { fontSize: 7.2, cellPadding: 4 },
-    headStyles: { fillColor: [29, 78, 216], textColor: 255 },
+    styles: { fontSize: 6.8, cellPadding: 3.8 },
+    headStyles: { fontSize: 6.8 },
     columnStyles: {
+      2: { halign: 'center' },
       5: { halign: 'right' },
       6: { halign: 'right' },
       7: { halign: 'right' },
@@ -517,12 +828,12 @@ export function exportVendorLedgerPdf(
   doc.save(`vendor-ledger-${slug}-${todayIsoDate()}.pdf`);
 }
 
-export function exportProjectExpensesPdf(
+export async function exportProjectExpensesPdf(
   workspace: WorkspaceProfile | null,
   expenses: ProjectExpense[],
   subtitle?: string,
-): void {
-  const { doc, currency, startY } = createReportDoc({
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
     workspace,
     reportTitle: 'Project Expense Register',
     subtitle: subtitle || `Total Expense Entries: ${expenses.length}`,
@@ -530,7 +841,7 @@ export function exportProjectExpensesPdf(
 
   const totalAmount = expenses.reduce((s, e) => s + e.amount, 0);
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [['Date', 'Work Order', 'Category', 'Expense Title', 'Paid To', 'Mode', 'Voucher No', 'Amount']],
     body: [
@@ -546,21 +857,23 @@ export function exportProjectExpensesPdf(
       ]),
       ['TOTAL', '', '', `${expenses.length} Entries`, '', '', '', formatPdfCurrency(totalAmount, currency)],
     ],
-    styles: { fontSize: 7.5, cellPadding: 4.5 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
-    columnStyles: { 7: { halign: 'right' } },
+    columnStyles: {
+      0: { halign: 'center' },
+      5: { halign: 'center' },
+      7: { halign: 'right' },
+    },
   });
 
   addPageNumbers(doc);
   doc.save(`project-expenses-${todayIsoDate()}.pdf`);
 }
 
-export function exportLoansPdf(
+export async function exportLoansPdf(
   workspace: WorkspaceProfile | null,
   loans: Loan[],
   subtitle?: string,
-): void {
-  const { doc, currency, startY } = createReportDoc({
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
     workspace,
     reportTitle: 'Loan & Repayment Register',
     subtitle: subtitle || `Total Loan Entries: ${loans.length}`,
@@ -570,7 +883,7 @@ export function exportLoansPdf(
   const totalPaid = loans.reduce((s, l) => s + l.paidAmount, 0);
   const totalRemaining = totalLoan - totalPaid;
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [
       [
@@ -620,12 +933,14 @@ export function exportLoansPdf(
         '',
       ],
     ],
-    styles: { fontSize: 7.5, cellPadding: 4.5 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+    styles: { fontSize: 6.9, cellPadding: 4 },
+    headStyles: { fontSize: 6.9 },
     columnStyles: {
+      0: { halign: 'center' },
       3: { halign: 'right' },
       5: { halign: 'right' },
       6: { halign: 'right' },
+      8: { halign: 'center' },
     },
   });
 
@@ -633,14 +948,14 @@ export function exportLoansPdf(
   doc.save(`loans-register-${todayIsoDate()}.pdf`);
 }
 
-export function exportLoanExpensesPdf(
+export async function exportLoanExpensesPdf(
   workspace: WorkspaceProfile | null,
   loans: Loan[],
   expenses: LoanExpense[],
   subtitle?: string,
   allExpensesForBalance: LoanExpense[] = expenses,
-): void {
-  const { doc, currency, startY } = createReportDoc({
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
     workspace,
     reportTitle: 'Expenses from Loan Amount Report',
     subtitle: subtitle || `Total Loan Expense Entries: ${expenses.length}`,
@@ -686,7 +1001,7 @@ export function exportLoanExpensesPdf(
   const remainingPool = Math.round((totalLoanPool - totalSpentOnPool) * 100) / 100;
 
   // KPI Overview Table
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [['Total Loan Pool', 'Total Spent (All)', 'Filtered Spent', 'Remaining Balance', 'Entries']],
     body: [
@@ -698,8 +1013,8 @@ export function exportLoanExpensesPdf(
         String(sortedExpenses.length),
       ],
     ],
-    styles: { fontSize: 8.5, cellPadding: 6, halign: 'center' },
-    headStyles: { fillColor: [30, 41, 59], textColor: 255, halign: 'center' },
+    styles: { fontSize: 8, cellPadding: 5.5, halign: 'center', fontStyle: 'bold' },
+    headStyles: { halign: 'center', fontSize: 7.4 },
   });
 
   let y = getLastY(doc, startY + 50);
@@ -713,12 +1028,9 @@ export function exportLoanExpensesPdf(
       prev.spent = Math.round((prev.spent + e.amount) * 100) / 100;
       statsByLoan.set(e.loanId, prev);
     }
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text('1. Summary by Loan', 40, y);
-    autoTable(doc, {
-      startY: y + 8,
+    y = drawReportSectionHeading(doc, '1. Summary by Loan', y);
+    reportTable(doc, {
+      startY: y,
       head: [['Loan / Borrower', 'Loan Date', 'Loan Amount', 'Entries', 'Spent', 'Remaining', 'Status']],
       body: [
         ...loans.map((l) => {
@@ -744,13 +1056,13 @@ export function exportLoanExpensesPdf(
           '',
         ],
       ],
-      styles: { fontSize: 7.5, cellPadding: 4.5 },
-      headStyles: { fillColor: [15, 23, 42], textColor: 255 },
       columnStyles: {
+        1: { halign: 'center' },
         2: { halign: 'right' },
         3: { halign: 'right' },
         4: { halign: 'right' },
         5: { halign: 'right' },
+        6: { halign: 'center' },
       },
     });
     y = getLastY(doc, y + 60);
@@ -765,12 +1077,9 @@ export function exportLoanExpensesPdf(
       prev.spent = Math.round((prev.spent + e.amount) * 100) / 100;
       statsByType.set(e.expenseType, prev);
     }
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text('2. Breakdown by Payment Type', 40, y);
-    autoTable(doc, {
-      startY: y + 8,
+    y = drawReportSectionHeading(doc, '2. Breakdown by Payment Type', y);
+    reportTable(doc, {
+      startY: y,
       head: [['Payment Type', 'Entries', 'Total Spent']],
       body: [
         ...Array.from(statsByType.entries())
@@ -778,8 +1087,6 @@ export function exportLoanExpensesPdf(
           .map(([type, st]) => [type, String(st.count), formatPdfCurrency(st.spent, currency)]),
         ['TOTAL', String(sortedExpenses.length), formatPdfCurrency(scopedSpent, currency)],
       ],
-      styles: { fontSize: 7.5, cellPadding: 4.5 },
-      headStyles: { fillColor: [30, 41, 59], textColor: 255 },
       columnStyles: {
         1: { halign: 'right' },
         2: { halign: 'right' },
@@ -789,12 +1096,9 @@ export function exportLoanExpensesPdf(
   }
 
   // 3. Detailed Entries
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text('3. Loan Expense Entries', 40, y);
-  autoTable(doc, {
-    startY: y + 8,
+  y = drawReportSectionHeading(doc, '3. Loan Expense Entries', y);
+  reportTable(doc, {
+    startY: y,
     head: [
       [
         'Date',
@@ -832,9 +1136,11 @@ export function exportLoanExpensesPdf(
               '',
             ],
           ],
-    styles: { fontSize: 7.2, cellPadding: 4 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+    styles: { fontSize: 6.9, cellPadding: 4 },
+    headStyles: { fontSize: 6.9 },
     columnStyles: {
+      0: { halign: 'center' },
+      4: { halign: 'center' },
       6: { halign: 'right' },
       7: { halign: 'right' },
     },
@@ -844,18 +1150,18 @@ export function exportLoanExpensesPdf(
   doc.save(`loan-expenses-${todayIsoDate()}.pdf`);
 }
 
-export function exportFirmDocumentsPdf(
+export async function exportFirmDocumentsPdf(
   workspace: WorkspaceProfile | null,
   docs: FirmDocument[],
   subtitle?: string,
-): void {
-  const { doc, startY } = createReportDoc({
+): Promise<void> {
+  const { doc, startY } = await createReportDoc({
     workspace,
     reportTitle: 'Firm Official Documents & Licenses Register',
     subtitle: subtitle || `Total Documents Recorded: ${docs.length}`,
   });
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [
       [
@@ -882,15 +1188,17 @@ export function exportFirmDocumentsPdf(
         d.fileName,
       ]),
     ],
-    styles: { fontSize: 7.5, cellPadding: 4.5 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+    columnStyles: {
+      4: { halign: 'center' },
+      5: { halign: 'center' },
+    },
   });
 
   addPageNumbers(doc);
   doc.save(`firm-official-documents-${todayIsoDate()}.pdf`);
 }
 
-export function exportExecutiveFinancialPdf(params: {
+export async function exportExecutiveFinancialPdf(params: {
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   purchaseOrders: PurchaseOrder[];
@@ -903,11 +1211,11 @@ export function exportExecutiveFinancialPdf(params: {
   projectExpenses?: ProjectExpense[];
   loans?: Loan[];
   subtitle?: string;
-}): void {
+}): Promise<void> {
   const securityDeposits = params.securityDeposits ?? [];
   const projectExpenses = params.projectExpenses ?? [];
   const loans = params.loans ?? [];
-  const { doc, currency, startY } = createReportDoc({
+  const { doc, currency, startY } = await createReportDoc({
     workspace: params.workspace,
     reportTitle: 'Executive Financial Tracking & Operations Audit Report',
     subtitle:
@@ -938,7 +1246,7 @@ export function exportExecutiveFinancialPdf(params: {
   const totalLoanPaid = loans.reduce((s, l) => s + l.paidAmount, 0);
   const totalLoanRemaining = totalLoanAmount - totalLoanPaid;
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [['Financial & Operational Metric', 'Count / Volume', 'Financial Value']],
     body: [
@@ -954,18 +1262,13 @@ export function exportExecutiveFinancialPdf(params: {
       ['Total Payments Done to Vendors', `${params.vendorTransactions.filter((t) => t.txType === 'Payment').length} Payments`, formatPdfCurrency(totalVendorPaid, currency)],
       ['Net Remaining Balance Due to Vendors', 'Outstanding Payable', formatPdfCurrency(totalVendorDue, currency)],
     ],
-    styles: { fontSize: 8.5, cellPadding: 5 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
     columnStyles: { 2: { halign: 'right' } },
   });
 
-  // Section 2: Work Orders & P.O.
-  let y = getLastY(doc, startY + 180);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text('1. Work Orders & P.O. Details', 40, y);
-  autoTable(doc, {
-    startY: y + 8,
+  // Section 1: Work Orders & P.O.
+  let y = drawReportSectionHeading(doc, '1. Work Orders & P.O. Details', getLastY(doc, startY + 180));
+  reportTable(doc, {
+    startY: y,
     head: [['WO No', 'WO Date', 'P.O. No', 'P.O. Date', 'Title', 'Client', 'Status', 'Contract Value']],
     body: params.workOrders.map((w) => [
       w.workOrderNo,
@@ -977,17 +1280,14 @@ export function exportExecutiveFinancialPdf(params: {
       w.status,
       formatPdfCurrency(w.contractValue, currency),
     ]),
-    styles: { fontSize: 7.5, cellPadding: 4 },
-    headStyles: { fillColor: [30, 41, 59], textColor: 255 },
-    columnStyles: { 7: { halign: 'right' } },
+    styles: { fontSize: 6.9, cellPadding: 3.8 },
+    headStyles: { fontSize: 6.9 },
+    columnStyles: { 1: { halign: 'center' }, 3: { halign: 'center' }, 6: { halign: 'center' }, 7: { halign: 'right' } },
   });
 
-  y = getLastY(doc, y + 60);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text('2. Earnest Money Withdrawals Against Work Orders', 40, y);
-  autoTable(doc, {
-    startY: y + 8,
+  y = drawReportSectionHeading(doc, '2. Earnest Money Withdrawals Against Work Orders', getLastY(doc, y + 60));
+  reportTable(doc, {
+    startY: y,
     head: [['WO No', 'Instrument', 'Deposited (Date)', 'Withdrawn (Date)', 'Held Balance', 'Status']],
     body: params.earnestMoney.map((e) => [
       e.workOrderNo,
@@ -997,17 +1297,12 @@ export function exportExecutiveFinancialPdf(params: {
       formatPdfCurrency(e.depositedAmount - e.withdrawnAmount, currency),
       e.status,
     ]),
-    styles: { fontSize: 8, cellPadding: 4 },
-    headStyles: { fillColor: [30, 41, 59], textColor: 255 },
-    columnStyles: { 4: { halign: 'right' } },
+    columnStyles: { 4: { halign: 'right' }, 5: { halign: 'center' } },
   });
 
-  y = getLastY(doc, y + 60);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text('3. Vendor Accounts & Remaining Balances', 40, y);
-  autoTable(doc, {
-    startY: y + 8,
+  y = drawReportSectionHeading(doc, '3. Vendor Accounts & Remaining Balances', getLastY(doc, y + 60));
+  reportTable(doc, {
+    startY: y,
     head: [['Vendor', 'Opening Bal.', 'Base Value', 'GST 18%', 'Total Amount', 'Payments Done', 'Remaining Bal.']],
     body: params.vendorSummaries.map((s) => [
       s.vendor.vendorName,
@@ -1018,8 +1313,8 @@ export function exportExecutiveFinancialPdf(params: {
       formatPdfCurrency(s.totalPaid, currency),
       formatPdfCurrency(s.remainingBalance, currency),
     ]),
-    styles: { fontSize: 7.5, cellPadding: 4 },
-    headStyles: { fillColor: [29, 78, 216], textColor: 255 },
+    styles: { fontSize: 6.9, cellPadding: 3.8 },
+    headStyles: { fontSize: 6.9 },
     columnStyles: {
       1: { halign: 'right' },
       2: { halign: 'right' },
@@ -1030,12 +1325,9 @@ export function exportExecutiveFinancialPdf(params: {
     },
   });
 
-  y = getLastY(doc, y + 60);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text('4. SD Money (Work Order & P.O. Linked)', 40, y);
-  autoTable(doc, {
-    startY: y + 8,
+  y = drawReportSectionHeading(doc, '4. SD Money (Work Order & P.O. Linked)', getLastY(doc, y + 60));
+  reportTable(doc, {
+    startY: y,
     head: [['WO / P.O.', 'Circle', 'Sub-Division', 'Start / End', 'C.B No (Date) / MB', 'Bill Value', '10% Security', 'Status']],
     body: securityDeposits.map((s) => [
       `${s.workOrderNo || '-'} / ${s.poNumber || '-'}`,
@@ -1047,17 +1339,14 @@ export function exportExecutiveFinancialPdf(params: {
       formatPdfCurrency(s.securityAmount, currency),
       s.status,
     ]),
-    styles: { fontSize: 7.5, cellPadding: 4 },
-    headStyles: { fillColor: [30, 41, 59], textColor: 255 },
-    columnStyles: { 5: { halign: 'right' }, 6: { halign: 'right' } },
+    styles: { fontSize: 6.9, cellPadding: 3.8 },
+    headStyles: { fontSize: 6.9 },
+    columnStyles: { 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'center' } },
   });
 
-  y = getLastY(doc, y + 60);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text('5. Labour Payments Summary', 40, y);
-  autoTable(doc, {
-    startY: y + 8,
+  y = drawReportSectionHeading(doc, '5. Labour Payments Summary', getLastY(doc, y + 60));
+  reportTable(doc, {
+    startY: y,
     head: [['WO No', 'Worker', 'Total Amt', '1st Paid (Date / Vch)', 'Bal. Paid (Date / Vch)', 'Total Paid', 'Balance']],
     body: params.labourPayments.map((l) => [
       l.workOrderNo,
@@ -1075,18 +1364,15 @@ export function exportExecutiveFinancialPdf(params: {
       formatPdfCurrency(l.netPaid, currency),
       formatPdfCurrency(l.balanceAmount, currency),
     ]),
-    styles: { fontSize: 7.2, cellPadding: 4 },
-    headStyles: { fillColor: [30, 41, 59], textColor: 255 },
+    styles: { fontSize: 6.8, cellPadding: 3.8 },
+    headStyles: { fontSize: 6.8 },
     columnStyles: { 2: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' } },
   });
 
   if (projectExpenses.length > 0) {
-    y = getLastY(doc, y + 60);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.text('6. Project Expenses', 40, y);
-    autoTable(doc, {
-      startY: y + 8,
+    y = drawReportSectionHeading(doc, '6. Project Expenses', getLastY(doc, y + 60));
+    reportTable(doc, {
+      startY: y,
       head: [['Date', 'WO No', 'Category', 'Title', 'Paid To', 'Mode', 'Amount']],
       body: projectExpenses.map((e) => [
         e.expenseDate,
@@ -1097,19 +1383,14 @@ export function exportExecutiveFinancialPdf(params: {
         e.paymentMode,
         formatPdfCurrency(e.amount, currency),
       ]),
-      styles: { fontSize: 7.5, cellPadding: 4 },
-      headStyles: { fillColor: [30, 41, 59], textColor: 255 },
-      columnStyles: { 6: { halign: 'right' } },
+      columnStyles: { 0: { halign: 'center' }, 5: { halign: 'center' }, 6: { halign: 'right' } },
     });
   }
 
   if (loans.length > 0) {
-    y = getLastY(doc, y + 60);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.text('7. Loans & Repayments', 40, y);
-    autoTable(doc, {
-      startY: y + 8,
+    y = drawReportSectionHeading(doc, '7. Loans & Repayments', getLastY(doc, y + 60));
+    reportTable(doc, {
+      startY: y,
       head: [['Loan Date', 'Borrower', 'Payment Type', 'Loan Amount', 'Repayments (Amt / Date / Mode)', 'Total Paid', 'Balance', 'Status']],
       body: loans.map((l) => [
         l.loanDate,
@@ -1132,9 +1413,9 @@ export function exportExecutiveFinancialPdf(params: {
         formatPdfCurrency(l.loanAmount - l.paidAmount, currency),
         l.status,
       ]),
-      styles: { fontSize: 7.2, cellPadding: 4 },
-      headStyles: { fillColor: [30, 41, 59], textColor: 255 },
-      columnStyles: { 3: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' } },
+      styles: { fontSize: 6.8, cellPadding: 3.8 },
+      headStyles: { fontSize: 6.8 },
+      columnStyles: { 0: { halign: 'center' }, 3: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'center' } },
     });
   }
 
@@ -1807,12 +2088,12 @@ export async function exportTaxInvoicePdf(invoice: Invoice): Promise<void> {
   doc.save(`tax-invoice-${safeFileNo}-${invoice.invoiceDate}.pdf`);
 }
 
-export function exportInvoicesRegisterPdf(
+export async function exportInvoicesRegisterPdf(
   workspace: WorkspaceProfile | null,
   invoices: Invoice[],
   subtitle?: string,
-): void {
-  const { doc, currency, startY } = createReportDoc({
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
     workspace,
     reportTitle: 'APDCL Invoices Register',
     subtitle: subtitle ?? `${invoices.length} invoice(s) recorded`,
@@ -1822,7 +2103,7 @@ export function exportInvoicesRegisterPdf(
   const totalGst = invoices.reduce((s, i) => s + i.totalCgstAmount + i.totalSgstAmount, 0);
   const totalValue = invoices.reduce((s, i) => s + i.roundedOffTotal, 0);
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [['Invoice No', 'Date', 'WO / P.O.', 'Billed To', 'Taxable Amt', 'CGST + SGST', 'Rounded Total', 'Status']],
     body: invoices.map((inv) => [
@@ -1845,22 +2126,25 @@ export function exportInvoicesRegisterPdf(
       formatPdfCurrency(totalValue, currency),
       '',
     ]],
-    styles: { fontSize: 7.4, cellPadding: 4 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
-    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
-    columnStyles: { 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' } },
+    columnStyles: {
+      1: { halign: 'center' },
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+      7: { halign: 'center' },
+    },
   });
 
   addPageNumbers(doc);
   doc.save(`tax-invoices-register-${todayIsoDate()}.pdf`);
 }
 
-export function exportGstReportPdf(
+export async function exportGstReportPdf(
   workspace: WorkspaceProfile | null,
   summary: GstSummaryData,
   subtitle?: string,
-): void {
-  const { doc, currency, startY } = createReportDoc({
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
     workspace,
     reportTitle: 'Project-wise Input & Output GST Summary Report',
     subtitle:
@@ -1876,7 +2160,7 @@ export function exportGstReportPdf(
         ? 'Net Input Tax Credit (ITC)'
         : 'Net GST Position (Balanced)';
 
-  autoTable(doc, {
+  reportTable(doc, {
     startY,
     head: [['GST Metric', 'Count', 'Amount']],
     body: [
@@ -1886,19 +2170,17 @@ export function exportGstReportPdf(
       ['GST Payments Recorded', `${totals.paymentCount} Payments`, formatPdfCurrency(totals.gstPaid, currency)],
       ['Remaining GST Payable Due', 'Net Payable - Paid', formatPdfCurrency(totals.gstBalanceDue, currency)],
     ],
-    styles: { fontSize: 8.5, cellPadding: 5 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
     columnStyles: { 2: { halign: 'right' } },
   });
 
-  let y = getLastY(doc, startY + 110);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text('1. Project-wise Input & Output GST Reconciliation', 40, y);
+  let y = drawReportSectionHeading(
+    doc,
+    '1. Project-wise Input & Output GST Reconciliation',
+    getLastY(doc, startY + 110),
+  );
 
-  autoTable(doc, {
-    startY: y + 8,
+  reportTable(doc, {
+    startY: y,
     head: [
       ['Project / WO No', 'Input Base', 'Input GST', 'Output Taxable', 'Output GST', 'Net GST', 'GST Paid', 'Balance Due'],
     ],
@@ -1924,9 +2206,9 @@ export function exportGstReportPdf(
         formatPdfCurrency(totals.gstBalanceDue, currency),
       ],
     ],
-    styles: { fontSize: 7, cellPadding: 3.5 },
-    headStyles: { fillColor: [29, 78, 216], textColor: 255 },
-    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+    styles: { fontSize: 6.7, cellPadding: 3.5 },
+    headStyles: { fontSize: 6.7 },
+    footStyles: { fontSize: 6.7 },
     columnStyles: {
       1: { halign: 'right' },
       2: { halign: 'right' },
@@ -1939,14 +2221,10 @@ export function exportGstReportPdf(
   });
 
   if (summary.gstPayments.length > 0) {
-    y = getLastY(doc, y + 80);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text('2. GST Payment Track Record', 40, y);
+    y = drawReportSectionHeading(doc, '2. GST Payment Track Record', getLastY(doc, y + 80));
 
-    autoTable(doc, {
-      startY: y + 8,
+    reportTable(doc, {
+      startY: y,
       head: [['Date', 'Challan / Ref No', 'WO No', 'Mode', 'Remarks', 'Amount Paid']],
       body: summary.gstPayments.map((p) => [
         p.paymentDate,
@@ -1957,22 +2235,19 @@ export function exportGstReportPdf(
         formatPdfCurrency(p.amount, currency),
       ]),
       foot: [['TOTAL', '', '', '', `${summary.gstPayments.length} Payments`, formatPdfCurrency(totals.gstPaid, currency)]],
-      styles: { fontSize: 7.2, cellPadding: 3.5 },
-      headStyles: { fillColor: [22, 101, 52], textColor: 255 },
-      footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
-      columnStyles: { 5: { halign: 'right' } },
+      columnStyles: { 0: { halign: 'center' }, 3: { halign: 'center' }, 5: { halign: 'right' } },
     });
   }
 
   if (summary.outputInvoices.length > 0) {
-    y = getLastY(doc, y + 80);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text('3. Output GST Register (Project Tax Invoices)', 40, y);
+    y = drawReportSectionHeading(
+      doc,
+      '3. Output GST Register (Project Tax Invoices)',
+      getLastY(doc, y + 80),
+    );
 
-    autoTable(doc, {
-      startY: y + 8,
+    reportTable(doc, {
+      startY: y,
       head: [['Date', 'Invoice No', 'WO No', 'Billed To', 'Status', 'Taxable Amt', 'CGST', 'SGST', 'Output GST']],
       body: summary.outputInvoices.map((inv) => [
         inv.invoiceDate,
@@ -1985,9 +2260,11 @@ export function exportGstReportPdf(
         formatPdfCurrency(inv.totalSgstAmount, currency),
         formatPdfCurrency(inv.totalCgstAmount + inv.totalSgstAmount, currency),
       ]),
-      styles: { fontSize: 7, cellPadding: 3.5 },
-      headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+      styles: { fontSize: 6.7, cellPadding: 3.5 },
+      headStyles: { fontSize: 6.7 },
       columnStyles: {
+        0: { halign: 'center' },
+        4: { halign: 'center' },
         5: { halign: 'right' },
         6: { halign: 'right' },
         7: { halign: 'right' },
@@ -1997,14 +2274,14 @@ export function exportGstReportPdf(
   }
 
   if (summary.inputPurchases.length > 0) {
-    y = getLastY(doc, y + 80);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text('4. Input GST Register (Vendor Purchases — 18% GST)', 40, y);
+    y = drawReportSectionHeading(
+      doc,
+      '4. Input GST Register (Vendor Purchases — 18% GST)',
+      getLastY(doc, y + 80),
+    );
 
-    autoTable(doc, {
-      startY: y + 8,
+    reportTable(doc, {
+      startY: y,
       head: [['Date', 'Bill / Ref No', 'WO No', 'Vendor', 'Base Value', 'GST 18%', 'Total Amount']],
       body: summary.inputPurchases.map((tx) => [
         tx.txDate,
@@ -2015,9 +2292,10 @@ export function exportGstReportPdf(
         formatPdfCurrency(tx.gstAmount, currency),
         formatPdfCurrency(tx.amount, currency),
       ]),
-      styles: { fontSize: 7.2, cellPadding: 3.5 },
-      headStyles: { fillColor: [30, 41, 59], textColor: 255 },
+      styles: { fontSize: 6.9, cellPadding: 3.6 },
+      headStyles: { fontSize: 6.9 },
       columnStyles: {
+        0: { halign: 'center' },
         4: { halign: 'right' },
         5: { halign: 'right' },
         6: { halign: 'right' },
