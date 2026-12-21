@@ -6,6 +6,7 @@ import {
   exportExecutiveFinancialExcel,
   exportInventoryExcel,
   exportLabourPaymentsExcel,
+  exportLoanExpensesExcel,
   exportLoansExcel,
   exportProjectExpensesExcel,
   exportSecurityDepositsExcel,
@@ -17,6 +18,7 @@ import {
   exportExecutiveFinancialPdf,
   exportInventoryPdf,
   exportLabourPaymentsPdf,
+  exportLoanExpensesPdf,
   exportLoansPdf,
   exportProjectExpensesPdf,
   exportSecurityDepositsPdf,
@@ -30,6 +32,7 @@ import type {
   Invoice,
   LabourPayment,
   Loan,
+  LoanExpense,
   ProjectExpense,
   PurchaseOrder,
   SecurityDeposit,
@@ -52,6 +55,7 @@ interface ReportsViewProps {
   vendorTransactions: VendorTransaction[];
   projectExpenses: ProjectExpense[];
   loans: Loan[];
+  loanExpenses: LoanExpense[];
 }
 
 export function ReportsView({
@@ -67,6 +71,7 @@ export function ReportsView({
   vendorTransactions,
   projectExpenses,
   loans,
+  loanExpenses,
 }: ReportsViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [woFilter, setWoFilter] = useState('ALL');
@@ -128,8 +133,14 @@ export function ReportsView({
       if (toDate && ln.loanDate > toDate) return false;
       return true;
     });
+    const scopedLoanExpenses = loanExpenses.filter((le) => {
+      if (woFilter !== 'ALL' && le.workOrderNo !== woFilter) return false;
+      if (fromDate && le.expenseDate < fromDate) return false;
+      if (toDate && le.expenseDate > toDate) return false;
+      return true;
+    });
 
-    return { wos, pos, emds, sds, inv, lab, vSums, vTxs, exps, scopedLoans };
+    return { wos, pos, emds, sds, inv, lab, vSums, vTxs, exps, scopedLoans, scopedLoanExpenses };
   }, [
     workOrders,
     purchaseOrders,
@@ -141,6 +152,7 @@ export function ReportsView({
     vendorTransactions,
     projectExpenses,
     loans,
+    loanExpenses,
     woFilter,
     fromDate,
     toDate,
@@ -292,6 +304,30 @@ export function ReportsView({
       )}`,
       onExportPdf: () => exportLoansPdf(workspace, scoped.scopedLoans, filterSubtitle),
       onExportExcel: () => exportLoansExcel(workspace, scoped.scopedLoans),
+    },
+    {
+      id: 'loan-expenses',
+      title: 'Expenses from Loan Amount Report',
+      description:
+        'Tracks transportation, material purchase, vehicle fare, hydra fare, labour payment, EMD, fuel, food, personal, and misc expenses spent from each loan amount with running remaining balances and summaries by loan and payment type.',
+      summary: `${scoped.scopedLoanExpenses.length} Expenses · Spent ${formatCurrency(
+        scoped.scopedLoanExpenses.reduce((s, e) => s + e.amount, 0),
+        currency,
+      )} · Remaining Pool ${formatCurrency(
+        loans.reduce((s, l) => s + l.loanAmount, 0) -
+          loanExpenses.reduce((s, e) => s + e.amount, 0),
+        currency,
+      )}`,
+      onExportPdf: () =>
+        exportLoanExpensesPdf(
+          workspace,
+          loans,
+          scoped.scopedLoanExpenses,
+          filterSubtitle,
+          loanExpenses,
+        ),
+      onExportExcel: () =>
+        exportLoanExpensesExcel(workspace, loans, scoped.scopedLoanExpenses, loanExpenses),
     },
   ];
 

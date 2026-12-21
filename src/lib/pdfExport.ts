@@ -12,6 +12,7 @@ import type {
   Invoice,
   LabourPayment,
   Loan,
+  LoanExpense,
   ProjectExpense,
   PurchaseOrder,
   SecurityDeposit,
@@ -630,6 +631,217 @@ export function exportLoansPdf(
 
   addPageNumbers(doc);
   doc.save(`loans-register-${todayIsoDate()}.pdf`);
+}
+
+export function exportLoanExpensesPdf(
+  workspace: WorkspaceProfile | null,
+  loans: Loan[],
+  expenses: LoanExpense[],
+  subtitle?: string,
+  allExpensesForBalance: LoanExpense[] = expenses,
+): void {
+  const { doc, currency, startY } = createReportDoc({
+    workspace,
+    reportTitle: 'Expenses from Loan Amount Report',
+    subtitle: subtitle || `Total Loan Expense Entries: ${expenses.length}`,
+  });
+
+  const loanById = new Map<string, Loan>();
+  for (const l of loans) loanById.set(l.id, l);
+
+  // Compute running balance per loan chronologically across all expenses
+  const grouped = new Map<string, LoanExpense[]>();
+  for (const exp of allExpensesForBalance) {
+    const list = grouped.get(exp.loanId) ?? [];
+    list.push(exp);
+    grouped.set(exp.loanId, list);
+  }
+  const runningBalances = new Map<string, number>();
+  const allSpentByLoan = new Map<string, number>();
+  for (const [loanId, list] of grouped.entries()) {
+    const loanAmt = loanById.get(loanId)?.loanAmount ?? 0;
+    const asc = [...list].sort((a, b) => {
+      const dCmp = a.expenseDate.localeCompare(b.expenseDate);
+      return dCmp !== 0 ? dCmp : a.id.localeCompare(b.id);
+    });
+    let spentSoFar = 0;
+    for (const exp of asc) {
+      spentSoFar = Math.round((spentSoFar + exp.amount) * 100) / 100;
+      runningBalances.set(exp.id, Math.round((loanAmt - spentSoFar) * 100) / 100);
+    }
+    allSpentByLoan.set(loanId, spentSoFar);
+  }
+
+  const sortedExpenses = [...expenses].sort((a, b) => {
+    const dCmp = b.expenseDate.localeCompare(a.expenseDate);
+    return dCmp !== 0 ? dCmp : b.id.localeCompare(a.id);
+  });
+
+  const scopedSpent =
+    Math.round(sortedExpenses.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+  const totalLoanPool =
+    Math.round(loans.reduce((s, l) => s + l.loanAmount, 0) * 100) / 100;
+  const totalSpentOnPool =
+    Math.round(loans.reduce((s, l) => s + (allSpentByLoan.get(l.id) ?? 0), 0) * 100) / 100;
+  const remainingPool = Math.round((totalLoanPool - totalSpentOnPool) * 100) / 100;
+
+  // KPI Overview Table
+  autoTable(doc, {
+    startY,
+    head: [['Total Loan Pool', 'Total Spent (All)', 'Filtered Spent', 'Remaining Balance', 'Entries']],
+    body: [
+      [
+        formatPdfCurrency(totalLoanPool, currency),
+        formatPdfCurrency(totalSpentOnPool, currency),
+        formatPdfCurrency(scopedSpent, currency),
+        formatPdfCurrency(remainingPool, currency),
+        String(sortedExpenses.length),
+      ],
+    ],
+    styles: { fontSize: 8.5, cellPadding: 6, halign: 'center' },
+    headStyles: { fillColor: [30, 41, 59], textColor: 255, halign: 'center' },
+  });
+
+  let y = getLastY(doc, startY + 50);
+
+  // 1. Summary by Loan
+  if (loans.length > 0) {
+    const statsByLoan = new Map<string, { count: number; spent: number }>();
+    for (const e of sortedExpenses) {
+      const prev = statsByLoan.get(e.loanId) ?? { count: 0, spent: 0 };
+      prev.count += 1;
+      prev.spent = Math.round((prev.spent + e.amount) * 100) / 100;
+      statsByLoan.set(e.loanId, prev);
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('1. Summary by Loan', 40, y);
+    autoTable(doc, {
+      startY: y + 8,
+      head: [['Loan / Borrower', 'Loan Date', 'Loan Amount', 'Entries', 'Spent', 'Remaining', 'Status']],
+      body: [
+        ...loans.map((l) => {
+          const st = statsByLoan.get(l.id) ?? { count: 0, spent: 0 };
+          const rem = Math.round((l.loanAmount - (allSpentByLoan.get(l.id) ?? 0)) * 100) / 100;
+          return [
+            l.borrowerName,
+            l.loanDate,
+            formatPdfCurrency(l.loanAmount, currency),
+            String(st.count),
+            formatPdfCurrency(st.spent, currency),
+            formatPdfCurrency(rem, currency),
+            l.status,
+          ];
+        }),
+        [
+          'TOTAL',
+          `${loans.length} Loans`,
+          formatPdfCurrency(totalLoanPool, currency),
+          String(sortedExpenses.length),
+          formatPdfCurrency(scopedSpent, currency),
+          formatPdfCurrency(remainingPool, currency),
+          '',
+        ],
+      ],
+      styles: { fontSize: 7.5, cellPadding: 4.5 },
+      headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+      columnStyles: {
+        2: { halign: 'right' },
+        3: { halign: 'right' },
+        4: { halign: 'right' },
+        5: { halign: 'right' },
+      },
+    });
+    y = getLastY(doc, y + 60);
+  }
+
+  // 2. Breakdown by Payment Type
+  if (sortedExpenses.length > 0) {
+    const statsByType = new Map<string, { count: number; spent: number }>();
+    for (const e of sortedExpenses) {
+      const prev = statsByType.get(e.expenseType) ?? { count: 0, spent: 0 };
+      prev.count += 1;
+      prev.spent = Math.round((prev.spent + e.amount) * 100) / 100;
+      statsByType.set(e.expenseType, prev);
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('2. Breakdown by Payment Type', 40, y);
+    autoTable(doc, {
+      startY: y + 8,
+      head: [['Payment Type', 'Entries', 'Total Spent']],
+      body: [
+        ...Array.from(statsByType.entries())
+          .sort((a, b) => b[1].spent - a[1].spent)
+          .map(([type, st]) => [type, String(st.count), formatPdfCurrency(st.spent, currency)]),
+        ['TOTAL', String(sortedExpenses.length), formatPdfCurrency(scopedSpent, currency)],
+      ],
+      styles: { fontSize: 7.5, cellPadding: 4.5 },
+      headStyles: { fillColor: [30, 41, 59], textColor: 255 },
+      columnStyles: {
+        1: { halign: 'right' },
+        2: { halign: 'right' },
+      },
+    });
+    y = getLastY(doc, y + 60);
+  }
+
+  // 3. Detailed Entries
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text('3. Loan Expense Entries', 40, y);
+  autoTable(doc, {
+    startY: y + 8,
+    head: [
+      [
+        'Date',
+        'Borrower',
+        'Client Name',
+        'Payment Type',
+        'Mode',
+        'Remarks',
+        'Amount Spent',
+        'Remaining Bal.',
+      ],
+    ],
+    body:
+      sortedExpenses.length === 0
+        ? [['No loan expense entries match the selected scope.', '', '', '', '', '', '', '']]
+        : [
+            ...sortedExpenses.map((e) => [
+              e.expenseDate,
+              e.borrowerName,
+              e.clientName,
+              e.expenseType,
+              e.paymentMode,
+              e.remarks || '-',
+              formatPdfCurrency(e.amount, currency),
+              formatPdfCurrency(runningBalances.get(e.id) ?? 0, currency),
+            ]),
+            [
+              'TOTAL',
+              `${sortedExpenses.length} Entries`,
+              '',
+              '',
+              '',
+              '',
+              formatPdfCurrency(scopedSpent, currency),
+              '',
+            ],
+          ],
+    styles: { fontSize: 7.2, cellPadding: 4 },
+    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+    columnStyles: {
+      6: { halign: 'right' },
+      7: { halign: 'right' },
+    },
+  });
+
+  addPageNumbers(doc);
+  doc.save(`loan-expenses-${todayIsoDate()}.pdf`);
 }
 
 export function exportFirmDocumentsPdf(

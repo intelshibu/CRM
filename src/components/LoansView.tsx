@@ -21,8 +21,8 @@ import {
   updateLoanExpense,
 } from '../lib/firestoreService';
 import { formatCurrency, todayIsoDate } from '../lib/format';
-import { exportLoansExcel } from '../lib/excelExport';
-import { exportLoansPdf } from '../lib/pdfExport';
+import { exportLoanExpensesExcel, exportLoansExcel } from '../lib/excelExport';
+import { exportLoanExpensesPdf, exportLoansPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
 import type {
   CurrencyCode,
@@ -951,24 +951,65 @@ export function LoansView({ uid, workspace, workOrders, loans, loanExpenses }: L
 
       {/* Loan Amount Expense Tracker Section */}
       <div className="space-y-4 pt-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
               Expenses from Loan Amount
             </h2>
             <p className="text-xs text-slate-500">
-              Track transportation, material purchase, vehicle fare, hydra fare, and misc expenses spent from each loan amount with live remaining balance.
+              Track transportation, material purchase, fares, labour, EMD, fuel, food, personal, and misc expenses spent from each loan amount with live remaining balance.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => openCreateExpenseModal()}
-            disabled={loans.length === 0 || workOrders.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Record Loan Expense</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const relevantLoans =
+                  expLoanFilter === 'ALL' ? loans : loans.filter((l) => l.id === expLoanFilter);
+                exportLoanExpensesExcel(workspace, relevantLoans, filteredExpenses, loanExpenses);
+              }}
+              disabled={filteredExpenses.length === 0 && loans.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Export Excel</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const relevantLoans =
+                  expLoanFilter === 'ALL' ? loans : loans.filter((l) => l.id === expLoanFilter);
+                const filterParts = [
+                  expLoanFilter === 'ALL'
+                    ? 'All Loans'
+                    : `Loan: ${loanById.get(expLoanFilter)?.borrowerName ?? ''}`,
+                  expClientFilter === 'ALL' ? 'All Clients' : `Client: ${expClientFilter}`,
+                  expTypeFilter === 'ALL' ? 'All Types' : `Type: ${expTypeFilter}`,
+                ];
+                exportLoanExpensesPdf(
+                  workspace,
+                  relevantLoans,
+                  filteredExpenses,
+                  filterParts.join(' · '),
+                  loanExpenses,
+                );
+              }}
+              disabled={filteredExpenses.length === 0 && loans.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>Export PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openCreateExpenseModal()}
+              disabled={loans.length === 0 || workOrders.length === 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Record Loan Expense</span>
+            </button>
+          </div>
         </div>
 
         {/* Expense Summary Strip */}

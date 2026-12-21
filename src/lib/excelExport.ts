@@ -10,6 +10,7 @@ import type {
   Invoice,
   LabourPayment,
   Loan,
+  LoanExpense,
   ProjectExpense,
   PurchaseOrder,
   SecurityDeposit,
@@ -437,6 +438,166 @@ export function exportLoansExcel(
     ['TOTAL', `${loans.length} Loans`, '', totalLoan, '', '', '', totalPaid, totalRemaining, '', ''],
   ];
   saveWorkbook([{ name: 'Loans Register', rows }], `loans-register-${todayIsoDate()}.xlsx`);
+}
+
+function computeLoanExpenseRunningBalances(
+  loans: Loan[],
+  allExpenses: LoanExpense[],
+): Map<string, number> {
+  const loanById = new Map<string, Loan>();
+  for (const l of loans) loanById.set(l.id, l);
+
+  const grouped = new Map<string, LoanExpense[]>();
+  for (const exp of allExpenses) {
+    const list = grouped.get(exp.loanId) ?? [];
+    list.push(exp);
+    grouped.set(exp.loanId, list);
+  }
+
+  const map = new Map<string, number>();
+  for (const [loanId, list] of grouped.entries()) {
+    const loanAmt = loanById.get(loanId)?.loanAmount ?? 0;
+    const asc = [...list].sort((a, b) => {
+      const dCmp = a.expenseDate.localeCompare(b.expenseDate);
+      return dCmp !== 0 ? dCmp : a.id.localeCompare(b.id);
+    });
+    let spentSoFar = 0;
+    for (const exp of asc) {
+      spentSoFar = Math.round((spentSoFar + exp.amount) * 100) / 100;
+      map.set(exp.id, Math.round((loanAmt - spentSoFar) * 100) / 100);
+    }
+  }
+  return map;
+}
+
+export function exportLoanExpensesExcel(
+  workspace: WorkspaceProfile | null,
+  loans: Loan[],
+  expenses: LoanExpense[],
+  allExpensesForBalance: LoanExpense[] = expenses,
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const loanById = new Map<string, Loan>();
+  for (const l of loans) loanById.set(l.id, l);
+
+  const runningBalances = computeLoanExpenseRunningBalances(loans, allExpensesForBalance);
+  const sortedExpenses = [...expenses].sort((a, b) => {
+    const dCmp = b.expenseDate.localeCompare(a.expenseDate);
+    return dCmp !== 0 ? dCmp : b.id.localeCompare(a.id);
+  });
+
+  const totalSpent =
+    Math.round(sortedExpenses.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+
+  // Sheet 1: Detailed Entries
+  const detailRows: (string | number)[][] = [
+    [
+      'Expense Date',
+      'Loan / Borrower',
+      `Loan Amount (${currency})`,
+      'Client Name',
+      'Payment Type',
+      'Payment Mode',
+      'Remarks',
+      `Amount Spent (${currency})`,
+      `Remaining Balance (${currency})`,
+    ],
+    ...sortedExpenses.map((e) => [
+      e.expenseDate,
+      e.borrowerName,
+      loanById.get(e.loanId)?.loanAmount ?? 0,
+      e.clientName,
+      e.expenseType,
+      e.paymentMode,
+      e.remarks || '',
+      e.amount,
+      runningBalances.get(e.id) ?? 0,
+    ]),
+    ['TOTAL', `${sortedExpenses.length} Entries`, '', '', '', '', '', totalSpent, ''],
+  ];
+
+  // Sheet 2: Summary by Loan
+  const statsByLoan = new Map<string, { count: number; spent: number }>();
+  for (const e of sortedExpenses) {
+    const prev = statsByLoan.get(e.loanId) ?? { count: 0, spent: 0 };
+    prev.count += 1;
+    prev.spent = Math.round((prev.spent + e.amount) * 100) / 100;
+    statsByLoan.set(e.loanId, prev);
+  }
+  const allSpentByLoan = new Map<string, number>();
+  for (const e of allExpensesForBalance) {
+    allSpentByLoan.set(
+      e.loanId,
+      Math.round(((allSpentByLoan.get(e.loanId) ?? 0) + e.amount) * 100) / 100,
+    );
+  }
+
+  const loanSummaryList = loans.map((l) => {
+    const st = statsByLoan.get(l.id) ?? { count: 0, spent: 0 };
+    const totalSpentOnLoan = allSpentByLoan.get(l.id) ?? 0;
+    const remaining = Math.round((l.loanAmount - totalSpentOnLoan) * 100) / 100;
+    return { loan: l, count: st.count, scopedSpent: st.spent, totalSpentOnLoan, remaining };
+  });
+  const totalPool =
+    Math.round(loanSummaryList.reduce((s, x) => s + x.loan.loanAmount, 0) * 100) / 100;
+  const totalAllSpentOnPool =
+    Math.round(loanSummaryList.reduce((s, x) => s + x.totalSpentOnLoan, 0) * 100) / 100;
+  const totalRemainingPool = Math.round((totalPool - totalAllSpentOnPool) * 100) / 100;
+
+  const loanSummaryRows: (string | number)[][] = [
+    [
+      'Loan / Borrower',
+      'Loan Date',
+      `Loan Amount (${currency})`,
+      'Expenses Count',
+      `Total Spent (${currency})`,
+      `Remaining Balance (${currency})`,
+      'Loan Status',
+    ],
+    ...loanSummaryList.map((x) => [
+      x.loan.borrowerName,
+      x.loan.loanDate,
+      x.loan.loanAmount,
+      x.count,
+      x.scopedSpent,
+      x.remaining,
+      x.loan.status,
+    ]),
+    [
+      'TOTAL',
+      `${loanSummaryList.length} Loans`,
+      totalPool,
+      sortedExpenses.length,
+      totalSpent,
+      totalRemainingPool,
+      '',
+    ],
+  ];
+
+  // Sheet 3: Summary by Payment Type
+  const statsByType = new Map<string, { count: number; spent: number }>();
+  for (const e of sortedExpenses) {
+    const prev = statsByType.get(e.expenseType) ?? { count: 0, spent: 0 };
+    prev.count += 1;
+    prev.spent = Math.round((prev.spent + e.amount) * 100) / 100;
+    statsByType.set(e.expenseType, prev);
+  }
+  const typeRows: (string | number)[][] = [
+    ['Payment Type', 'Entries', `Total Spent (${currency})`],
+    ...Array.from(statsByType.entries())
+      .sort((a, b) => b[1].spent - a[1].spent)
+      .map(([type, st]) => [type, st.count, st.spent]),
+    ['TOTAL', sortedExpenses.length, totalSpent],
+  ];
+
+  saveWorkbook(
+    [
+      { name: 'Loan Expenses', rows: detailRows },
+      { name: 'Summary by Loan', rows: loanSummaryRows },
+      { name: 'Summary by Type', rows: typeRows },
+    ],
+    `loan-expenses-${todayIsoDate()}.xlsx`,
+  );
 }
 
 export function exportFirmDocumentsExcel(

@@ -524,6 +524,7 @@ function DashboardShell() {
               vendorTransactions={ops.vendorTransactions}
               projectExpenses={ops.projectExpenses}
               loans={ops.loans}
+              loanExpenses={ops.loanExpenses}
             />
           )}
 
