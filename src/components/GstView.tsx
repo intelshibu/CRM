@@ -87,11 +87,13 @@ export function GstView({
       .sort()
       .map((woNo) => {
         const wo = workOrders.find((w) => w.workOrderNo.trim() === woNo);
+        const inv = invoices.find((i) => i.workOrderNo.trim() === woNo && i.billedToName.trim());
         return {
           key: woNo,
           workOrderId: wo?.id ?? '',
           workOrderNo: woNo,
           label: wo ? `${woNo} — ${wo.title}` : woNo,
+          clientLabel: wo ? wo.clientName || wo.title : (inv?.billedToName.trim() || woNo),
         };
       });
     const hasUnallocated =
@@ -104,6 +106,7 @@ export function GstView({
         workOrderId: '',
         workOrderNo: '',
         label: 'General / Unallocated',
+        clientLabel: 'General / Unallocated',
       });
     }
     return list;
@@ -866,10 +869,12 @@ export function GstView({
           )}
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Project / Work Order *
+            <label htmlFor="gst-client-name" className="block text-xs font-medium text-slate-700 mb-1">
+              Client Name *
             </label>
             <select
+              id="gst-client-name"
+              required
               value={payForm.projectKey}
               onChange={(e) => {
                 const nextKey = e.target.value;
@@ -887,7 +892,7 @@ export function GstView({
             >
               {projectOptions.map((p) => (
                 <option key={p.key} value={p.key}>
-                  {p.label}
+                  {p.clientLabel}
                 </option>
               ))}
             </select>
