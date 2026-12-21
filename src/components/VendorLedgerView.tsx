@@ -300,6 +300,10 @@ export function VendorLedgerView({
       setError('Date and Invoice/Payment Reference No are required.');
       return;
     }
+    if (txForm.txType === 'Payment' && !txForm.workOrderNo.trim()) {
+      setError('Client Name is required.');
+      return;
+    }
     const isPurchase = txForm.txType === 'Purchase';
     const breakdown = isPurchase ? computeVendorPurchaseGst(rawVal) : null;
     const baseAmount = isPurchase ? breakdown!.baseAmount : 0;
@@ -1142,16 +1146,21 @@ export function VendorLedgerView({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Client Name</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Client Name{txForm.txType === 'Payment' ? ' *' : ''}
+              </label>
               <select
+                required={txForm.txType === 'Payment'}
                 value={txForm.workOrderNo}
                 onChange={(e) => setTxForm({ ...txForm, workOrderNo: e.target.value })}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                <option value="">General / Unallocated</option>
+                <option value="">
+                  {txForm.txType === 'Payment' ? 'Select Client Name' : 'General / Unallocated'}
+                </option>
                 {workOrders.map((w) => (
                   <option key={w.id} value={w.workOrderNo}>
-                    {w.clientName ? `${w.clientName} (${w.workOrderNo})` : `${w.workOrderNo} — ${w.title}`}
+                    {w.clientName || w.title}
                   </option>
                 ))}
               </select>
