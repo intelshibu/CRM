@@ -132,9 +132,13 @@ export function ProjectExpensesView({
     }
 
     const wo = workOrders.find((w) => w.id === form.workOrderId);
+    if (!wo) {
+      setFormError('Client Name is required.');
+      return;
+    }
     const payload = {
-      workOrderId: wo?.id ?? '',
-      workOrderNo: wo?.workOrderNo ?? '',
+      workOrderId: wo.id,
+      workOrderNo: wo.workOrderNo,
       expenseDate: form.expenseDate,
       category: form.category,
       title: form.title,
@@ -354,17 +358,18 @@ export function ProjectExpensesView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Linked Work Order
+                Client Name *
               </label>
               <select
+                required
                 value={form.workOrderId}
                 onChange={(e) => setForm({ ...form, workOrderId: e.target.value })}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                <option value="">General Project / Overhead</option>
+                <option value="">Select Client Name</option>
                 {workOrders.map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.workOrderNo} — {w.title}
+                    {w.clientName || w.title}
                   </option>
                 ))}
               </select>
