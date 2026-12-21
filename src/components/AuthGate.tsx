@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Eye, EyeOff, Lock, Mail } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from 'lucide-react';
 import highVoltageBg from '../assets/images/high_voltage_bg_1797580968896.jpg';
 import {
   bootstrapMariaAccount,
+  cancelPending2fa,
   completeMariaPasswordReset,
   getMariaAuthStatus,
   requestPasswordReset,
   signInAccount,
+  subscribePending2fa,
+  verifySignIn2fa,
+  type Pending2faChallenge,
 } from '../lib/authSession';
 import { IS_MARIADB_MODE } from '../lib/backendConfig';
 import { consumeAutoLogoutNotice, recordSessionActivity } from '../lib/sessionTimeout';
@@ -65,6 +69,9 @@ export function AuthGate() {
   const [signingIn, setSigningIn] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
+  const [pending2fa, setPending2fa] = useState<Pending2faChallenge | null>(null);
+  const [totpCode, setTotpCode] = useState('');
+  const [verifying2fa, setVerifying2fa] = useState(false);
   const [resetToken, setResetToken] = useState<string | null>(() => {
     if (!IS_MARIADB_MODE || typeof window === 'undefined') return null;
     const token = new URLSearchParams(window.location.search).get('resetToken');
@@ -77,6 +84,13 @@ export function AuthGate() {
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    const unsubPending = subscribePending2fa((state) => {
+      setPending2fa(state);
+      if (state) {
+        setTotpCode('');
+      }
+    });
+
     const autoLogoutMsg = consumeAutoLogoutNotice();
     if (autoLogoutMsg) {
       setNotice(autoLogoutMsg);
@@ -88,6 +102,8 @@ export function AuthGate() {
           // Ignore status probe failure; user will see clear API error on submit if DB is down
         });
     }
+
+    return unsubPending;
   }, []);
 
   const handleSignIn = async (e: React.FormEvent) => {
@@ -118,13 +134,46 @@ export function AuthGate() {
       if (IS_MARIADB_MODE && needsBootstrap) {
         await bootstrapMariaAccount(trimmedEmail, password);
       } else {
-        await signInAccount(trimmedEmail, password);
+        const res = await signInAccount(trimmedEmail, password);
+        if (res.requires2fa) {
+          setPassword('');
+        }
       }
     } catch (err) {
       setError(formatAuthError(err));
     } finally {
       setSigningIn(false);
     }
+  };
+
+  const handleVerify2fa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    const cleaned = totpCode.replace(/\D+/g, '').slice(0, 6);
+    if (cleaned.length !== 6) {
+      setError('Please enter the 6-digit code from Google Authenticator.');
+      return;
+    }
+
+    setVerifying2fa(true);
+    try {
+      recordSessionActivity();
+      await verifySignIn2fa(cleaned);
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setVerifying2fa(false);
+    }
+  };
+
+  const handleCancel2fa = async () => {
+    setError(null);
+    setNotice(null);
+    setTotpCode('');
+    setPassword('');
+    await cancelPending2fa();
   };
 
   const handlePasswordReset = async () => {
@@ -184,7 +233,8 @@ export function AuthGate() {
   };
 
   const isResetMode = IS_MARIADB_MODE && Boolean(resetToken);
-  const isBootstrapMode = !isResetMode && IS_MARIADB_MODE && needsBootstrap;
+  const is2faStep = !isResetMode && Boolean(pending2fa);
+  const isBootstrapMode = !isResetMode && !is2faStep && IS_MARIADB_MODE && needsBootstrap;
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-slate-50">
@@ -255,16 +305,20 @@ export function AuthGate() {
             <h2 className="text-2xl font-bold tracking-tight text-slate-900">
               {isResetMode
                 ? 'Set New Password'
-                : isBootstrapMode
-                  ? 'First-Run Admin Setup'
-                  : 'Sign in to Workspace'}
+                : is2faStep
+                  ? 'Two-Factor Verification'
+                  : isBootstrapMode
+                    ? 'First-Run Admin Setup'
+                    : 'Sign in to Workspace'}
             </h2>
             <p className="text-xs text-slate-500 leading-relaxed">
               {isResetMode
                 ? 'Enter a new password (at least 8 characters) to restore workspace access.'
-                : isBootstrapMode
-                  ? 'Create your first administrator account below, or run the migration script to import existing records.'
-                  : 'Enter your email address and password to continue.'}
+                : is2faStep
+                  ? `Open Google Authenticator and enter the 6-digit code for ${pending2fa?.email || 'your account'}.`
+                  : isBootstrapMode
+                    ? 'Create your first administrator account below, or run the migration script to import existing records.'
+                    : 'Enter your email address and password to continue.'}
             </p>
           </div>
 
@@ -353,6 +407,61 @@ export function AuthGate() {
                 className="w-full text-center text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer pt-1"
               >
                 Back to Sign In
+              </button>
+            </form>
+          ) : is2faStep ? (
+            <form onSubmit={handleVerify2fa} className="space-y-4">
+              {error && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 leading-relaxed">
+                  {error}
+                </div>
+              )}
+
+              <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200/80 flex items-center gap-2.5 text-xs text-blue-950">
+                <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
+                <span>
+                  Google Authenticator is protecting this account. Enter the current 6-digit
+                  verification code.
+                </span>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="login-totp-code"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Authenticator Code
+                </label>
+                <input
+                  id="login-totp-code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  required
+                  maxLength={6}
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  className="w-full px-4 py-2.5 text-center font-mono text-lg tracking-[0.35em] bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={verifying2fa || totpCode.length < 6}
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#1649f0] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                <span>{verifying2fa ? 'Verifying...' : 'Verify & Sign In'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCancel2fa()}
+                className="w-full text-center text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer pt-1"
+              >
+                Use a different account
               </button>
             </form>
           ) : (

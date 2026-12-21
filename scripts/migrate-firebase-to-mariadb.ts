@@ -160,7 +160,10 @@ async function main() {
   }
 
   console.log('3) Reading records from Firebase Cloud Firestore...');
-  const wsSnap = await getDoc(doc(db, 'workspaces', uid));
+  const [wsSnap, userSecSnap] = await Promise.all([
+    getDoc(doc(db, 'workspaces', uid)),
+    getDoc(doc(db, 'userSecurity', uid)).catch(() => null),
+  ]);
 
   const readCollection = async (name: string) => {
     const q = query(collection(db, name), where('ownerId', '==', uid));
@@ -314,15 +317,52 @@ async function main() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
+    const userTotpChecks: [string, string][] = [
+      [
+        'totp_enabled',
+        'ALTER TABLE users ADD COLUMN totp_enabled TINYINT(1) NOT NULL DEFAULT 0 AFTER email_verified',
+      ],
+      [
+        'totp_secret',
+        "ALTER TABLE users ADD COLUMN totp_secret VARCHAR(128) NOT NULL DEFAULT '' AFTER totp_enabled",
+      ],
+      [
+        'totp_pending_secret',
+        "ALTER TABLE users ADD COLUMN totp_pending_secret VARCHAR(128) NOT NULL DEFAULT '' AFTER totp_secret",
+      ],
+    ];
+    for (const [colName, ddl] of userTotpChecks) {
+      const [uCols] = await conn.query<RowDataPacket[]>('SHOW COLUMNS FROM users LIKE ?', [colName]);
+      if (uCols.length === 0) {
+        await conn.query(ddl);
+        console.log(`   Added missing column: users.${colName}`);
+      }
+    }
+
     await conn.beginTransaction();
 
-    // Insert user on first migration, but preserve any VPS password changes on subsequent syncs
+    // Insert user on first migration, but preserve any VPS password/2FA changes on subsequent syncs
     await conn.query(
       `INSERT INTO users (id, email, password_hash, email_verified)
        VALUES (?, ?, ?, 1)
        ON DUPLICATE KEY UPDATE email = VALUES(email), email_verified = 1`,
       [uid, normalizedEmail, hashPassword(password)],
     );
+
+    if (userSecSnap && userSecSnap.exists()) {
+      const secData = userSecSnap.data() as Record<string, unknown>;
+      const fbTotpEnabled = Boolean(secData.totpEnabled);
+      const fbTotpSecret = String(secData.totpSecret ?? '').trim();
+      if (fbTotpEnabled && fbTotpSecret.length >= 16) {
+        await conn.query(
+          `UPDATE users
+           SET totp_enabled = IF(totp_enabled = 0, 1, totp_enabled),
+               totp_secret = IF(totp_secret = '', ?, totp_secret)
+           WHERE id = ?`,
+          [fbTotpSecret, uid],
+        );
+      }
+    }
 
     if (wsSnap.exists()) {
       const d = wsSnap.data() as Record<string, unknown>;

@@ -80,6 +80,22 @@ service cloud.firestore {
         && data.seeded is bool;
     }
 
+    function isValidUserSecurity(data) {
+      return data.keys().hasAll([
+          'ownerId', 'totpEnabled', 'totpSecret', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'totpEnabled', 'totpSecret', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.totpEnabled is bool
+        && data.totpSecret is string
+        && data.totpSecret.size() <= 128
+        && data.totpSecret.matches('^[A-Z2-7]*$')
+        && (!data.totpEnabled || data.totpSecret.size() >= 16);
+    }
+
     function isValidWorkOrder(data) {
       return data.keys().hasAll([
           'ownerId', 'workOrderNo', 'workOrderDate', 'poNumber', 'poDate',
@@ -596,6 +612,22 @@ service cloud.firestore {
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'companyAddress', 'currencyCode', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'updatedAt'])
+        );
+      allow delete: if false;
+    }
+
+    match /userSecurity/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidId(userId) && userId == request.auth.uid
+        && isValidUserSecurity(incoming())
+        && isValidCreateTimestamps(incoming());
+      allow update: if isVerifiedUser() && isValidId(userId) && isOwner(userId)
+        && isValidUserSecurity(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['totpEnabled', 'totpSecret', 'updatedAt'])
         );
       allow delete: if false;
     }

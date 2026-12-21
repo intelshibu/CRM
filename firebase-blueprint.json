@@ -1460,12 +1460,53 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserSecurity": {
+      "title": "UserSecurity",
+      "description": "Per-user Google Authenticator TOTP two-factor authentication configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "totpEnabled": {
+          "type": "boolean"
+        },
+        "totpSecret": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^[A-Z2-7]*$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "totpEnabled",
+        "totpSecret",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/workspaces/{userId}": {
       "schema": { "$ref": "#/entities/WorkspaceProfile" },
       "description": "Per-user workspace settings and report header configuration."
+    },
+    "/userSecurity/{userId}": {
+      "schema": { "$ref": "#/entities/UserSecurity" },
+      "description": "Per-user Google Authenticator TOTP two-factor authentication settings."
     },
     "/workOrders/{workOrderId}": {
       "schema": { "$ref": "#/entities/WorkOrder" },

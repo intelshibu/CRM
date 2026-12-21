@@ -533,7 +533,12 @@ function DashboardShell() {
           )}
 
           {activeSection === 'settings' && (
-            <SettingsView uid={user.uid} workspace={ops.workspace} />
+            <SettingsView
+              uid={user.uid}
+              userEmail={user.email}
+              emailVerified={user.emailVerified}
+              workspace={ops.workspace}
+            />
           )}
         </main>
       </div>

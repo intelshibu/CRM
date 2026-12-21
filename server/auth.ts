@@ -45,12 +45,14 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 }
 
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours max token lifetime; idle timeout enforced on client
+const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes to complete Google Authenticator 2FA step
 
 export function signAuthToken(user: AuthUserPayload): string {
   const payload = {
     uid: user.uid,
     email: user.email,
     emailVerified: Boolean(user.emailVerified),
+    purpose: 'session',
     exp: Date.now() + TOKEN_TTL_MS,
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -61,7 +63,12 @@ export function signAuthToken(user: AuthUserPayload): string {
   return `${encodedPayload}.${sig}`;
 }
 
-export function verifyAuthToken(token: string): AuthUserPayload | null {
+function verifySignedPayload(token: string): {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  purpose: string;
+} | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encodedPayload, sig] = parts;
@@ -81,6 +88,7 @@ export function verifyAuthToken(token: string): AuthUserPayload | null {
       uid?: unknown;
       email?: unknown;
       emailVerified?: unknown;
+      purpose?: unknown;
       exp?: unknown;
     };
     if (typeof raw.exp !== 'number' || Date.now() > raw.exp) return null;
@@ -91,10 +99,47 @@ export function verifyAuthToken(token: string): AuthUserPayload | null {
       uid: raw.uid,
       email: raw.email,
       emailVerified: Boolean(raw.emailVerified),
+      purpose: typeof raw.purpose === 'string' ? raw.purpose : 'session',
     };
   } catch {
     return null;
   }
+}
+
+export function verifyAuthToken(token: string): AuthUserPayload | null {
+  const payload = verifySignedPayload(token);
+  if (!payload || payload.purpose === '2fa_challenge') return null;
+  return {
+    uid: payload.uid,
+    email: payload.email,
+    emailVerified: payload.emailVerified,
+  };
+}
+
+export function sign2faChallengeToken(user: AuthUserPayload): string {
+  const payload = {
+    uid: user.uid,
+    email: user.email,
+    emailVerified: Boolean(user.emailVerified),
+    purpose: '2fa_challenge',
+    exp: Date.now() + CHALLENGE_TTL_MS,
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSigningKey())
+    .update(encodedPayload)
+    .digest('base64url');
+  return `${encodedPayload}.${sig}`;
+}
+
+export function verify2faChallengeToken(token: string): AuthUserPayload | null {
+  const payload = verifySignedPayload(token);
+  if (!payload || payload.purpose !== '2fa_challenge') return null;
+  return {
+    uid: payload.uid,
+    email: payload.email,
+    emailVerified: payload.emailVerified,
+  };
 }
 
 function parseCookieHeader(cookieHeader: string | undefined): Record<string, string> {

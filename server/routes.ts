@@ -13,10 +13,13 @@ import {
   hashPassword,
   requireAuth,
   setSessionCookie,
+  sign2faChallengeToken,
   signAuthToken,
+  verify2faChallengeToken,
   verifyPassword,
   type AuthedRequest,
 } from './auth.ts';
+import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from './totp.ts';
 import {
   BLUEPRINT_LIMITS,
   calculateSecurityAmount,
@@ -400,6 +403,41 @@ async function ensurePasswordResetTable(pool: Pool): Promise<void> {
   resetTableEnsured = true;
 }
 
+let userTotpColumnsPromise: Promise<void> | null = null;
+
+async function ensureUserTotpColumns(pool: Pool): Promise<void> {
+  if (!userTotpColumnsPromise) {
+    userTotpColumnsPromise = (async () => {
+      const checks: [string, string][] = [
+        [
+          'totp_enabled',
+          'ALTER TABLE users ADD COLUMN totp_enabled TINYINT(1) NOT NULL DEFAULT 0 AFTER email_verified',
+        ],
+        [
+          'totp_secret',
+          "ALTER TABLE users ADD COLUMN totp_secret VARCHAR(128) NOT NULL DEFAULT '' AFTER totp_enabled",
+        ],
+        [
+          'totp_pending_secret',
+          "ALTER TABLE users ADD COLUMN totp_pending_secret VARCHAR(128) NOT NULL DEFAULT '' AFTER totp_secret",
+        ],
+      ];
+      for (const [colName, ddl] of checks) {
+        const [rows] = await pool.query<RowDataPacket[]>('SHOW COLUMNS FROM users LIKE ?', [
+          colName,
+        ]);
+        if (rows.length === 0) {
+          await pool.query(ddl);
+        }
+      }
+    })().catch((err) => {
+      userTotpColumnsPromise = null;
+      throw err;
+    });
+  }
+  return userTotpColumnsPromise;
+}
+
 function resolveAppBaseUrl(req: Request): string {
   const envUrl = (process.env.APP_URL || '').trim();
   if (envUrl && envUrl !== 'MY_APP_URL') {
@@ -495,6 +533,7 @@ export function createApiRouter(): Router {
           INDEX idx_loan_expenses_loan (loan_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
+      await ensureUserTotpColumns(pool);
     } catch (err) {
       console.warn('[MariaDB schema check] startup check skipped:', err);
     }
@@ -699,6 +738,7 @@ export function createApiRouter(): Router {
   router.post(
     '/auth/login',
     asyncHandler(async (req, res) => {
+      await ensureUserTotpColumns(pool);
       const email = String(req.body?.email ?? '').trim().toLowerCase();
       const password = String(req.body?.password ?? '');
       if (!email || !password) {
@@ -707,12 +747,71 @@ export function createApiRouter(): Router {
       }
 
       const [rows] = await pool.query<RowDataPacket[]>(
-        'SELECT id, email, password_hash, email_verified FROM users WHERE LOWER(email) = ? LIMIT 1',
+        'SELECT id, email, password_hash, email_verified, totp_enabled, totp_secret FROM users WHERE LOWER(email) = ? LIMIT 1',
         [email],
       );
       const userRow = rows[0];
       if (!userRow || !verifyPassword(password, String(userRow.password_hash ?? ''))) {
         res.status(401).json({ error: 'Invalid email or password.' });
+        return;
+      }
+
+      const user = {
+        uid: String(userRow.id),
+        email: String(userRow.email),
+        emailVerified: Boolean(userRow.email_verified),
+      };
+
+      const totpEnabled = Number(userRow.totp_enabled) === 1;
+      const totpSecret = String(userRow.totp_secret ?? '').trim();
+      if (totpEnabled && totpSecret.length >= 16) {
+        const challengeToken = sign2faChallengeToken(user);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ requires2fa: true, challengeToken, email: user.email });
+        return;
+      }
+
+      const token = signAuthToken(user);
+      setSessionCookie(req, res, token);
+      res.json({ token, user });
+    }),
+  );
+
+  router.post(
+    '/auth/login/2fa',
+    asyncHandler(async (req, res) => {
+      await ensureUserTotpColumns(pool);
+      const challengeToken = String(req.body?.challengeToken ?? '').trim();
+      const code = String(req.body?.code ?? '').trim();
+      if (!challengeToken || !code) {
+        res.status(400).json({ error: 'Please enter the 6-digit code from Google Authenticator.' });
+        return;
+      }
+
+      const challengeUser = verify2faChallengeToken(challengeToken);
+      if (!challengeUser) {
+        res.status(401).json({
+          error: '2FA verification window expired. Please sign in with your email and password again.',
+        });
+        return;
+      }
+
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT id, email, email_verified, totp_enabled, totp_secret FROM users WHERE id = ? LIMIT 1',
+        [challengeUser.uid],
+      );
+      const userRow = rows[0];
+      const totpEnabled = Number(userRow?.totp_enabled) === 1;
+      const totpSecret = String(userRow?.totp_secret ?? '').trim();
+      if (!userRow || !totpEnabled || totpSecret.length < 16) {
+        res.status(401).json({ error: 'Two-factor authentication is not active for this account.' });
+        return;
+      }
+
+      if (!verifyTotpCode(totpSecret, code)) {
+        res.status(401).json({
+          error: 'Invalid 6-digit Google Authenticator code. Confirm your device time is synced and try again.',
+        });
         return;
       }
 
@@ -741,6 +840,124 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.json({ user: req.authUser });
+    }),
+  );
+
+  router.get(
+    '/auth/2fa/status',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      await ensureUserTotpColumns(pool);
+      const uid = req.authUser!.uid;
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT totp_enabled, totp_secret FROM users WHERE id = ? LIMIT 1',
+        [uid],
+      );
+      const row = rows[0];
+      const enabled =
+        Boolean(row && Number(row.totp_enabled) === 1 && String(row.totp_secret ?? '').trim().length >= 16);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ enabled });
+    }),
+  );
+
+  router.post(
+    '/auth/2fa/setup',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      await ensureUserTotpColumns(pool);
+      const uid = req.authUser!.uid;
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT email, totp_enabled FROM users WHERE id = ? LIMIT 1',
+        [uid],
+      );
+      const row = rows[0];
+      if (!row) {
+        res.status(404).json({ error: 'Account not found.' });
+        return;
+      }
+      if (Number(row.totp_enabled) === 1) {
+        res.status(409).json({
+          error: 'Google Authenticator 2FA is already enabled. Disable it first before generating a new key.',
+        });
+        return;
+      }
+
+      const secret = generateTotpSecret();
+      await pool.query('UPDATE users SET totp_pending_secret = ? WHERE id = ?', [secret, uid]);
+      const accountEmail = String(row.email || req.authUser!.email || 'admin@shiventerprise.org');
+      const otpauthUrl = buildOtpAuthUri(accountEmail, secret, 'Shiv Enterprise ERP');
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ secret, otpauthUrl });
+    }),
+  );
+
+  router.post(
+    '/auth/2fa/verify-setup',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      await ensureUserTotpColumns(pool);
+      const uid = req.authUser!.uid;
+      const code = String(req.body?.code ?? '').trim();
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT totp_pending_secret FROM users WHERE id = ? LIMIT 1',
+        [uid],
+      );
+      const pendingSecret = String(rows[0]?.totp_pending_secret ?? '').trim();
+      if (!pendingSecret) {
+        res.status(400).json({
+          error: 'No active 2FA setup found. Click Enable Google Authenticator to generate a new QR code.',
+        });
+        return;
+      }
+      if (!verifyTotpCode(pendingSecret, code)) {
+        res.status(400).json({
+          error: 'Invalid 6-digit verification code. Scan the QR code in Google Authenticator and enter the current code.',
+        });
+        return;
+      }
+
+      await pool.query(
+        "UPDATE users SET totp_secret = ?, totp_enabled = 1, totp_pending_secret = '' WHERE id = ?",
+        [pendingSecret, uid],
+      );
+      res.json({ ok: true, enabled: true });
+    }),
+  );
+
+  router.post(
+    '/auth/2fa/disable',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      await ensureUserTotpColumns(pool);
+      const uid = req.authUser!.uid;
+      const currentPassword = String(req.body?.currentPassword ?? '');
+      const code = String(req.body?.code ?? '').trim();
+
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT password_hash, totp_enabled, totp_secret FROM users WHERE id = ? LIMIT 1',
+        [uid],
+      );
+      const row = rows[0];
+      if (!row || !verifyPassword(currentPassword, String(row.password_hash ?? ''))) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+      if (Number(row.totp_enabled) !== 1 || !String(row.totp_secret ?? '').trim()) {
+        res.status(400).json({ error: 'Two-factor authentication is not currently enabled.' });
+        return;
+      }
+      if (!verifyTotpCode(String(row.totp_secret), code)) {
+        res.status(401).json({ error: 'Invalid 6-digit Google Authenticator code.' });
+        return;
+      }
+
+      await pool.query(
+        "UPDATE users SET totp_enabled = 0, totp_secret = '', totp_pending_secret = '' WHERE id = ?",
+        [uid],
+      );
+      res.json({ ok: true, enabled: false });
     }),
   );
 
