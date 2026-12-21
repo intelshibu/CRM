@@ -216,6 +216,11 @@ export type LoanExpenseType =
   | 'Material Purchase'
   | 'Vehicle Fare'
   | 'Hydra Fare'
+  | 'Labour Payment'
+  | 'EMD'
+  | 'Fuel'
+  | 'Food'
+  | 'Personal Expenses'
   | 'Misc Exp';
 
 export interface LoanExpense {

@@ -956,7 +956,18 @@
         },
         "expenseType": {
           "type": "string",
-          "enum": ["Transportation", "Material Purchase", "Vehicle Fare", "Hydra Fare", "Misc Exp"]
+          "enum": [
+            "Transportation",
+            "Material Purchase",
+            "Vehicle Fare",
+            "Hydra Fare",
+            "Labour Payment",
+            "EMD",
+            "Fuel",
+            "Food",
+            "Personal Expenses",
+            "Misc Exp"
+          ]
         },
         "amount": {
           "type": "number"
