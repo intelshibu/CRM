@@ -4,6 +4,7 @@ import {
   Check,
   Database,
   Download,
+  FileDown,
   FileJson,
   RefreshCw,
   Upload,
@@ -453,6 +454,39 @@ export function DatabaseView({ uid, ops }: DatabaseViewProps) {
           )}
         </section>
       </div>
+
+      {/* VPS Migration Guide PDF */}
+      <section className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold text-slate-900">
+            VPS-to-VPS Complete Migration Guide (PDF)
+          </h3>
+          <p className="text-xs text-slate-500">
+            Step-by-step runbook covering full package transfer, MariaDB dump with binary documents,
+            .env setup, PM2, Nginx (75M upload limit), Let&apos;s Encrypt SSL, backups, and troubleshooting.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={async () => {
+            const res = await fetch('/Shiv-Enterprise-ERP-VPS-Migration-Guide.pdf');
+            if (!res.ok) return;
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'Shiv-Enterprise-ERP-VPS-Migration-Guide.pdf';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+          }}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <FileDown className="w-4 h-4" />
+          <span>Download Guide PDF</span>
+        </button>
+      </section>
     </div>
   );
 }

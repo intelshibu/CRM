@@ -1,14 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import {
-  ArrowRight,
-  CheckCircle2,
-  Eye,
-  EyeOff,
-  FileSpreadsheet,
-  Lock,
-  Mail,
-  ShieldCheck,
-} from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Lock, Mail } from 'lucide-react';
+import highVoltageBg from '../assets/images/high_voltage_bg_1797580968896.jpg';
 import {
   bootstrapMariaAccount,
   completeMariaPasswordReset,
@@ -41,6 +33,29 @@ function formatAuthError(err: unknown): string {
       return err instanceof Error ? err.message : 'Unable to sign in. Please try again.';
   }
 }
+
+const FOOTER_MODULES = [
+  {
+    title: 'Work Orders',
+    subtitle: 'Contract values, timelines & billing',
+  },
+  {
+    title: 'P.O & Deposit',
+    subtitle: 'Purchase orders, EMD & SD tracking',
+  },
+  {
+    title: 'Vendor & Labour Ledgers',
+    subtitle: 'Live balances & wage registers',
+  },
+  {
+    title: 'Expenses, Loans & Stock',
+    subtitle: 'Site costs, loan tracker & inventory',
+  },
+  {
+    title: 'Documents & Audit Export',
+    subtitle: 'Firm certificates, PDF & Excel reports',
+  },
+] as const;
 
 export function AuthGate() {
   const [username, setUsername] = useState('');
@@ -82,7 +97,7 @@ export function AuthGate() {
 
     const trimmedEmail = username.trim();
     if (!trimmedEmail || !password) {
-      setError('Please enter both your username and password.');
+      setError('Please enter both your email address and password.');
       return;
     }
 
@@ -117,7 +132,7 @@ export function AuthGate() {
     setNotice(null);
     const trimmedEmail = username.trim();
     if (!trimmedEmail) {
-      setError('Enter your username email above first to receive a password reset link.');
+      setError('Enter your email address above first to receive a password reset link.');
       return;
     }
     setResetting(true);
@@ -168,343 +183,305 @@ export function AuthGate() {
     }
   };
 
+  const isResetMode = IS_MARIADB_MODE && Boolean(resetToken);
+  const isBootstrapMode = !isResetMode && IS_MARIADB_MODE && needsBootstrap;
+
   return (
-    <div className="relative min-h-screen bg-slate-950 flex flex-col justify-between overflow-hidden">
-      <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden" aria-hidden="true">
-        <img
-          src="/src/assets/images/high_voltage_bg_1797580968896.jpg"
-          alt=""
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover opacity-[0.45] brightness-75 contrast-110 saturate-75"
-        />
-        <div className="absolute inset-0 bg-gradient-to-b from-slate-950/70 via-slate-900/55 to-slate-950/85" />
-      </div>
-
-      <header className="relative z-10 border-b border-slate-200 bg-white/95 backdrop-blur-[2px] px-6 py-3.5 flex items-center justify-between gap-8">
-        <div className="flex items-center gap-3 shrink-0">
+    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-slate-50">
+      {/* Left Brand & Operations Overview Panel */}
+      <aside className="relative bg-[#0f172a] text-white flex flex-col justify-between p-8 sm:p-10 lg:p-12 overflow-hidden">
+        <div className="absolute inset-0 z-0 pointer-events-none" aria-hidden="true">
           <img
-            src="/assets/aistudio/logo_png_976eda32.png"
-            alt="Shiv Enterprise ERP logo"
-            className="w-9 h-9 object-contain rounded-full"
+            src={highVoltageBg}
+            alt=""
+            className="w-full h-full object-cover opacity-25 contrast-110 saturate-75"
           />
-          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            Shiv Enterprise ERP
-          </span>
+          <div className="absolute inset-0 bg-gradient-to-br from-[#0e1525]/92 via-[#111a2e]/88 to-[#0b1120]/96" />
         </div>
-        <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">
-          Operations & Financial Control Suite
-        </span>
-      </header>
 
-      <main className="relative z-10 flex-1 flex items-center justify-center p-6 md:p-12">
-        <div className="max-w-5xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-          <section className="lg:col-span-7 bg-white/95 backdrop-blur-sm border border-slate-200/80 shadow-xl rounded-lg p-8 flex flex-col justify-between space-y-8">
-            <div className="space-y-4">
-              <p className="text-xs font-medium text-blue-700 tracking-wide">
-                Contract, Vendor & Site Ledger
-              </p>
-              <h1 className="text-3xl font-bold text-slate-900 tracking-tight text-balance">
-                Unified financial tracking for work orders, labour, inventory, and vendor balances.
-              </h1>
-              <p className="text-sm text-slate-600 leading-relaxed max-w-xl">
-                Record work orders with purchase order dates, track earnest money and security
-                money deposits, monitor site stock thresholds, disburse labour wages, manage firm
-                documents, and generate audit-ready PDF & Excel statements.
-              </p>
+        {/* Top Brand Lockup */}
+        <div className="relative z-10 flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-lg bg-white p-1 shrink-0 flex items-center justify-center shadow-sm">
+            <img
+              src="/assets/aistudio/logo_png_976eda32.png"
+              alt="Shiv Enterprise ERP logo"
+              className="w-full h-full object-contain"
+            />
+          </div>
+          <div>
+            <div className="text-sm font-bold tracking-wide text-white uppercase leading-tight">
+              Shiv Enterprise ERP
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-slate-100">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span>Work Orders, POs & Deposits</span>
-                </div>
-                <p className="text-xs text-slate-500">
-                  Track contract values, dated PO entries, EMD, and SD Money.
-                </p>
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span>Vendor & Labour Ledgers</span>
-                </div>
-                <p className="text-xs text-slate-500">
-                  Compute live remaining vendor balances and multi-installment wage registers.
-                </p>
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <FileSpreadsheet className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span>Expenses, Loans & Stock</span>
-                </div>
-                <p className="text-xs text-slate-500">
-                  Track project expenses, loan repayments, and inventory stock levels.
-                </p>
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span>Documents & Audit Exports</span>
-                </div>
-                <p className="text-xs text-slate-500">
-                  Manage statutory firm certificates and download PDF/Excel statements.
-                </p>
-              </div>
+            <div className="text-xs text-slate-300 leading-tight mt-0.5">
+              Operations &amp; Financial Control Portal
             </div>
-          </section>
+          </div>
+        </div>
 
-          <section className="lg:col-span-5 bg-slate-900/95 backdrop-blur-sm border border-slate-700/80 shadow-2xl text-white rounded-lg p-8 flex flex-col justify-between space-y-6">
-            <div className="space-y-2">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-white p-0.5 shrink-0 flex items-center justify-center">
-                  <img
-                    src="/assets/aistudio/logo_png_976eda32.png"
-                    alt="Shiv Enterprise ERP logo"
-                    className="w-full h-full object-contain rounded-full"
+        {/* Center Hero Headline */}
+        <div className="relative z-10 my-12 lg:my-0 max-w-xl space-y-4">
+          <h1 className="text-3xl sm:text-[2.45rem] font-bold text-white tracking-tight leading-[1.15] text-balance">
+            Unified command for work orders, ledgers, and site operations.
+          </h1>
+          <p className="text-sm text-slate-300 leading-relaxed max-w-lg">
+            Sign in with your authorized email and password to manage electrical contracts, purchase
+            orders, earnest money &amp; security deposits, vendor balances, labour wages, and
+            audit-ready financial statements.
+          </p>
+        </div>
+
+        {/* Bottom Footer: Module Highlights + Firm Contact & GSTIN */}
+        <footer className="relative z-10 border-t border-white/15 pt-5 space-y-5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+            {FOOTER_MODULES.map((item) => (
+              <div key={item.title} className="space-y-0.5">
+                <div className="text-xs font-semibold text-white leading-snug">{item.title}</div>
+                <div className="text-[11px] text-slate-400 leading-snug">{item.subtitle}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="pt-1 font-mono text-[11px] text-slate-400 tracking-wide leading-relaxed">
+            Barthakur Mill Road, Ulubari, Guwahati - 781007 &middot; Email: hello@shiventerprise.org
+            &middot; Phone: 9864602637 &middot; GSTIN: 18ASKPM4238N1Z4
+          </div>
+        </footer>
+      </aside>
+
+      {/* Right Sign-In Panel */}
+      <main className="flex items-center justify-center p-6 sm:p-10 lg:p-14 bg-slate-50">
+        <div className="w-full max-w-[420px] bg-white border border-slate-200/90 shadow-sm rounded-xl p-8 sm:p-9 space-y-6">
+          <div className="border-b border-slate-100 pb-5 space-y-1.5">
+            <h2 className="text-2xl font-bold tracking-tight text-slate-900">
+              {isResetMode
+                ? 'Set New Password'
+                : isBootstrapMode
+                  ? 'First-Run Admin Setup'
+                  : 'Sign in to Workspace'}
+            </h2>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              {isResetMode
+                ? 'Enter a new password (at least 8 characters) to restore workspace access.'
+                : isBootstrapMode
+                  ? 'Create your first administrator account below, or run the migration script to import existing records.'
+                  : 'Enter your email address and password to continue.'}
+            </p>
+          </div>
+
+          {isResetMode ? (
+            <form onSubmit={handleCompleteReset} className="space-y-4">
+              {error && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 leading-relaxed">
+                  {error}
+                </div>
+              )}
+              {notice && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-700 leading-relaxed">
+                  {notice}
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="reset-new-password"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  New Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="reset-new-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={resetPasswordVal}
+                    onChange={(e) => setResetPasswordVal(e.target.value)}
+                    placeholder="Enter new password (min 8 chars)"
+                    className="w-full pl-9 pr-10 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="reset-confirm-password"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Confirm New Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="reset-confirm-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={resetConfirmVal}
+                    onChange={(e) => setResetConfirmVal(e.target.value)}
+                    placeholder="Re-enter new password"
+                    className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   />
                 </div>
-                <div>
-                  <h2 className="text-xl font-semibold tracking-tight text-white">
-                    {IS_MARIADB_MODE && resetToken
-                      ? 'Set New Password'
-                      : IS_MARIADB_MODE && needsBootstrap
-                        ? 'First-Run Admin Setup'
-                        : 'Dashboard Login'}
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Shiv Enterprise ERP Workspace
-                  </p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={completingReset}
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#1649f0] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                <span>{completingReset ? 'Updating password...' : 'Reset Password'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  clearResetTokenParam();
+                }}
+                className="w-full text-center text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer pt-1"
+              >
+                Back to Sign In
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleSignIn} className="space-y-4">
+              {error && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 leading-relaxed">
+                  {error}
+                </div>
+              )}
+              {notice && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-700 leading-relaxed">
+                  {notice}
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="login-username"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  Email ID
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="login-username"
+                    type="email"
+                    required
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="name@shiventerprise.org"
+                    className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
                 </div>
               </div>
-              <p className="text-sm text-slate-300 leading-relaxed pt-1">
-                {IS_MARIADB_MODE && resetToken
-                  ? 'Enter a new password (at least 8 characters) to restore access to your workspace.'
-                  : IS_MARIADB_MODE && needsBootstrap
-                    ? 'No users exist in MariaDB yet. Create your first admin login below, or run the migration script on your VPS to import your Firebase account and data.'
-                    : 'Sign in with your authorized workspace username and password to access your financial records.'}
-              </p>
-            </div>
 
-            {IS_MARIADB_MODE && resetToken ? (
-              <form onSubmit={handleCompleteReset} className="space-y-4">
-                {error && (
-                  <div className="p-3 rounded-md bg-red-950/70 border border-red-800 text-xs text-red-200 leading-relaxed">
-                    {error}
-                  </div>
-                )}
-                {notice && (
-                  <div className="p-3 rounded-md bg-emerald-950/70 border border-emerald-800 text-xs text-emerald-200 leading-relaxed">
-                    {notice}
-                  </div>
-                )}
-
-                <div>
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
                   <label
-                    htmlFor="reset-new-password"
-                    className="block text-xs font-medium text-slate-300 mb-1.5"
+                    htmlFor="login-password"
+                    className="block text-xs font-medium text-slate-700"
                   >
-                    New Password
+                    Password
                   </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      id="reset-new-password"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={8}
-                      autoComplete="new-password"
-                      value={resetPasswordVal}
-                      onChange={(e) => setResetPasswordVal(e.target.value)}
-                      placeholder="Enter new password (min 8 chars)"
-                      className="w-full pl-9 pr-10 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
-                    />
+                  {!isBootstrapMode && (
                     <button
                       type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                      onClick={handlePasswordReset}
+                      disabled={resetting || signingIn}
+                      className="text-xs font-medium text-blue-700 hover:text-blue-600 cursor-pointer disabled:opacity-50"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {resetting ? 'Sending...' : 'Forgot password?'}
                     </button>
-                  </div>
+                  )}
                 </div>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete={isBootstrapMode ? 'new-password' : 'current-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="w-full pl-9 pr-10 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
 
+              {isBootstrapMode && (
                 <div>
                   <label
-                    htmlFor="reset-confirm-password"
-                    className="block text-xs font-medium text-slate-300 mb-1.5"
+                    htmlFor="login-confirm-password"
+                    className="block text-xs font-medium text-slate-700 mb-1.5"
                   >
-                    Confirm New Password
+                    Confirm Password
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
-                      id="reset-confirm-password"
+                      id="login-confirm-password"
                       type={showPassword ? 'text' : 'password'}
                       required
-                      minLength={8}
                       autoComplete="new-password"
-                      value={resetConfirmVal}
-                      onChange={(e) => setResetConfirmVal(e.target.value)}
-                      placeholder="Re-enter new password"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter password (min 8 chars)"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                     />
                   </div>
                 </div>
+              )}
 
-                <button
-                  type="submit"
-                  disabled={completingReset}
-                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-semibold rounded-md transition-colors cursor-pointer"
-                >
-                  <span>{completingReset ? 'Updating password...' : 'Reset Password'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+              <button
+                type="submit"
+                disabled={signingIn}
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#1649f0] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                <span>
+                  {signingIn
+                    ? isBootstrapMode
+                      ? 'Creating admin...'
+                      : 'Signing in...'
+                    : isBootstrapMode
+                      ? 'Create Admin & Sign In'
+                      : 'Continue'}
+                </span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </form>
+          )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    clearResetTokenParam();
-                  }}
-                  className="w-full text-center text-xs text-slate-400 hover:text-slate-200 cursor-pointer pt-1"
-                >
-                  Back to Sign In
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleSignIn} className="space-y-4">
-                {error && (
-                  <div className="p-3 rounded-md bg-red-950/70 border border-red-800 text-xs text-red-200 leading-relaxed">
-                    {error}
-                  </div>
-                )}
-                {notice && (
-                  <div className="p-3 rounded-md bg-emerald-950/70 border border-emerald-800 text-xs text-emerald-200 leading-relaxed">
-                    {notice}
-                  </div>
-                )}
-
-                <div>
-                  <label
-                    htmlFor="login-username"
-                    className="block text-xs font-medium text-slate-300 mb-1.5"
-                  >
-                    Username
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      id="login-username"
-                      type="email"
-                      required
-                      autoComplete="username"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="Enter your email address"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label
-                      htmlFor="login-password"
-                      className="block text-xs font-medium text-slate-300"
-                    >
-                      Password
-                    </label>
-                    {!(IS_MARIADB_MODE && needsBootstrap) && (
-                      <button
-                        type="button"
-                        onClick={handlePasswordReset}
-                        disabled={resetting || signingIn}
-                        className="text-xs text-blue-400 hover:text-blue-300 cursor-pointer disabled:opacity-50"
-                      >
-                        {resetting ? 'Sending...' : 'Forgot password?'}
-                      </button>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      id="login-password"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      autoComplete={needsBootstrap ? 'new-password' : 'current-password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter your password"
-                      className="w-full pl-9 pr-10 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                {IS_MARIADB_MODE && needsBootstrap && (
-                  <div>
-                    <label
-                      htmlFor="login-confirm-password"
-                      className="block text-xs font-medium text-slate-300 mb-1.5"
-                    >
-                      Confirm Password
-                    </label>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        id="login-confirm-password"
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        autoComplete="new-password"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Re-enter password (min 8 chars)"
-                        className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-800 border border-slate-700 rounded-md text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={signingIn}
-                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-semibold rounded-md transition-colors cursor-pointer"
-                >
-                  <span>
-                    {signingIn
-                      ? IS_MARIADB_MODE && needsBootstrap
-                        ? 'Creating admin...'
-                        : 'Signing in...'
-                      : IS_MARIADB_MODE && needsBootstrap
-                        ? 'Create Admin & Sign In'
-                        : 'Sign In'}
-                  </span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </form>
-            )}
-
-            {!IS_MARIADB_MODE && (
-              <p className="text-xs text-slate-400 text-center">
-                Authorized account authentication required for cloud ledger sync.
-              </p>
-            )}
-          </section>
+          <p className="text-xs text-slate-500 leading-relaxed pt-1">
+            {IS_MARIADB_MODE
+              ? 'Authorized workspace accounts and credentials are managed under Workspace Settings.'
+              : 'Authorized account authentication required for cloud ledger sync.'}
+          </p>
         </div>
       </main>
-
-      <footer className="relative z-10 px-6 py-4 border-t border-slate-200 bg-white/95 backdrop-blur-[2px] text-xs text-slate-500 flex items-center justify-between">
-        <span>Shiv Enterprise ERP — Financial & Operations Suite</span>
-        {!IS_MARIADB_MODE && <span>Cloud Sync Enabled</span>}
-      </footer>
     </div>
   );
 }
