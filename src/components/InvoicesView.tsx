@@ -48,6 +48,7 @@ interface InvoicesViewProps {
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   invoices: Invoice[];
+  readOnly?: boolean;
 }
 
 interface LineItemDraft {
@@ -587,6 +588,7 @@ export function InvoicesView({
   workspace,
   workOrders,
   invoices,
+  readOnly = false,
 }: InvoicesViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
@@ -927,14 +929,16 @@ export function InvoicesView({
               <FileDown className="w-3.5 h-3.5 text-slate-700" />
               <span>Register PDF</span>
             </button>
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Create Tax Invoice</span>
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Create Tax Invoice</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -956,7 +960,9 @@ export function InvoicesView({
                 <tr>
                   <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
                     {invoices.length === 0
-                      ? 'No tax invoices created yet. Click "Create Tax Invoice" to generate your first GST project invoice.'
+                      ? readOnly
+                        ? 'No tax invoices created yet.'
+                        : 'No tax invoices created yet. Click "Create Tax Invoice" to generate your first GST project invoice.'
                       : 'No invoices match your current search or filter.'}
                   </td>
                 </tr>
@@ -1029,52 +1035,56 @@ export function InvoicesView({
                           >
                             <FileDown className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => openDuplicateModal(inv)}
-                            title="Duplicate Invoice"
-                            className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                          </button>
-                          {inv.status === 'Draft' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleStatusChange(inv, 'Issued')}
-                              title="Mark Issued"
-                              className="p-1.5 text-blue-600 hover:bg-blue-50 rounded cursor-pointer"
-                            >
-                              <Send className="w-3.5 h-3.5" />
-                            </button>
+                          {!readOnly && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openDuplicateModal(inv)}
+                                title="Duplicate Invoice"
+                                className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              {inv.status === 'Draft' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleStatusChange(inv, 'Issued')}
+                                  title="Mark Issued"
+                                  className="p-1.5 text-blue-600 hover:bg-blue-50 rounded cursor-pointer"
+                                >
+                                  <Send className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {!isLocked && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleStatusChange(inv, 'Paid')}
+                                  title="Mark Paid (locks invoice)"
+                                  className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {!isLocked && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(inv)}
+                                  title="Edit Invoice"
+                                  className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(inv)}
+                                title="Delete Invoice"
+                                className="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
                           )}
-                          {!isLocked && (
-                            <button
-                              type="button"
-                              onClick={() => void handleStatusChange(inv, 'Paid')}
-                              title="Mark Paid (locks invoice)"
-                              className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded cursor-pointer"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {!isLocked && (
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(inv)}
-                              title="Edit Invoice"
-                              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(inv)}
-                            title="Delete Invoice"
-                            className="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
                         </div>
                       </td>
                     </tr>

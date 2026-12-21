@@ -1,5 +1,8 @@
+import { deleteApp, initializeApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   EmailAuthProvider,
+  getAuth,
   onAuthStateChanged,
   reauthenticateWithCredential,
   sendEmailVerification,
@@ -8,7 +11,19 @@ import {
   signOut,
   type User as FirebaseUser,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { IS_MARIADB_MODE } from './backendConfig';
 import { auth, db } from './firebase';
 import {
@@ -21,11 +36,16 @@ import {
   generateTotpSecret,
   verifyTotpCodeBrowser,
 } from './totpClient';
+import { BLUEPRINT_LIMITS, clampString } from './validation';
+import type { UserRole, WorkspaceMember } from '../types/domain';
 
 export interface AppUser {
   uid: string;
   email: string | null;
   emailVerified: boolean;
+  workspaceOwnerId: string;
+  role: UserRole;
+  fullName: string;
 }
 
 export interface Pending2faChallenge {
@@ -44,11 +64,55 @@ let currentFirebaseAppUser: AppUser | null = null;
 let firebaseUnsub: (() => void) | null = null;
 const firebaseAuthListeners = new Set<(user: AppUser | null) => void>();
 let verifiedFirebase2faUid: string | null = null;
+let resolvedFirebaseMember: {
+  uid: string;
+  workspaceOwnerId: string;
+  role: UserRole;
+  fullName: string;
+} | null = null;
 let firebaseGateSeq = 0;
 
 let pendingMaria2fa: { challengeToken: string; email: string } | null = null;
 let pendingFirebase2fa: { uid: string; email: string; secret: string } | null = null;
 const pending2faListeners = new Set<(pending: Pending2faChallenge | null) => void>();
+
+function normalizeAppUser(
+  raw: Partial<AppUser> & { uid: string; email?: string | null; emailVerified?: boolean },
+): AppUser {
+  const uid = String(raw.uid);
+  const workspaceOwnerId = String(raw.workspaceOwnerId || '').trim() || uid;
+  const role: UserRole =
+    uid === workspaceOwnerId
+      ? 'Administrator'
+      : raw.role === 'Operator'
+        ? 'Operator'
+        : 'Administrator';
+  return {
+    uid,
+    email: raw.email ?? null,
+    emailVerified: Boolean(raw.emailVerified),
+    workspaceOwnerId,
+    role,
+    fullName: String(raw.fullName ?? ''),
+  };
+}
+
+export function getCurrentAppUser(): AppUser | null {
+  return IS_MARIADB_MODE ? currentMariaUser : currentFirebaseAppUser;
+}
+
+export function getCurrentUserRole(): UserRole {
+  return getCurrentAppUser()?.role ?? 'Administrator';
+}
+
+export function assertAdminAccess(): void {
+  const user = getCurrentAppUser();
+  if (user && user.role !== 'Administrator') {
+    throw new Error(
+      'Operator accounts have view-and-export access only. Administrator permissions are required to modify records.',
+    );
+  }
+}
 
 export function getPending2faState(): Pending2faChallenge | null {
   if (pendingMaria2fa) {
@@ -111,7 +175,7 @@ async function restoreMariaSession(): Promise<void> {
   mariaRestorePromise = (async () => {
     try {
       const res = await apiRequest<{ user: AppUser }>('/api/auth/me');
-      currentMariaUser = res.user ?? null;
+      currentMariaUser = res.user ? normalizeAppUser(res.user) : null;
     } catch {
       currentMariaUser = null;
     } finally {
@@ -123,26 +187,75 @@ async function restoreMariaSession(): Promise<void> {
   return mariaRestorePromise;
 }
 
+async function fetchFirebaseMemberProfile(fbUser: FirebaseUser): Promise<{
+  uid: string;
+  workspaceOwnerId: string;
+  role: UserRole;
+  fullName: string;
+}> {
+  if (resolvedFirebaseMember && resolvedFirebaseMember.uid === fbUser.uid) {
+    return resolvedFirebaseMember;
+  }
+  let profile = {
+    uid: fbUser.uid,
+    workspaceOwnerId: fbUser.uid,
+    role: 'Administrator' as UserRole,
+    fullName: '',
+  };
+  try {
+    const memberSnap = await getDoc(doc(db, 'workspaceMembers', fbUser.uid));
+    if (memberSnap.exists()) {
+      const data = memberSnap.data();
+      const workspaceOwnerId = String(data?.workspaceOwnerId || '').trim() || fbUser.uid;
+      const role: UserRole =
+        fbUser.uid === workspaceOwnerId
+          ? 'Administrator'
+          : data?.role === 'Operator'
+            ? 'Operator'
+            : 'Administrator';
+      profile = {
+        uid: fbUser.uid,
+        workspaceOwnerId,
+        role,
+        fullName: String(data?.name ?? ''),
+      };
+    }
+  } catch {
+    // Fall back to standalone owner workspace when no member assignment exists
+  }
+  resolvedFirebaseMember = profile;
+  return profile;
+}
+
 async function resolveFirebaseUserGate(fbUser: FirebaseUser | null): Promise<void> {
   const seq = ++firebaseGateSeq;
   currentFirebaseUser = fbUser;
 
   if (!fbUser) {
     verifiedFirebase2faUid = null;
+    resolvedFirebaseMember = null;
     pendingFirebase2fa = null;
     emitPending2fa();
     emitFirebaseAuth(null);
     return;
   }
 
+  const memberProfile = await fetchFirebaseMemberProfile(fbUser);
+  if (seq !== firebaseGateSeq) return;
+
   if (verifiedFirebase2faUid === fbUser.uid) {
     pendingFirebase2fa = null;
     emitPending2fa();
-    emitFirebaseAuth({
-      uid: fbUser.uid,
-      email: fbUser.email,
-      emailVerified: fbUser.emailVerified,
-    });
+    emitFirebaseAuth(
+      normalizeAppUser({
+        uid: fbUser.uid,
+        email: fbUser.email,
+        emailVerified: fbUser.emailVerified,
+        workspaceOwnerId: memberProfile.workspaceOwnerId,
+        role: memberProfile.role,
+        fullName: memberProfile.fullName,
+      }),
+    );
     return;
   }
 
@@ -177,11 +290,16 @@ async function resolveFirebaseUserGate(fbUser: FirebaseUser | null): Promise<voi
   verifiedFirebase2faUid = fbUser.uid;
   pendingFirebase2fa = null;
   emitPending2fa();
-  emitFirebaseAuth({
-    uid: fbUser.uid,
-    email: fbUser.email,
-    emailVerified: fbUser.emailVerified,
-  });
+  emitFirebaseAuth(
+    normalizeAppUser({
+      uid: fbUser.uid,
+      email: fbUser.email,
+      emailVerified: fbUser.emailVerified,
+      workspaceOwnerId: memberProfile.workspaceOwnerId,
+      role: memberProfile.role,
+      fullName: memberProfile.fullName,
+    }),
+  );
 }
 
 function ensureFirebaseAuthListener() {
@@ -256,7 +374,7 @@ export async function signInAccount(
 
     pendingMaria2fa = null;
     setMariaAuthToken(res.token);
-    currentMariaUser = res.user;
+    currentMariaUser = normalizeAppUser(res.user);
     mariaSessionChecked = true;
     emitPending2fa();
     emitMariaAuth();
@@ -287,7 +405,7 @@ export async function verifySignIn2fa(code: string): Promise<void> {
     });
     pendingMaria2fa = null;
     setMariaAuthToken(res.token);
-    currentMariaUser = res.user;
+    currentMariaUser = normalizeAppUser(res.user);
     mariaSessionChecked = true;
     emitPending2fa();
     emitMariaAuth();
@@ -304,14 +422,20 @@ export async function verifySignIn2fa(code: string): Promise<void> {
     );
   }
 
+  const memberProfile = await fetchFirebaseMemberProfile(currentFirebaseUser);
   verifiedFirebase2faUid = pendingFirebase2fa.uid;
   pendingFirebase2fa = null;
   emitPending2fa();
-  emitFirebaseAuth({
-    uid: currentFirebaseUser.uid,
-    email: currentFirebaseUser.email,
-    emailVerified: currentFirebaseUser.emailVerified,
-  });
+  emitFirebaseAuth(
+    normalizeAppUser({
+      uid: currentFirebaseUser.uid,
+      email: currentFirebaseUser.email,
+      emailVerified: currentFirebaseUser.emailVerified,
+      workspaceOwnerId: memberProfile.workspaceOwnerId,
+      role: memberProfile.role,
+      fullName: memberProfile.fullName,
+    }),
+  );
 }
 
 export async function cancelPending2fa(): Promise<void> {
@@ -477,7 +601,7 @@ export async function bootstrapMariaAccount(email: string, password: string): Pr
     body: JSON.stringify({ email, password }),
   });
   setMariaAuthToken(res.token);
-  currentMariaUser = res.user;
+  currentMariaUser = normalizeAppUser(res.user);
   mariaSessionChecked = true;
   emitMariaAuth();
 }
@@ -534,17 +658,24 @@ export async function reloadCurrentUser(): Promise<AppUser | null> {
   await auth.currentUser.reload();
   await auth.currentUser.getIdToken(true);
   currentFirebaseUser = auth.currentUser;
-  return {
+  const memberProfile = await fetchFirebaseMemberProfile(auth.currentUser);
+  const refreshed = normalizeAppUser({
     uid: auth.currentUser.uid,
     email: auth.currentUser.email,
     emailVerified: auth.currentUser.emailVerified,
-  };
+    workspaceOwnerId: memberProfile.workspaceOwnerId,
+    role: memberProfile.role,
+    fullName: memberProfile.fullName,
+  });
+  emitFirebaseAuth(refreshed);
+  return refreshed;
 }
 
 export async function signOutAccount(): Promise<void> {
   pendingMaria2fa = null;
   pendingFirebase2fa = null;
   verifiedFirebase2faUid = null;
+  resolvedFirebaseMember = null;
   emitPending2fa();
 
   if (IS_MARIADB_MODE) {
@@ -560,4 +691,207 @@ export async function signOutAccount(): Promise<void> {
     return;
   }
   await signOut(auth);
+}
+
+// -----------------------------------------------------------------------------
+// Workspace User & Role Management (Administrator only)
+// -----------------------------------------------------------------------------
+export interface WorkspaceMemberInput {
+  name: string;
+  address: string;
+  phone: string;
+  email: string;
+  role: UserRole;
+  password?: string;
+}
+
+export async function listWorkspaceMembers(currentUser: AppUser): Promise<WorkspaceMember[]> {
+  if (currentUser.role !== 'Administrator') {
+    return [];
+  }
+  if (IS_MARIADB_MODE) {
+    const res = await apiRequest<{ users: WorkspaceMember[] }>('/api/workspace-users');
+    return res.users ?? [];
+  }
+
+  const snap = await getDocs(
+    query(
+      collection(db, 'workspaceMembers'),
+      where('workspaceOwnerId', '==', currentUser.workspaceOwnerId),
+    ),
+  );
+  const members: WorkspaceMember[] = snap.docs.map((docSnap) => {
+    const d = docSnap.data();
+    return {
+      id: docSnap.id,
+      workspaceOwnerId: String(d.workspaceOwnerId ?? currentUser.workspaceOwnerId),
+      name: String(d.name ?? ''),
+      address: String(d.address ?? ''),
+      phone: String(d.phone ?? ''),
+      email: String(d.email ?? ''),
+      role: d.role === 'Operator' ? 'Operator' : 'Administrator',
+      isPrimaryOwner: false,
+    };
+  });
+  members.sort((a, b) => a.name.localeCompare(b.name));
+
+  const primaryOwnerRow: WorkspaceMember = {
+    id: currentUser.workspaceOwnerId,
+    workspaceOwnerId: currentUser.workspaceOwnerId,
+    name:
+      currentUser.uid === currentUser.workspaceOwnerId
+        ? currentUser.fullName || 'Primary Administrator'
+        : 'Primary Administrator',
+    address: '',
+    phone: '',
+    email:
+      currentUser.uid === currentUser.workspaceOwnerId
+        ? currentUser.email || 'Workspace Owner'
+        : 'Primary Workspace Owner',
+    role: 'Administrator',
+    isPrimaryOwner: true,
+  };
+  return [primaryOwnerRow, ...members];
+}
+
+export async function createWorkspaceMember(
+  currentUser: AppUser,
+  input: WorkspaceMemberInput & { password: string },
+): Promise<WorkspaceMember> {
+  assertAdminAccess();
+  const name = clampString(input.name.trim(), BLUEPRINT_LIMITS.WorkspaceMember.name.maxLength);
+  const address = clampString(input.address.trim(), BLUEPRINT_LIMITS.WorkspaceMember.address.maxLength);
+  const phone = clampString(input.phone.trim(), BLUEPRINT_LIMITS.WorkspaceMember.phone.maxLength);
+  const email = clampString(
+    input.email.trim().toLowerCase(),
+    BLUEPRINT_LIMITS.WorkspaceMember.email.maxLength,
+  );
+  const role: UserRole = input.role === 'Operator' ? 'Operator' : 'Administrator';
+  const password = String(input.password ?? '');
+
+  if (!name) throw new Error('User Name is required.');
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Please enter a valid Email ID (e.g. name@shiventerprise.org).');
+  }
+  if (password.length < 8) {
+    throw new Error('Initial password must be at least 8 characters long.');
+  }
+
+  if (IS_MARIADB_MODE) {
+    const res = await apiRequest<{ user: WorkspaceMember }>('/api/workspace-users', {
+      method: 'POST',
+      body: JSON.stringify({ name, address, phone, email, role, password }),
+    });
+    return res.user;
+  }
+
+  const fbUser = auth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) {
+    throw new Error('Verify your administrator email address first before adding users.');
+  }
+
+  const appName = `member_provision_${Date.now()}`;
+  const secondaryApp = initializeApp(firebaseConfig, appName);
+  const secondaryAuth = getAuth(secondaryApp);
+  let createdUid = '';
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    createdUid = cred.user.uid;
+    sendEmailVerification(cred.user).catch(() => {});
+  } finally {
+    await signOut(secondaryAuth).catch(() => {});
+    await deleteApp(secondaryApp).catch(() => {});
+  }
+
+  await setDoc(doc(db, 'workspaceMembers', createdUid), {
+    memberUid: createdUid,
+    workspaceOwnerId: currentUser.workspaceOwnerId,
+    name,
+    address,
+    phone,
+    email,
+    role,
+    createdByUid: currentUser.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  return {
+    id: createdUid,
+    workspaceOwnerId: currentUser.workspaceOwnerId,
+    name,
+    address,
+    phone,
+    email,
+    role,
+    isPrimaryOwner: false,
+  };
+}
+
+export async function updateWorkspaceMember(
+  currentUser: AppUser,
+  memberId: string,
+  input: Omit<WorkspaceMemberInput, 'email'>,
+): Promise<void> {
+  assertAdminAccess();
+  const name = clampString(input.name.trim(), BLUEPRINT_LIMITS.WorkspaceMember.name.maxLength);
+  const address = clampString(input.address.trim(), BLUEPRINT_LIMITS.WorkspaceMember.address.maxLength);
+  const phone = clampString(input.phone.trim(), BLUEPRINT_LIMITS.WorkspaceMember.phone.maxLength);
+  const role: UserRole = input.role === 'Operator' ? 'Operator' : 'Administrator';
+
+  if (!name) throw new Error('User Name is required.');
+  if (memberId === currentUser.workspaceOwnerId && role !== 'Administrator') {
+    throw new Error('Primary workspace administrator role cannot be changed.');
+  }
+  if (memberId === currentUser.uid && role !== currentUser.role) {
+    throw new Error('You cannot change your own active role.');
+  }
+
+  if (IS_MARIADB_MODE) {
+    await apiRequest<{ ok: boolean }>(`/api/workspace-users/${encodeURIComponent(memberId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        name,
+        address,
+        phone,
+        role,
+        password: input.password || '',
+      }),
+    });
+    return;
+  }
+
+  if (memberId === currentUser.workspaceOwnerId) {
+    throw new Error('Primary administrator profile is managed by the owner account.');
+  }
+
+  await updateDoc(doc(db, 'workspaceMembers', memberId), {
+    name,
+    address,
+    phone,
+    role,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteWorkspaceMember(
+  currentUser: AppUser,
+  memberId: string,
+): Promise<void> {
+  assertAdminAccess();
+  if (memberId === currentUser.workspaceOwnerId) {
+    throw new Error('Primary workspace administrator cannot be removed.');
+  }
+  if (memberId === currentUser.uid) {
+    throw new Error('You cannot remove your own signed-in account.');
+  }
+
+  if (IS_MARIADB_MODE) {
+    await apiRequest<{ ok: boolean }>(`/api/workspace-users/${encodeURIComponent(memberId)}`, {
+      method: 'DELETE',
+    });
+    return;
+  }
+
+  await deleteDoc(doc(db, 'workspaceMembers', memberId));
 }

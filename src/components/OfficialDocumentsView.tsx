@@ -34,6 +34,7 @@ interface OfficialDocumentsViewProps {
   uid: string;
   workspace: WorkspaceProfile | null;
   firmDocuments: FirmDocument[];
+  readOnly?: boolean;
 }
 
 const REQUIRED_SLOTS = BLUEPRINT_LIMITS.FirmDocument.standardTypes.filter(
@@ -87,6 +88,7 @@ export function OfficialDocumentsView({
   uid,
   workspace,
   firmDocuments,
+  readOnly = false,
 }: OfficialDocumentsViewProps) {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
@@ -124,7 +126,7 @@ export function OfficialDocumentsView({
 
   // Automatically migrate any pre-existing local browser files to cloud chunks when opened on the originating browser
   useEffect(() => {
-    if (!uid || !isCurrentUserVerified()) return;
+    if (!uid || readOnly || !isCurrentUserVerified()) return;
     const pendingDocs = firmDocuments.filter(
       (d) => !d.hasCloudFile && !syncedAttemptedRef.current.has(d.id),
     );
@@ -149,7 +151,7 @@ export function OfficialDocumentsView({
     return () => {
       cancelled = true;
     };
-  }, [uid, firmDocuments]);
+  }, [uid, readOnly, firmDocuments]);
 
   const docsByType = useMemo(() => {
     const map = new Map<string, FirmDocument[]>();
@@ -422,7 +424,9 @@ export function OfficialDocumentsView({
               Firm Statutory & License Checklist
             </h2>
             <p className="text-xs text-slate-500">
-              Click any pending slot to upload the certificate or click an uploaded item to preview it.
+              {readOnly
+                ? 'Click any uploaded checklist item to preview or download its file.'
+                : 'Click any pending slot to upload the certificate or click an uploaded item to preview it.'}
             </p>
           </div>
         </div>
@@ -432,15 +436,25 @@ export function OfficialDocumentsView({
             const matching = docsByType.get(slotType) ?? [];
             const firstDoc = matching[0];
             const expiry = firstDoc ? getExpiryStatus(firstDoc.documentType, firstDoc.expiryDate) : null;
+            const canClick = Boolean(firstDoc) || !readOnly;
             return (
               <button
                 key={slotType}
                 type="button"
-                onClick={() => (firstDoc ? handlePreview(firstDoc) : openUploadModal(slotType))}
-                className={`text-left p-3 rounded-md border transition-colors cursor-pointer flex items-start justify-between gap-2 ${
+                disabled={!canClick}
+                onClick={() => {
+                  if (firstDoc) {
+                    void handlePreview(firstDoc);
+                  } else if (!readOnly) {
+                    openUploadModal(slotType);
+                  }
+                }}
+                className={`text-left p-3 rounded-md border transition-colors flex items-start justify-between gap-2 ${
                   firstDoc
-                    ? 'bg-slate-50/70 border-slate-200 hover:border-blue-300 hover:bg-blue-50/30'
-                    : 'bg-white border-dashed border-slate-300 hover:border-blue-500 hover:bg-blue-50/30'
+                    ? 'bg-slate-50/70 border-slate-200 hover:border-blue-300 hover:bg-blue-50/30 cursor-pointer'
+                    : readOnly
+                      ? 'bg-white border-dashed border-slate-200 cursor-default opacity-80'
+                      : 'bg-white border-dashed border-slate-300 hover:border-blue-500 hover:bg-blue-50/30 cursor-pointer'
                 }`}
               >
                 <div className="min-w-0">
@@ -455,6 +469,10 @@ export function OfficialDocumentsView({
                         {matching.length > 1 ? ` · ${matching.length} files` : ''}
                       </div>
                     </div>
+                  ) : readOnly ? (
+                    <div className="text-[11px] text-slate-400 font-medium mt-1">
+                      Not uploaded yet
+                    </div>
                   ) : (
                     <div className="text-[11px] text-blue-700 font-medium mt-1">
                       + Upload Document
@@ -464,9 +482,9 @@ export function OfficialDocumentsView({
                 <div className="shrink-0 mt-0.5">
                   {firstDoc ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  ) : (
+                  ) : !readOnly ? (
                     <Upload className="w-4 h-4 text-slate-400" />
-                  )}
+                  ) : null}
                 </div>
               </button>
             );
@@ -547,14 +565,16 @@ export function OfficialDocumentsView({
             <FileDown className="w-3.5 h-3.5" />
             <span>Export PDF</span>
           </button>
-          <button
-            type="button"
-            onClick={() => openUploadModal('PAN Card')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Upload Document</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => openUploadModal('PAN Card')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Upload Document</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -576,7 +596,9 @@ export function OfficialDocumentsView({
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-12 px-4 text-center text-slate-500">
-                    No official documents uploaded matching this filter. Click a checklist card above or "Upload Document" to add certificates.
+                    {readOnly
+                      ? 'No official documents uploaded matching this filter.'
+                      : 'No official documents uploaded matching this filter. Click a checklist card above or "Upload Document" to add certificates.'}
                   </td>
                 </tr>
               ) : (
@@ -653,22 +675,26 @@ export function OfficialDocumentsView({
                           >
                             <Download className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(docItem)}
-                            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
-                            title="Edit details / replace file"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteFirmDocument(uid, docItem.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
-                            title="Delete document"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {!readOnly && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(docItem)}
+                                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                                title="Edit details / replace file"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteFirmDocument(uid, docItem.id)}
+                                className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                                title="Delete document"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -913,7 +939,7 @@ export function OfficialDocumentsView({
           )}
 
           <div className="flex items-center justify-end gap-2 pt-2">
-            {previewDoc && previewMissingFile && (
+            {!readOnly && previewDoc && previewMissingFile && (
               <button
                 type="button"
                 onClick={() => {

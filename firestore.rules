@@ -30,6 +30,32 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == ownerId;
     }
 
+    function callerMemberPath() {
+      return /databases/$(database)/documents/workspaceMembers/$(request.auth.uid);
+    }
+
+    function hasMemberDoc() {
+      return isSignedIn() && exists(callerMemberPath());
+    }
+
+    function canReadWorkspace(ownerId) {
+      return isSignedIn() && (
+        request.auth.uid == ownerId
+        || (hasMemberDoc() && get(callerMemberPath()).data.workspaceOwnerId == ownerId)
+      );
+    }
+
+    function canWriteWorkspace(ownerId) {
+      return isVerifiedUser() && (
+        request.auth.uid == ownerId
+        || (
+          hasMemberDoc()
+          && get(callerMemberPath()).data.workspaceOwnerId == ownerId
+          && get(callerMemberPath()).data.role == 'Administrator'
+        )
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -73,7 +99,7 @@ service cloud.firestore {
           'ownerId', 'companyName', 'companyAddress', 'currencyCode', 'seeded', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120
         && data.companyAddress is string && data.companyAddress.size() <= 240
         && data.currencyCode in ['INR', 'USD', 'EUR', 'GBP']
@@ -96,6 +122,25 @@ service cloud.firestore {
         && (!data.totpEnabled || data.totpSecret.size() >= 16);
     }
 
+    function isValidWorkspaceMember(data) {
+      return data.keys().hasAll([
+          'memberUid', 'workspaceOwnerId', 'name', 'address', 'phone',
+          'email', 'role', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'memberUid', 'workspaceOwnerId', 'name', 'address', 'phone',
+          'email', 'role', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.memberUid)
+        && isValidId(data.workspaceOwnerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.address is string && data.address.size() <= 240
+        && data.phone is string && data.phone.size() <= 32
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 255
+        && data.role in ['Administrator', 'Operator']
+        && isValidId(data.createdByUid);
+    }
+
     function isValidWorkOrder(data) {
       return data.keys().hasAll([
           'ownerId', 'workOrderNo', 'workOrderDate', 'poNumber', 'poDate',
@@ -108,7 +153,7 @@ service cloud.firestore {
           'startDate', 'targetDate', 'status', 'notes', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && data.workOrderNo is string && data.workOrderNo.size() >= 1 && data.workOrderNo.size() <= 64
         && isValidDateString(data.workOrderDate)
         && data.poNumber is string && data.poNumber.size() <= 64
@@ -132,7 +177,7 @@ service cloud.firestore {
           'poAmount', 'description', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && isValidId(data.workOrderId)
         && data.workOrderNo is string && data.workOrderNo.size() >= 1 && data.workOrderNo.size() <= 64
         && data.poNumber is string && data.poNumber.size() >= 1 && data.poNumber.size() <= 64
@@ -154,7 +199,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && isValidId(data.workOrderId)
         && data.workOrderNo is string && data.workOrderNo.size() >= 1 && data.workOrderNo.size() <= 64
         && data.instrumentNo is string && data.instrumentNo.size() >= 1 && data.instrumentNo.size() <= 64
@@ -179,7 +224,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 48
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
@@ -216,7 +261,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && isValidId(data.workOrderId)
         && data.workOrderNo is string && data.workOrderNo.size() >= 1 && data.workOrderNo.size() <= 64
         && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 120
@@ -250,7 +295,7 @@ service cloud.firestore {
           'gstOrTaxId', 'openingBalance', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 120
         && data.contactPerson is string && data.contactPerson.size() <= 100
         && data.phone is string && data.phone.size() <= 32
@@ -271,7 +316,7 @@ service cloud.firestore {
           'paymentMode', 'description', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && isValidId(data.vendorId)
         && data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 120
         && data.workOrderNo is string && data.workOrderNo.size() <= 64
@@ -299,7 +344,7 @@ service cloud.firestore {
           'status', 'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && isValidOptionalId(data.workOrderId)
         && data.workOrderNo is string && data.workOrderNo.size() <= 64
         && isValidOptionalId(data.poId)
@@ -330,7 +375,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && isValidOptionalId(data.workOrderId)
         && data.workOrderNo is string && data.workOrderNo.size() <= 64
         && isValidDateString(data.expenseDate)
@@ -338,7 +383,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.paidTo is string && data.paidTo.size() <= 120
         && isPosNumber(data.amount)
-        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque']
+        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque', 'None']
         && data.status in ['Paid', 'Unpaid']
         && data.voucherNo is string && data.voucherNo.size() <= 64
         && data.remarks is string && data.remarks.size() <= 300;
@@ -354,7 +399,7 @@ service cloud.firestore {
           'paymentMode', 'challanNo', 'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && isValidOptionalId(data.workOrderId)
         && data.workOrderNo is string && data.workOrderNo.size() <= 64
         && isValidDateString(data.paymentDate)
@@ -385,7 +430,7 @@ service cloud.firestore {
           'paymentDetails', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && data.borrowerName is string && data.borrowerName.size() >= 1 && data.borrowerName.size() <= 120
         && isPosNumber(data.loanAmount)
         && isValidDateString(data.loanDate)
@@ -414,7 +459,7 @@ service cloud.firestore {
           'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && isValidId(data.loanId)
         && data.borrowerName is string && data.borrowerName.size() >= 1 && data.borrowerName.size() <= 120
         && isValidOptionalId(data.workOrderId)
@@ -442,7 +487,7 @@ service cloud.firestore {
           'hasLocalFile', 'hasCloudFile', 'chunkCount', 'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && data.documentType is string && data.documentType.size() >= 1 && data.documentType.size() <= 80
         && data.documentTitle is string && data.documentTitle.size() <= 120
         && data.documentNumber is string && data.documentNumber.size() >= 1 && data.documentNumber.size() <= 80
@@ -466,7 +511,7 @@ service cloud.firestore {
           'ownerId', 'docId', 'chunkIndex', 'data', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && isValidId(data.docId)
         && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 60
         && data.data is string && data.data.size() >= 1 && data.data.size() <= 650000;
@@ -522,7 +567,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && canWriteWorkspace(data.ownerId)
         && isValidOptionalId(data.workOrderId)
         && data.workOrderNo is string && data.workOrderNo.size() <= 64
         && data.invoiceNo is string && data.invoiceNo.size() >= 1 && data.invoiceNo.size() <= 64
@@ -573,39 +618,47 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     function ownsWorkOrder(workOrderId) {
       return exists(/databases/$(database)/documents/workOrders/$(workOrderId))
-        && get(/databases/$(database)/documents/workOrders/$(workOrderId)).data.ownerId == request.auth.uid;
+        && canWriteWorkspace(get(/databases/$(database)/documents/workOrders/$(workOrderId)).data.ownerId);
     }
 
     function ownsPurchaseOrder(poId) {
       return exists(/databases/$(database)/documents/purchaseOrders/$(poId))
-        && get(/databases/$(database)/documents/purchaseOrders/$(poId)).data.ownerId == request.auth.uid;
+        && canWriteWorkspace(get(/databases/$(database)/documents/purchaseOrders/$(poId)).data.ownerId);
     }
 
     function ownsVendor(vendorId) {
       return exists(/databases/$(database)/documents/vendors/$(vendorId))
-        && get(/databases/$(database)/documents/vendors/$(vendorId)).data.ownerId == request.auth.uid;
+        && canWriteWorkspace(get(/databases/$(database)/documents/vendors/$(vendorId)).data.ownerId);
+    }
+
+    function canReadFirmDocument(docId) {
+      return exists(/databases/$(database)/documents/firmDocuments/$(docId))
+        && canReadWorkspace(get(/databases/$(database)/documents/firmDocuments/$(docId)).data.ownerId);
     }
 
     function ownsFirmDocument(docId) {
       return exists(/databases/$(database)/documents/firmDocuments/$(docId))
-        && get(/databases/$(database)/documents/firmDocuments/$(docId)).data.ownerId == request.auth.uid;
+        && canWriteWorkspace(get(/databases/$(database)/documents/firmDocuments/$(docId)).data.ownerId);
     }
 
     function ownsLoan(loanId) {
       return exists(/databases/$(database)/documents/loans/$(loanId))
-        && get(/databases/$(database)/documents/loans/$(loanId)).data.ownerId == request.auth.uid;
+        && canWriteWorkspace(get(/databases/$(database)/documents/loans/$(loanId)).data.ownerId);
     }
 
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
     match /workspaces/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
-      allow create: if isVerifiedUser() && isValidId(userId) && userId == request.auth.uid
+      allow get: if isValidId(userId) && canReadWorkspace(userId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
+      allow create: if isVerifiedUser() && isValidId(userId)
+        && canWriteWorkspace(userId)
         && isValidWorkspaceProfile(incoming())
+        && incoming().ownerId == userId
         && isValidCreateTimestamps(incoming());
-      allow update: if isVerifiedUser() && isValidId(userId) && isOwner(userId)
+      allow update: if isVerifiedUser() && isValidId(userId)
+        && canWriteWorkspace(existing().ownerId)
         && isValidWorkspaceProfile(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
@@ -632,14 +685,44 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /workspaceMembers/{memberUid} {
+      allow get: if isValidId(memberUid) && isSignedIn()
+        && (request.auth.uid == memberUid || canReadWorkspace(existing().workspaceOwnerId));
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.workspaceOwnerId);
+      allow create: if isVerifiedUser() && isValidId(memberUid)
+        && isValidWorkspaceMember(incoming())
+        && isValidCreateTimestamps(incoming())
+        && canWriteWorkspace(incoming().workspaceOwnerId)
+        && incoming().memberUid == memberUid
+        && incoming().memberUid != incoming().workspaceOwnerId
+        && incoming().createdByUid == request.auth.uid;
+      allow update: if isVerifiedUser() && isValidId(memberUid)
+        && canWriteWorkspace(existing().workspaceOwnerId)
+        && memberUid != request.auth.uid
+        && memberUid != existing().workspaceOwnerId
+        && isValidWorkspaceMember(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().workspaceOwnerId == existing().workspaceOwnerId
+        && incoming().memberUid == existing().memberUid
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().email == existing().email
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'address', 'phone', 'role', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(memberUid)
+        && canWriteWorkspace(existing().workspaceOwnerId)
+        && memberUid != request.auth.uid
+        && memberUid != existing().workspaceOwnerId;
+    }
+
     match /workOrders/{workOrderId} {
-      allow get: if isValidId(workOrderId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(workOrderId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(workOrderId)
         && isValidWorkOrder(incoming())
         && isValidCreateTimestamps(incoming());
       allow update: if isVerifiedUser() && isValidId(workOrderId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && !(existing().status in ['Completed', 'Cancelled'])
         && isValidWorkOrder(incoming())
         && isValidUpdateTimestamps(incoming())
@@ -651,18 +734,18 @@ service cloud.firestore {
           ])
           || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
         );
-      allow delete: if isVerifiedUser() && isValidId(workOrderId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(workOrderId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /purchaseOrders/{poId} {
-      allow get: if isValidId(poId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(poId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(poId)
         && isValidPurchaseOrder(incoming())
         && isValidCreateTimestamps(incoming())
         && ownsWorkOrder(incoming().workOrderId);
       allow update: if isVerifiedUser() && isValidId(poId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && !(existing().status in ['Fulfilled', 'Cancelled'])
         && isValidPurchaseOrder(incoming())
         && isValidUpdateTimestamps(incoming())
@@ -672,18 +755,18 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['poNumber', 'poDate', 'poAmount', 'description', 'status', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
         );
-      allow delete: if isVerifiedUser() && isValidId(poId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(poId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /earnestMoney/{emdId} {
-      allow get: if isValidId(emdId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(emdId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(emdId)
         && isValidEarnestMoney(incoming())
         && isValidCreateTimestamps(incoming())
         && ownsWorkOrder(incoming().workOrderId);
       allow update: if isVerifiedUser() && isValidId(emdId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && !(existing().status in ['Withdrawn', 'Forfeited'])
         && isValidEarnestMoney(incoming())
         && isValidUpdateTimestamps(incoming())
@@ -693,17 +776,17 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['instrumentNo', 'depositedAmount', 'depositDate', 'withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
         );
-      allow delete: if isVerifiedUser() && isValidId(emdId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(emdId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /inventoryItems/{itemId} {
-      allow get: if isValidId(itemId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(itemId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(itemId)
         && isValidInventoryItem(incoming())
         && isValidCreateTimestamps(incoming());
       allow update: if isVerifiedUser() && isValidId(itemId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && isValidInventoryItem(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
@@ -711,18 +794,18 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'lastUpdatedDate', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'category', 'unit', 'quantity', 'minThreshold', 'unitCost', 'workOrderNo', 'lastUpdatedDate', 'updatedAt'])
         );
-      allow delete: if isVerifiedUser() && isValidId(itemId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(itemId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /labourPayments/{paymentId} {
-      allow get: if isValidId(paymentId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(paymentId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(paymentId)
         && isValidLabourPayment(incoming())
         && isValidCreateTimestamps(incoming())
         && ownsWorkOrder(incoming().workOrderId);
       allow update: if isVerifiedUser() && isValidId(paymentId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && isValidLabourPayment(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
@@ -733,35 +816,35 @@ service cloud.firestore {
           'balancePaymentDate', 'balanceVoucherNo', 'balancePayments',
           'netPaid', 'balanceAmount', 'paymentMode', 'voucherNo', 'updatedAt'
         ]);
-      allow delete: if isVerifiedUser() && isValidId(paymentId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(paymentId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /vendors/{vendorId} {
-      allow get: if isValidId(vendorId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(vendorId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(vendorId)
         && isValidVendor(incoming())
         && isValidCreateTimestamps(incoming());
       allow update: if isVerifiedUser() && isValidId(vendorId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && isValidVendor(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'vendorName', 'contactPerson', 'phone', 'category', 'gstOrTaxId', 'openingBalance', 'updatedAt'
         ]);
-      allow delete: if isVerifiedUser() && isValidId(vendorId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(vendorId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /vendorTransactions/{txId} {
-      allow get: if isValidId(txId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(txId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(txId)
         && isValidVendorTransaction(incoming())
         && isValidCreateTimestamps(incoming())
         && ownsVendor(incoming().vendorId);
       allow update: if isVerifiedUser() && isValidId(txId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && isValidVendorTransaction(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
@@ -770,19 +853,19 @@ service cloud.firestore {
           'workOrderNo', 'txType', 'txDate', 'amount', 'baseAmount', 'gstAmount',
           'referenceNo', 'paymentMode', 'description', 'updatedAt'
         ]);
-      allow delete: if isVerifiedUser() && isValidId(txId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(txId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /securityDeposits/{sdId} {
-      allow get: if isValidId(sdId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(sdId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(sdId)
         && isValidSecurityDeposit(incoming())
         && isValidCreateTimestamps(incoming())
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
         && (incoming().poId == '' || ownsPurchaseOrder(incoming().poId));
       allow update: if isVerifiedUser() && isValidId(sdId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && !(existing().status in ['Released', 'Withdrawn', 'Forfeited'])
         && isValidSecurityDeposit(incoming())
         && isValidUpdateTimestamps(incoming())
@@ -800,18 +883,18 @@ service cloud.firestore {
             'withdrawnAmount', 'withdrawalDate', 'maturityDate'
           ])
         );
-      allow delete: if isVerifiedUser() && isValidId(sdId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(sdId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /projectExpenses/{expenseId} {
-      allow get: if isValidId(expenseId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(expenseId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(expenseId)
         && isValidProjectExpense(incoming())
         && isValidCreateTimestamps(incoming())
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
       allow update: if isVerifiedUser() && isValidId(expenseId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && isValidProjectExpense(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
@@ -820,18 +903,18 @@ service cloud.firestore {
           'workOrderId', 'workOrderNo', 'expenseDate', 'category', 'title',
           'paidTo', 'amount', 'paymentMode', 'status', 'voucherNo', 'remarks', 'updatedAt'
         ]);
-      allow delete: if isVerifiedUser() && isValidId(expenseId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(expenseId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /gstPayments/{paymentId} {
-      allow get: if isValidId(paymentId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(paymentId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(paymentId)
         && isValidGstPayment(incoming())
         && isValidCreateTimestamps(incoming())
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
       allow update: if isVerifiedUser() && isValidId(paymentId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && isValidGstPayment(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
@@ -840,17 +923,17 @@ service cloud.firestore {
           'workOrderId', 'workOrderNo', 'paymentDate', 'amount',
           'paymentMode', 'challanNo', 'remarks', 'updatedAt'
         ]);
-      allow delete: if isVerifiedUser() && isValidId(paymentId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(paymentId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /loans/{loanId} {
-      allow get: if isValidId(loanId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(loanId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(loanId)
         && isValidLoan(incoming())
         && isValidCreateTimestamps(incoming());
       allow update: if isVerifiedUser() && isValidId(loanId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && !(existing().status == 'Paid')
         && isValidLoan(incoming())
         && isValidUpdateTimestamps(incoming())
@@ -864,19 +947,19 @@ service cloud.firestore {
             'paidAmount', 'paidDate', 'paymentMode', 'repayments', 'paymentDetails', 'status', 'updatedAt'
           ])
         );
-      allow delete: if isVerifiedUser() && isValidId(loanId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(loanId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /loanExpenses/{expenseId} {
-      allow get: if isValidId(expenseId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(expenseId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(expenseId)
         && isValidLoanExpense(incoming())
         && isValidCreateTimestamps(incoming())
         && ownsLoan(incoming().loanId)
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
       allow update: if isVerifiedUser() && isValidId(expenseId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && isValidLoanExpense(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
@@ -886,17 +969,17 @@ service cloud.firestore {
           'loanId', 'borrowerName', 'workOrderId', 'workOrderNo', 'clientName',
           'expenseDate', 'expenseType', 'amount', 'paymentMode', 'remarks', 'updatedAt'
         ]);
-      allow delete: if isVerifiedUser() && isValidId(expenseId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(expenseId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /firmDocuments/{docId} {
-      allow get: if isValidId(docId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(docId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(docId)
         && isValidFirmDocument(incoming())
         && isValidCreateTimestamps(incoming());
       allow update: if isVerifiedUser() && isValidId(docId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && isValidFirmDocument(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
@@ -910,22 +993,22 @@ service cloud.firestore {
             'hasLocalFile', 'hasCloudFile', 'chunkCount', 'remarks', 'updatedAt'
           ])
         );
-      allow delete: if isVerifiedUser() && isValidId(docId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(docId) && canWriteWorkspace(existing().ownerId);
 
       match /fileChunks/{chunkId} {
         allow get: if isValidId(docId) && isValidId(chunkId)
-          && isOwner(existing().ownerId)
-          && ownsFirmDocument(docId);
+          && canReadWorkspace(existing().ownerId)
+          && canReadFirmDocument(docId);
         allow list: if isSignedIn()
-          && resource.data.ownerId == request.auth.uid
-          && ownsFirmDocument(docId);
+          && canReadWorkspace(resource.data.ownerId)
+          && canReadFirmDocument(docId);
         allow create: if isVerifiedUser() && isValidId(docId) && isValidId(chunkId)
           && isValidFirmDocumentChunk(incoming())
           && incoming().docId == docId
           && isValidCreateTimestamps(incoming())
           && ownsFirmDocument(docId);
         allow update: if isVerifiedUser() && isValidId(docId) && isValidId(chunkId)
-          && isOwner(existing().ownerId)
+          && canWriteWorkspace(existing().ownerId)
           && ownsFirmDocument(docId)
           && isValidFirmDocumentChunk(incoming())
           && isValidUpdateTimestamps(incoming())
@@ -936,7 +1019,7 @@ service cloud.firestore {
           ]);
         allow delete: if isValidId(docId) && isValidId(chunkId)
           && isVerifiedUser()
-          && isOwner(existing().ownerId)
+          && canWriteWorkspace(existing().ownerId)
           && ownsFirmDocument(docId);
       }
     }
@@ -975,17 +1058,17 @@ service cloud.firestore {
     }
 
     match /invoices/{invoiceId} {
-      allow get: if isValidId(invoiceId) && isOwner(existing().ownerId);
-      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if isValidId(invoiceId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(invoiceId)
         && isValidInvoice(incoming())
         && isValidCreateTimestamps(incoming())
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
       allow update: if isVerifiedUser() && isValidId(invoiceId)
-        && isOwner(existing().ownerId)
+        && canWriteWorkspace(existing().ownerId)
         && !(existing().status in ['Paid', 'Cancelled'])
         && isValidInvoiceUpdate(incoming(), existing());
-      allow delete: if isVerifiedUser() && isValidId(invoiceId) && isOwner(existing().ownerId);
+      allow delete: if isVerifiedUser() && isValidId(invoiceId) && canWriteWorkspace(existing().ownerId);
     }
   }
 }

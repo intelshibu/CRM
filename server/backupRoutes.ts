@@ -38,6 +38,7 @@ import type {
   LoanStatus,
   PaymentMode,
   ProjectExpense,
+  ProjectExpensePaymentMode,
   PurchaseOrder,
   PurchaseOrderStatus,
   SecurityDeposit,
@@ -65,6 +66,12 @@ function coercePaymentMode(val: unknown, fallback: PaymentMode = 'Bank Transfer'
   return BLUEPRINT_LIMITS.LabourPayment.paymentModes.includes(val as PaymentMode)
     ? (val as PaymentMode)
     : fallback;
+}
+
+function coerceProjectExpensePaymentMode(val: unknown): ProjectExpensePaymentMode {
+  return BLUEPRINT_LIMITS.ProjectExpense.paymentModes.includes(val as ProjectExpensePaymentMode)
+    ? (val as ProjectExpensePaymentMode)
+    : 'Bank Transfer';
 }
 
 function coerceLoanPaymentMode(val: unknown): PaymentMode {
@@ -144,7 +151,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
   router.get(
     '/backup/export',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
 
       const [
         [wsRows],
@@ -350,7 +357,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         title: String(d.title ?? ''),
         paidTo: String(d.paid_to ?? ''),
         amount: Number(d.amount ?? 0),
-        paymentMode: coercePaymentMode(d.payment_mode),
+        paymentMode: coerceProjectExpensePaymentMode(d.payment_mode),
         status: d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
         voucherNo: String(d.voucher_no ?? ''),
         remarks: String(d.remarks ?? ''),
@@ -527,7 +534,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
   router.post(
     '/backup/restore',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const modeRaw = req.body?.mode;
       const mode: RestoreMode =
         modeRaw === 'merge' || modeRaw === 'replace' ? modeRaw : ('' as RestoreMode);
@@ -1005,7 +1012,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.title ?? ''), BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
               clampString(String(d.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
               toNum(d.amount),
-              coercePaymentMode(d.paymentMode),
+              coerceProjectExpensePaymentMode(d.paymentMode),
               d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
               clampString(String(d.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),

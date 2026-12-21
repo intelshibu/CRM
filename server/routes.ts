@@ -59,16 +59,19 @@ import type {
   LoanStatus,
   PaymentMode,
   ProjectExpense,
+  ProjectExpensePaymentMode,
   ProjectExpenseStatus,
   PurchaseOrder,
   PurchaseOrderStatus,
   SecurityDeposit,
   SecurityDepositStatus,
+  UserRole,
   Vendor,
   VendorTransaction,
   VendorTxType,
   WorkOrder,
   WorkOrderStatus,
+  WorkspaceMember,
   WorkspaceProfile,
 } from '../src/types/domain.ts';
 
@@ -95,6 +98,16 @@ function coercePaymentMode(val: unknown, fallback: PaymentMode = 'Bank Transfer'
   return BLUEPRINT_LIMITS.LabourPayment.paymentModes.includes(val as PaymentMode)
     ? (val as PaymentMode)
     : fallback;
+}
+
+function coerceProjectExpensePaymentMode(val: unknown): ProjectExpensePaymentMode {
+  return BLUEPRINT_LIMITS.ProjectExpense.paymentModes.includes(val as ProjectExpensePaymentMode)
+    ? (val as ProjectExpensePaymentMode)
+    : 'Bank Transfer';
+}
+
+function coerceUserRole(val: unknown): UserRole {
+  return val === 'Operator' ? 'Operator' : 'Administrator';
 }
 
 function coerceProjectExpenseStatus(val: unknown): ProjectExpenseStatus {
@@ -410,6 +423,26 @@ async function ensureUserTotpColumns(pool: Pool): Promise<void> {
     userTotpColumnsPromise = (async () => {
       const checks: [string, string][] = [
         [
+          'workspace_owner_id',
+          "ALTER TABLE users ADD COLUMN workspace_owner_id VARCHAR(128) NOT NULL DEFAULT '' AFTER email_verified",
+        ],
+        [
+          'full_name',
+          "ALTER TABLE users ADD COLUMN full_name VARCHAR(120) NOT NULL DEFAULT '' AFTER workspace_owner_id",
+        ],
+        [
+          'address',
+          "ALTER TABLE users ADD COLUMN address VARCHAR(240) NOT NULL DEFAULT '' AFTER full_name",
+        ],
+        [
+          'phone',
+          "ALTER TABLE users ADD COLUMN phone VARCHAR(32) NOT NULL DEFAULT '' AFTER address",
+        ],
+        [
+          'role',
+          "ALTER TABLE users ADD COLUMN role VARCHAR(24) NOT NULL DEFAULT 'Administrator' AFTER phone",
+        ],
+        [
           'totp_enabled',
           'ALTER TABLE users ADD COLUMN totp_enabled TINYINT(1) NOT NULL DEFAULT 0 AFTER email_verified',
         ],
@@ -721,14 +754,22 @@ export function createApiRouter(): Router {
         return;
       }
 
+      await ensureUserTotpColumns(pool);
       const uid = makeId('usr');
       const passwordHash = hashPassword(password);
       await pool.query(
-        'INSERT INTO users (id, email, password_hash, email_verified) VALUES (?, ?, ?, 1)',
-        [uid, email, passwordHash],
+        "INSERT INTO users (id, email, password_hash, email_verified, workspace_owner_id, role, full_name) VALUES (?, ?, ?, 1, ?, 'Administrator', '')",
+        [uid, email, passwordHash, uid],
       );
 
-      const user = { uid, email, emailVerified: true };
+      const user = {
+        uid,
+        email,
+        emailVerified: true,
+        workspaceOwnerId: uid,
+        role: 'Administrator' as UserRole,
+        fullName: '',
+      };
       const token = signAuthToken(user);
       setSessionCookie(req, res, token);
       res.status(201).json({ token, user });
@@ -747,7 +788,7 @@ export function createApiRouter(): Router {
       }
 
       const [rows] = await pool.query<RowDataPacket[]>(
-        'SELECT id, email, password_hash, email_verified, totp_enabled, totp_secret FROM users WHERE LOWER(email) = ? LIMIT 1',
+        'SELECT id, email, password_hash, email_verified, workspace_owner_id, role, full_name, totp_enabled, totp_secret FROM users WHERE LOWER(email) = ? LIMIT 1',
         [email],
       );
       const userRow = rows[0];
@@ -756,10 +797,17 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const uid = String(userRow.id);
+      const workspaceOwnerId = String(userRow.workspace_owner_id || '').trim() || uid;
+      const role: UserRole =
+        uid === workspaceOwnerId ? 'Administrator' : coerceUserRole(userRow.role);
       const user = {
-        uid: String(userRow.id),
+        uid,
         email: String(userRow.email),
         emailVerified: Boolean(userRow.email_verified),
+        workspaceOwnerId,
+        role,
+        fullName: String(userRow.full_name ?? ''),
       };
 
       const totpEnabled = Number(userRow.totp_enabled) === 1;
@@ -797,7 +845,7 @@ export function createApiRouter(): Router {
       }
 
       const [rows] = await pool.query<RowDataPacket[]>(
-        'SELECT id, email, email_verified, totp_enabled, totp_secret FROM users WHERE id = ? LIMIT 1',
+        'SELECT id, email, email_verified, workspace_owner_id, role, full_name, totp_enabled, totp_secret FROM users WHERE id = ? LIMIT 1',
         [challengeUser.uid],
       );
       const userRow = rows[0];
@@ -815,10 +863,17 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const uid = String(userRow.id);
+      const workspaceOwnerId = String(userRow.workspace_owner_id || '').trim() || uid;
+      const role: UserRole =
+        uid === workspaceOwnerId ? 'Administrator' : coerceUserRole(userRow.role);
       const user = {
-        uid: String(userRow.id),
+        uid,
         email: String(userRow.email),
         emailVerified: Boolean(userRow.email_verified),
+        workspaceOwnerId,
+        role,
+        fullName: String(userRow.full_name ?? ''),
       };
       const token = signAuthToken(user);
       setSessionCookie(req, res, token);
@@ -834,9 +889,40 @@ export function createApiRouter(): Router {
     }),
   );
 
+  const hydrateAuthUserFromDb = asyncHandler(async (req, res, next) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    await ensureUserTotpColumns(pool);
+    const [rows] = await pool.query<RowDataPacket[]>(
+      'SELECT id, email, email_verified, workspace_owner_id, role, full_name FROM users WHERE id = ? LIMIT 1',
+      [req.authUser.uid],
+    );
+    const row = rows[0];
+    if (!row) {
+      res.status(401).json({ error: 'This user account is no longer active.' });
+      return;
+    }
+    const uid = String(row.id);
+    const workspaceOwnerId = String(row.workspace_owner_id || '').trim() || uid;
+    const role: UserRole =
+      uid === workspaceOwnerId ? 'Administrator' : coerceUserRole(row.role);
+    req.authUser = {
+      uid,
+      email: String(row.email || req.authUser.email),
+      emailVerified: Boolean(row.email_verified),
+      workspaceOwnerId,
+      role,
+      fullName: String(row.full_name ?? ''),
+    };
+    next();
+  });
+
   router.get(
     '/auth/me',
     requireAuth,
+    hydrateAuthUserFromDb,
     asyncHandler(async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.json({ user: req.authUser });
@@ -1139,9 +1225,238 @@ export function createApiRouter(): Router {
     }),
   );
 
-  // All data endpoints require valid Bearer auth
+  // All data endpoints require valid Bearer auth and live DB role hydration
   router.use(requireAuth);
+  router.use(hydrateAuthUserFromDb);
+  router.use((req, res, next) => {
+    const authed = (req as AuthedRequest).authUser;
+    if (!authed) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (authed.role === 'Administrator') {
+      next();
+      return;
+    }
+    // Operators may only read workspace operations and download/preview official documents for export/view
+    const isAllowedOperatorRead =
+      req.method === 'GET' &&
+      (req.path === '/operations' || /^\/firm-documents\/[^/]+\/file$/.test(req.path));
+    if (isAllowedOperatorRead) {
+      next();
+      return;
+    }
+    res.status(403).json({
+      error:
+        'Operator accounts have view-and-export access only. Administrator permissions are required for this action.',
+    });
+  });
+
   registerBackupRoutes(router, pool);
+
+  // ---------------------------------------------------------------------------
+  // Workspace Users & Role Permissions (Administrator only via RBAC gate)
+  // ---------------------------------------------------------------------------
+  router.get(
+    '/workspace-users',
+    asyncHandler(async (req, res) => {
+      await ensureUserTotpColumns(pool);
+      const workspaceOwnerId = req.authUser!.workspaceOwnerId;
+      const [rows] = await pool.query<RowDataPacket[]>(
+        `SELECT id, email, full_name, address, phone, role, workspace_owner_id, totp_enabled, created_at
+         FROM users
+         WHERE workspace_owner_id = ? OR id = ?
+         ORDER BY (id = ?) DESC, created_at ASC, email ASC`,
+        [workspaceOwnerId, workspaceOwnerId, workspaceOwnerId],
+      );
+      const users: WorkspaceMember[] = rows.map((row) => {
+        const id = String(row.id);
+        const isPrimaryOwner = id === workspaceOwnerId;
+        return {
+          id,
+          workspaceOwnerId,
+          name: String(row.full_name || '').trim() || (isPrimaryOwner ? 'Primary Administrator' : String(row.email)),
+          address: String(row.address ?? ''),
+          phone: String(row.phone ?? ''),
+          email: String(row.email ?? ''),
+          role: isPrimaryOwner ? 'Administrator' : coerceUserRole(row.role),
+          isPrimaryOwner,
+          totpEnabled: Number(row.totp_enabled) === 1,
+        };
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ users });
+    }),
+  );
+
+  router.post(
+    '/workspace-users',
+    asyncHandler(async (req, res) => {
+      await ensureUserTotpColumns(pool);
+      const workspaceOwnerId = req.authUser!.workspaceOwnerId;
+      const b = req.body ?? {};
+      const name = clampString(
+        String(b.name ?? '').trim(),
+        BLUEPRINT_LIMITS.WorkspaceMember.name.maxLength,
+      );
+      const address = clampString(
+        String(b.address ?? '').trim(),
+        BLUEPRINT_LIMITS.WorkspaceMember.address.maxLength,
+      );
+      const phone = clampString(
+        String(b.phone ?? '').trim(),
+        BLUEPRINT_LIMITS.WorkspaceMember.phone.maxLength,
+      );
+      const email = clampString(
+        String(b.email ?? '').trim().toLowerCase(),
+        BLUEPRINT_LIMITS.WorkspaceMember.email.maxLength,
+      );
+      const rawRole = String(b.role ?? '').trim();
+      const password = String(b.password ?? '');
+
+      if (!name) {
+        res.status(400).json({ error: 'User Name is required.' });
+        return;
+      }
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({ error: 'Please enter a valid Email ID (e.g. user@shiventerprise.org).' });
+        return;
+      }
+      if (rawRole !== 'Administrator' && rawRole !== 'Operator') {
+        res.status(400).json({ error: 'Role must be Administrator or Operator.' });
+        return;
+      }
+      if (password.length < 8) {
+        res.status(400).json({ error: 'Initial password must be at least 8 characters long.' });
+        return;
+      }
+
+      const [existingRows] = await pool.query<RowDataPacket[]>(
+        'SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1',
+        [email],
+      );
+      if (existingRows.length > 0) {
+        res.status(409).json({ error: 'A user account with this Email ID already exists.' });
+        return;
+      }
+
+      const id = makeId('usr');
+      const passwordHash = hashPassword(password);
+      await pool.query(
+        `INSERT INTO users
+         (id, email, password_hash, email_verified, workspace_owner_id, full_name, address, phone, role)
+         VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+        [id, email, passwordHash, workspaceOwnerId, name, address, phone, rawRole],
+      );
+
+      const member: WorkspaceMember = {
+        id,
+        workspaceOwnerId,
+        name,
+        address,
+        phone,
+        email,
+        role: rawRole,
+        isPrimaryOwner: false,
+        totpEnabled: false,
+      };
+      res.status(201).json({ user: member });
+    }),
+  );
+
+  router.patch(
+    '/workspace-users/:id',
+    asyncHandler(async (req, res) => {
+      await ensureUserTotpColumns(pool);
+      const workspaceOwnerId = req.authUser!.workspaceOwnerId;
+      const targetId = String(req.params.id ?? '');
+      const b = req.body ?? {};
+      const name = clampString(
+        String(b.name ?? '').trim(),
+        BLUEPRINT_LIMITS.WorkspaceMember.name.maxLength,
+      );
+      const address = clampString(
+        String(b.address ?? '').trim(),
+        BLUEPRINT_LIMITS.WorkspaceMember.address.maxLength,
+      );
+      const phone = clampString(
+        String(b.phone ?? '').trim(),
+        BLUEPRINT_LIMITS.WorkspaceMember.phone.maxLength,
+      );
+      const rawRole = String(b.role ?? '').trim();
+      const newPassword = String(b.password ?? '');
+
+      if (!name) {
+        res.status(400).json({ error: 'User Name is required.' });
+        return;
+      }
+      if (rawRole !== 'Administrator' && rawRole !== 'Operator') {
+        res.status(400).json({ error: 'Role must be Administrator or Operator.' });
+        return;
+      }
+      if (newPassword && newPassword.length < 8) {
+        res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+        return;
+      }
+
+      const [existingRows] = await pool.query<RowDataPacket[]>(
+        'SELECT id, role FROM users WHERE id = ? AND (workspace_owner_id = ? OR id = ?) LIMIT 1',
+        [targetId, workspaceOwnerId, workspaceOwnerId],
+      );
+      if (existingRows.length === 0) {
+        res.status(404).json({ error: 'Workspace user not found.' });
+        return;
+      }
+
+      if (targetId === workspaceOwnerId && rawRole !== 'Administrator') {
+        res.status(400).json({ error: 'Primary workspace administrator role cannot be changed.' });
+        return;
+      }
+      if (targetId === req.authUser!.uid && rawRole !== req.authUser!.role) {
+        res.status(400).json({ error: 'You cannot change your own active role.' });
+        return;
+      }
+
+      if (newPassword) {
+        await pool.query(
+          'UPDATE users SET full_name = ?, address = ?, phone = ?, role = ?, password_hash = ? WHERE id = ?',
+          [name, address, phone, rawRole, hashPassword(newPassword), targetId],
+        );
+      } else {
+        await pool.query(
+          'UPDATE users SET full_name = ?, address = ?, phone = ?, role = ? WHERE id = ?',
+          [name, address, phone, rawRole, targetId],
+        );
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/workspace-users/:id',
+    asyncHandler(async (req, res) => {
+      await ensureUserTotpColumns(pool);
+      const workspaceOwnerId = req.authUser!.workspaceOwnerId;
+      const targetId = String(req.params.id ?? '');
+      if (targetId === workspaceOwnerId) {
+        res.status(400).json({ error: 'Primary workspace administrator cannot be removed.' });
+        return;
+      }
+      if (targetId === req.authUser!.uid) {
+        res.status(400).json({ error: 'You cannot delete your own signed-in user account.' });
+        return;
+      }
+      const [result] = await pool.query<ResultSetHeader>(
+        'DELETE FROM users WHERE id = ? AND workspace_owner_id = ? AND id <> ?',
+        [targetId, workspaceOwnerId, workspaceOwnerId],
+      );
+      if (result.affectedRows === 0) {
+        res.status(404).json({ error: 'Workspace user not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
 
   // ---------------------------------------------------------------------------
   // Full Operations Snapshot (used by useOperationsData hook in MariaDB mode)
@@ -1149,7 +1464,7 @@ export function createApiRouter(): Router {
   router.get(
     '/operations',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
 
       const [
         [wsRows],
@@ -1350,7 +1665,7 @@ export function createApiRouter(): Router {
         title: String(d.title ?? ''),
         paidTo: String(d.paid_to ?? ''),
         amount: Number(d.amount ?? 0),
-        paymentMode: coercePaymentMode(d.payment_mode),
+        paymentMode: coerceProjectExpensePaymentMode(d.payment_mode),
         status: coerceProjectExpenseStatus(d.status),
         voucherNo: String(d.voucher_no ?? ''),
         remarks: String(d.remarks ?? ''),
@@ -1508,7 +1823,7 @@ export function createApiRouter(): Router {
   router.put(
     '/workspace',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const companyName =
         clampString(
           String(req.body?.companyName ?? ''),
@@ -1544,7 +1859,7 @@ export function createApiRouter(): Router {
   router.post(
     '/work-orders',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       if (!isValidDateStr(String(b.workOrderDate ?? '')) || !isValidDateStr(String(b.startDate ?? '')) || !isValidDateStr(String(b.targetDate ?? ''))) {
         res.status(400).json({ error: 'Work Order Date, Start Date, and Target Date must use YYYY-MM-DD format.' });
@@ -1582,7 +1897,7 @@ export function createApiRouter(): Router {
   router.patch(
     '/work-orders/:id',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       if (!isValidDateStr(String(b.workOrderDate ?? '')) || !isValidDateStr(String(b.startDate ?? '')) || !isValidDateStr(String(b.targetDate ?? ''))) {
         res.status(400).json({ error: 'Work Order Date, Start Date, and Target Date must use YYYY-MM-DD format.' });
@@ -1623,7 +1938,7 @@ export function createApiRouter(): Router {
   router.patch(
     '/work-orders/:id/status',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const [result] = await pool.query<ResultSetHeader>(
         'UPDATE work_orders SET status = ? WHERE id = ? AND owner_id = ?',
         [String(req.body?.status ?? 'Active'), req.params.id, uid],
@@ -1641,7 +1956,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM work_orders WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -1653,7 +1968,7 @@ export function createApiRouter(): Router {
   router.post(
     '/purchase-orders',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       const id = makeId('po');
       await pool.query(
@@ -1679,7 +1994,7 @@ export function createApiRouter(): Router {
   router.patch(
     '/purchase-orders/:id',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       const [result] = await pool.query<ResultSetHeader>(
         `UPDATE purchase_orders SET po_number = ?, po_date = ?, po_amount = ?, description = ?, status = ?
@@ -1708,7 +2023,7 @@ export function createApiRouter(): Router {
       await pool.query('UPDATE purchase_orders SET status = ? WHERE id = ? AND owner_id = ?', [
         String(req.body?.status ?? 'Issued'),
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -1719,7 +2034,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM purchase_orders WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -1731,7 +2046,7 @@ export function createApiRouter(): Router {
   router.post(
     '/earnest-money',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       const deposited = toNonNegNumber(b.depositedAmount);
       const withdrawn = Math.min(deposited, toNonNegNumber(b.withdrawnAmount));
@@ -1775,7 +2090,7 @@ export function createApiRouter(): Router {
           String(b.status ?? 'Held'),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.EarnestMoney.remarks.maxLength),
           req.params.id,
-          req.authUser!.uid,
+          req.authUser!.workspaceOwnerId,
         ],
       );
       res.json({ ok: true });
@@ -1787,7 +2102,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM earnest_money WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -1799,7 +2114,7 @@ export function createApiRouter(): Router {
   router.post(
     '/security-deposits',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       if (
         !isValidOptionalDateStr(String(b.commencementDate ?? '')) ||
@@ -1849,7 +2164,7 @@ export function createApiRouter(): Router {
           String(req.body?.status ?? 'Held'),
           clampString(String(req.body?.remarks ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
           req.params.id,
-          req.authUser!.uid,
+          req.authUser!.workspaceOwnerId,
         ],
       );
       res.json({ ok: true });
@@ -1893,7 +2208,7 @@ export function createApiRouter(): Router {
           String(b.status ?? 'Held'),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
           req.params.id,
-          req.authUser!.uid,
+          req.authUser!.workspaceOwnerId,
         ],
       );
       res.json({ ok: true });
@@ -1910,7 +2225,7 @@ export function createApiRouter(): Router {
         });
         return;
       }
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const [sdRows] = await pool.query<RowDataPacket[]>(
         `SELECT sd.*, w.client_name AS wo_client_name, ws.currency_code
          FROM security_deposits sd
@@ -1976,7 +2291,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM security_deposits WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -1988,7 +2303,7 @@ export function createApiRouter(): Router {
   router.post(
     '/inventory-items',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       const id = makeId('inv');
       await pool.query(
@@ -2032,7 +2347,7 @@ export function createApiRouter(): Router {
           clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.InventoryItem.workOrderNo.maxLength),
           String(b.lastUpdatedDate ?? todayIsoDate()),
           req.params.id,
-          req.authUser!.uid,
+          req.authUser!.workspaceOwnerId,
         ],
       );
       res.json({ ok: true });
@@ -2044,7 +2359,12 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query(
         'UPDATE inventory_items SET quantity = ?, last_updated_date = ? WHERE id = ? AND owner_id = ?',
-        [toNonNegNumber(req.body?.quantity), todayIsoDate(), req.params.id, req.authUser!.uid],
+        [
+          toNonNegNumber(req.body?.quantity),
+          todayIsoDate(),
+          req.params.id,
+          req.authUser!.workspaceOwnerId,
+        ],
       );
       res.json({ ok: true });
     }),
@@ -2055,7 +2375,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM inventory_items WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -2067,7 +2387,7 @@ export function createApiRouter(): Router {
   router.post(
     '/labour-payments',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       if (!isValidDateStr(String(b.paymentDate ?? ''))) {
         res.status(400).json({ error: 'Payment Date must be a valid YYYY-MM-DD date.' });
@@ -2168,7 +2488,7 @@ export function createApiRouter(): Router {
           coercePaymentMode(b.paymentMode),
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
           req.params.id,
-          req.authUser!.uid,
+          req.authUser!.workspaceOwnerId,
         ],
       );
       res.json({ ok: true });
@@ -2180,7 +2500,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM labour_payments WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -2192,7 +2512,7 @@ export function createApiRouter(): Router {
   router.post(
     '/vendors',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       const id = makeId('ven');
       await pool.query(
@@ -2230,7 +2550,7 @@ export function createApiRouter(): Router {
           clampString(String(b.gstOrTaxId ?? ''), BLUEPRINT_LIMITS.Vendor.gstOrTaxId.maxLength),
           toNonNegNumber(b.openingBalance),
           req.params.id,
-          req.authUser!.uid,
+          req.authUser!.workspaceOwnerId,
         ],
       );
       res.json({ ok: true });
@@ -2242,7 +2562,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM vendors WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -2251,7 +2571,7 @@ export function createApiRouter(): Router {
   router.post(
     '/vendor-transactions',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       const isPurchase = b.txType === 'Purchase';
       const purchaseGst = isPurchase
@@ -2323,7 +2643,7 @@ export function createApiRouter(): Router {
           clampString(String(b.paymentMode ?? 'Credit'), BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
           clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
           req.params.id,
-          req.authUser!.uid,
+          req.authUser!.workspaceOwnerId,
         ],
       );
       res.json({ ok: true });
@@ -2335,7 +2655,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM vendor_transactions WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -2347,7 +2667,7 @@ export function createApiRouter(): Router {
   router.post(
     '/project-expenses',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       if (!isValidDateStr(String(b.expenseDate ?? ''))) {
         res.status(400).json({ error: 'Expense Date must use YYYY-MM-DD format.' });
@@ -2372,7 +2692,7 @@ export function createApiRouter(): Router {
           clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
           clampString(String(b.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
           Math.max(0.01, toNonNegNumber(b.amount)),
-          coercePaymentMode(b.paymentMode),
+          coerceProjectExpensePaymentMode(b.paymentMode),
           b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -2407,12 +2727,12 @@ export function createApiRouter(): Router {
           clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
           clampString(String(b.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
           Math.max(0.01, toNonNegNumber(b.amount)),
-          coercePaymentMode(b.paymentMode),
+          coerceProjectExpensePaymentMode(b.paymentMode),
           b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
           req.params.id,
-          req.authUser!.uid,
+          req.authUser!.workspaceOwnerId,
         ],
       );
       res.json({ ok: true });
@@ -2424,7 +2744,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM project_expenses WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -2436,7 +2756,7 @@ export function createApiRouter(): Router {
   router.post(
     '/gst-payments',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       if (!isValidDateStr(String(b.paymentDate ?? ''))) {
         res.status(400).json({ error: 'Payment Date must use YYYY-MM-DD format.' });
@@ -2484,7 +2804,7 @@ export function createApiRouter(): Router {
           clampString(String(b.challanNo ?? ''), BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
           req.params.id,
-          req.authUser!.uid,
+          req.authUser!.workspaceOwnerId,
         ],
       );
       res.json({ ok: true });
@@ -2496,7 +2816,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM gst_payments WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -2508,7 +2828,7 @@ export function createApiRouter(): Router {
   router.post(
     '/loans',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       if (!isValidDateStr(String(b.loanDate ?? ''))) {
         res.status(400).json({ error: 'Loan Date must use YYYY-MM-DD format.' });
@@ -2575,7 +2895,7 @@ export function createApiRouter(): Router {
           clampString(String(b.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
           status,
           req.params.id,
-          req.authUser!.uid,
+          req.authUser!.workspaceOwnerId,
         ],
       );
       res.json({ ok: true });
@@ -2602,7 +2922,7 @@ export function createApiRouter(): Router {
           clampString(String(b.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
           status,
           req.params.id,
-          req.authUser!.uid,
+          req.authUser!.workspaceOwnerId,
         ],
       );
       res.json({ ok: true });
@@ -2614,7 +2934,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM loans WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -2626,7 +2946,7 @@ export function createApiRouter(): Router {
   router.post(
     '/loan-expenses',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       if (!isValidDateStr(String(b.expenseDate ?? ''))) {
         res.status(400).json({ error: 'Expense Date must use YYYY-MM-DD format.' });
@@ -2686,7 +3006,7 @@ export function createApiRouter(): Router {
   router.patch(
     '/loan-expenses/:id',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       if (!isValidDateStr(String(b.expenseDate ?? ''))) {
         res.status(400).json({ error: 'Expense Date must use YYYY-MM-DD format.' });
@@ -2748,7 +3068,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM loan_expenses WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -2760,7 +3080,7 @@ export function createApiRouter(): Router {
   router.post(
     '/firm-documents',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       const normalizedType = clampString(
         String(b.documentType ?? ''),
@@ -2807,7 +3127,7 @@ export function createApiRouter(): Router {
   router.patch(
     '/firm-documents/:id',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       const normalizedType = clampString(
         String(b.documentType ?? ''),
@@ -2856,7 +3176,7 @@ export function createApiRouter(): Router {
   router.post(
     '/firm-documents/:id/file',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const docId = String(req.params.id);
       const dataBase64 = String(req.body?.dataBase64 ?? '');
       if (!dataBase64) {
@@ -2912,7 +3232,7 @@ export function createApiRouter(): Router {
   router.get(
     '/firm-documents/:id/file',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const [rows] = await pool.query<RowDataPacket[]>(
         'SELECT file_name, file_type, file_data FROM firm_document_files WHERE doc_id = ? AND owner_id = ? LIMIT 1',
         [req.params.id, uid],
@@ -2933,7 +3253,7 @@ export function createApiRouter(): Router {
   router.delete(
     '/firm-documents/:id',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       await pool.query('DELETE FROM firm_document_files WHERE doc_id = ? AND owner_id = ?', [
         req.params.id,
         uid,
@@ -2952,7 +3272,7 @@ export function createApiRouter(): Router {
   router.post(
     '/invoices',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const fields = buildSanitizedInvoiceFields((req.body ?? {}) as Record<string, unknown>);
       const id = makeId('inv');
 
@@ -3009,7 +3329,7 @@ export function createApiRouter(): Router {
   router.patch(
     '/invoices/:id',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const [existing] = await pool.query<RowDataPacket[]>(
         'SELECT status FROM invoices WHERE id = ? AND owner_id = ? LIMIT 1',
         [req.params.id, uid],
@@ -3086,7 +3406,7 @@ export function createApiRouter(): Router {
   router.patch(
     '/invoices/:id/status',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const [existing] = await pool.query<RowDataPacket[]>(
         'SELECT status FROM invoices WHERE id = ? AND owner_id = ? LIMIT 1',
         [req.params.id, uid],
@@ -3117,7 +3437,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM invoices WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.uid,
+        req.authUser!.workspaceOwnerId,
       ]);
       res.json({ ok: true });
     }),
@@ -3129,7 +3449,7 @@ export function createApiRouter(): Router {
   router.post(
     '/seed',
     asyncHandler(async (req, res) => {
-      const uid = req.authUser!.uid;
+      const uid = req.authUser!.workspaceOwnerId;
       const conn = await pool.getConnection();
       try {
         await conn.beginTransaction();

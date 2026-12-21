@@ -11,8 +11,8 @@ import { exportProjectExpensesPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
 import type {
   CurrencyCode,
-  PaymentMode,
   ProjectExpense,
+  ProjectExpensePaymentMode,
   ProjectExpenseStatus,
   WorkOrder,
   WorkspaceProfile,
@@ -24,6 +24,7 @@ interface ProjectExpensesViewProps {
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   projectExpenses: ProjectExpense[];
+  readOnly?: boolean;
 }
 
 export function ProjectExpensesView({
@@ -31,6 +32,7 @@ export function ProjectExpensesView({
   workspace,
   workOrders,
   projectExpenses,
+  readOnly = false,
 }: ProjectExpensesViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
@@ -47,7 +49,7 @@ export function ProjectExpensesView({
     title: '',
     paidTo: '',
     amount: '',
-    paymentMode: 'Bank Transfer' as PaymentMode,
+    paymentMode: 'Bank Transfer' as ProjectExpensePaymentMode,
     status: '' as '' | ProjectExpenseStatus,
     voucherNo: '',
     remarks: '',
@@ -151,7 +153,7 @@ export function ProjectExpensesView({
       title: entry.title,
       paidTo: entry.paidTo,
       amount: String(entry.amount),
-      paymentMode: entry.paymentMode,
+      paymentMode: entry.paymentMode || 'None',
       status: entry.status === 'Unpaid' ? 'Unpaid' : 'Paid',
       voucherNo: entry.voucherNo,
       remarks: entry.remarks,
@@ -313,14 +315,16 @@ export function ProjectExpensesView({
             <FileDown className="w-3.5 h-3.5" />
             <span>Export PDF</span>
           </button>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Record Expense</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Record Expense</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -337,14 +341,16 @@ export function ProjectExpensesView({
                 <th className="py-3 px-4 whitespace-nowrap">Mode & Voucher</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Amount</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 px-4 text-center text-slate-500">
-                    No project expenses recorded yet. Click "Record Expense" to add a project cost entry.
+                  <td colSpan={readOnly ? 7 : 8} className="py-12 px-4 text-center text-slate-500">
+                    {readOnly
+                      ? 'No project expenses recorded yet.'
+                      : 'No project expenses recorded yet. Click "Record Expense" to add a project cost entry.'}
                   </td>
                 </tr>
               ) : (
@@ -389,26 +395,28 @@ export function ProjectExpensesView({
                     <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                       {formatCurrency(entry.amount, currency)}
                     </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(entry)}
-                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
-                          title="Edit project expense"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteProjectExpense(entry.id)}
-                          className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                          title="Delete project expense"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
+                    {!readOnly && (
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(entry)}
+                            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                            title="Edit project expense"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteProjectExpense(entry.id)}
+                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                            title="Delete project expense"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                   );
                 })
@@ -530,7 +538,9 @@ export function ProjectExpensesView({
               </label>
               <select
                 value={form.paymentMode}
-                onChange={(e) => setForm({ ...form, paymentMode: e.target.value as PaymentMode })}
+                onChange={(e) =>
+                  setForm({ ...form, paymentMode: e.target.value as ProjectExpensePaymentMode })
+                }
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
                 {BLUEPRINT_LIMITS.ProjectExpense.paymentModes.map((mode) => (

@@ -33,6 +33,7 @@ interface GstViewProps {
   invoices: Invoice[];
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
+  readOnly?: boolean;
 }
 
 type DetailTab = 'ALL' | 'OUTPUT' | 'INPUT' | 'PAYMENTS';
@@ -46,6 +47,7 @@ export function GstView({
   invoices,
   vendorTransactions,
   gstPayments,
+  readOnly = false,
 }: GstViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [projectFilter, setProjectFilter] = useState<string>('ALL');
@@ -366,14 +368,16 @@ export function GstView({
             <FileDown className="w-3.5 h-3.5" />
             <span>Export GST PDF</span>
           </button>
-          <button
-            type="button"
-            onClick={() => openNewPayment()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Record GST Payment</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => openNewPayment()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Record GST Payment</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -405,13 +409,13 @@ export function GstView({
                 <th className="py-3 px-4 text-right whitespace-nowrap">Net GST (Out − In)</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">GST Paid</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Balance Due</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Action</th>
+                {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-10 px-4 text-center text-slate-500">
+                  <td colSpan={readOnly ? 8 : 9} className="py-10 px-4 text-center text-slate-500">
                     No GST records found for this selection. Add vendor purchases, tax invoices, or GST payments.
                   </td>
                 </tr>
@@ -477,21 +481,23 @@ export function GstView({
                     >
                       {formatCurrency(r.gstBalanceDue, currency)}
                     </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      {r.gstBalanceDue > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => openNewPayment(r)}
-                          className="px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
-                        >
-                          + Pay GST
-                        </button>
-                      ) : (
-                        <span className="text-xs font-medium text-emerald-700">
-                          {r.netGst > 0 ? 'Paid' : '—'}
-                        </span>
-                      )}
-                    </td>
+                    {!readOnly && (
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        {r.gstBalanceDue > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => openNewPayment(r)}
+                            className="px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
+                          >
+                            + Pay GST
+                          </button>
+                        ) : (
+                          <span className="text-xs font-medium text-emerald-700">
+                            {r.netGst > 0 ? 'Paid' : '—'}
+                          </span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -529,7 +535,7 @@ export function GstView({
                   >
                     {formatCurrency(totals.gstBalanceDue, currency)}
                   </td>
-                  <td className="py-3 px-4" />
+                  {!readOnly && <td className="py-3 px-4" />}
                 </tr>
               </tfoot>
             )}
@@ -585,14 +591,16 @@ export function GstView({
                   <th className="py-3 px-4 whitespace-nowrap">Payment Mode</th>
                   <th className="py-3 px-4">Remarks</th>
                   <th className="py-3 px-4 text-right whitespace-nowrap">Amount Paid</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Action</th>
+                  {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filteredPayments.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-8 px-4 text-center text-slate-500">
-                      No GST payments recorded yet. Click &ldquo;Record GST Payment&rdquo; or &ldquo;+ Pay GST&rdquo; on a project row to track payments.
+                    <td colSpan={readOnly ? 6 : 7} className="py-8 px-4 text-center text-slate-500">
+                      {readOnly
+                        ? 'No GST payments recorded yet.'
+                        : 'No GST payments recorded yet. Click “Record GST Payment” or “+ Pay GST” on a project row to track payments.'}
                     </td>
                   </tr>
                 ) : (
@@ -616,26 +624,28 @@ export function GstView({
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-medium whitespace-nowrap">
                         {formatCurrency(p.amount, currency)}
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => openEditPayment(p)}
-                            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
-                            title="Edit GST payment"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteGstPayment(p.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
-                            title="Delete GST payment"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
+                      {!readOnly && (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditPayment(p)}
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                              title="Edit GST payment"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteGstPayment(p.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                              title="Delete GST payment"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))
                 )}
@@ -649,7 +659,7 @@ export function GstView({
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
                       {formatCurrency(totals.gstPaid, currency)}
                     </td>
-                    <td className="py-3 px-4" />
+                    {!readOnly && <td className="py-3 px-4" />}
                   </tr>
                 </tfoot>
               )}

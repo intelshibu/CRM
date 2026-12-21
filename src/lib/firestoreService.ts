@@ -15,6 +15,7 @@ import {
   limit,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
+import { assertAdminAccess } from './authSession';
 import { IS_MARIADB_MODE } from './backendConfig';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
@@ -114,6 +115,7 @@ import type {
   LoanStatus,
   PaymentMode,
   ProjectExpense,
+  ProjectExpensePaymentMode,
   ProjectExpenseStatus,
   PurchaseOrder,
   PurchaseOrderStatus,
@@ -126,6 +128,12 @@ import type {
   WorkOrderStatus,
   WorkspaceProfile,
 } from '../types/domain';
+
+function coerceProjectExpensePaymentMode(val: unknown): ProjectExpensePaymentMode {
+  return BLUEPRINT_LIMITS.ProjectExpense.paymentModes.includes(val as ProjectExpensePaymentMode)
+    ? (val as ProjectExpensePaymentMode)
+    : 'Bank Transfer';
+}
 
 function makeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -478,7 +486,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       title: String(d.title ?? ''),
       paidTo: String(d.paidTo ?? ''),
       amount: Number(d.amount ?? 0),
-      paymentMode: (d.paymentMode as PaymentMode) ?? 'Bank Transfer',
+      paymentMode: coerceProjectExpensePaymentMode(d.paymentMode),
       status: (d.status === 'Unpaid' ? 'Unpaid' : 'Paid') as ProjectExpenseStatus,
       voucherNo: String(d.voucherNo ?? ''),
       remarks: String(d.remarks ?? ''),
@@ -701,6 +709,7 @@ export async function upsertWorkspaceProfile(
   exists: boolean,
   input: { companyName: string; companyAddress: string; currencyCode: CurrencyCode; seeded?: boolean },
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return upsertWorkspaceProfileMaria(input);
   }
@@ -741,6 +750,7 @@ export async function createWorkOrder(
   uid: string,
   input: Omit<WorkOrder, 'id' | 'ownerId'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createWorkOrderMaria(input);
   }
@@ -792,6 +802,7 @@ export async function updateWorkOrder(
     | 'notes'
   >,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateWorkOrderMaria(id, input);
   }
@@ -823,6 +834,7 @@ export async function updateWorkOrder(
 }
 
 export async function updateWorkOrderStatus(id: string, status: WorkOrderStatus): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateWorkOrderStatusMaria(id, status);
   }
@@ -839,6 +851,7 @@ export async function updateWorkOrderStatus(id: string, status: WorkOrderStatus)
 }
 
 export async function deleteWorkOrder(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteWorkOrderMaria(id);
   }
@@ -858,6 +871,7 @@ export async function createPurchaseOrder(
   uid: string,
   input: Omit<PurchaseOrder, 'id' | 'ownerId'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createPurchaseOrderMaria(input);
   }
@@ -887,6 +901,7 @@ export async function updatePurchaseOrder(
   id: string,
   input: Pick<PurchaseOrder, 'poNumber' | 'poDate' | 'poAmount' | 'description' | 'status'>,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updatePurchaseOrderMaria(id, input);
   }
@@ -907,6 +922,7 @@ export async function updatePurchaseOrder(
 }
 
 export async function updatePurchaseOrderStatus(id: string, status: PurchaseOrderStatus): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updatePurchaseOrderStatusMaria(id, status);
   }
@@ -923,6 +939,7 @@ export async function updatePurchaseOrderStatus(id: string, status: PurchaseOrde
 }
 
 export async function deletePurchaseOrder(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deletePurchaseOrderMaria(id);
   }
@@ -942,6 +959,7 @@ export async function createEarnestMoney(
   uid: string,
   input: Omit<EarnestMoney, 'id' | 'ownerId'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createEarnestMoneyMaria(input);
   }
@@ -983,6 +1001,7 @@ export async function recordEarnestWithdrawal(
     remarks: string;
   },
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return recordEarnestWithdrawalMaria(id, input);
   }
@@ -1002,6 +1021,7 @@ export async function recordEarnestWithdrawal(
 }
 
 export async function deleteEarnestMoney(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteEarnestMoneyMaria(id);
   }
@@ -1021,6 +1041,7 @@ export async function createSecurityDeposit(
   uid: string,
   input: Omit<SecurityDeposit, 'id' | 'ownerId' | 'securityAmount'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createSecurityDepositMaria(input);
   }
@@ -1071,6 +1092,7 @@ export async function updateSecurityDepositStatus(
   status: SecurityDepositStatus,
   remarks: string,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateSecurityDepositStatusMaria(id, status, remarks);
   }
@@ -1091,6 +1113,7 @@ export async function updateSecurityDeposit(
   id: string,
   input: Omit<SecurityDeposit, 'id' | 'ownerId' | 'securityAmount'>,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateSecurityDepositMaria(id, input);
   }
@@ -1140,6 +1163,7 @@ export async function updateSecurityDeposit(
 }
 
 export async function deleteSecurityDeposit(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteSecurityDepositMaria(id);
   }
@@ -1159,6 +1183,7 @@ export async function createInventoryItem(
   uid: string,
   input: Omit<InventoryItem, 'id' | 'ownerId'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createInventoryItemMaria(input);
   }
@@ -1190,6 +1215,7 @@ export async function updateInventoryItem(
   id: string,
   input: Omit<InventoryItem, 'id' | 'ownerId'>,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateInventoryItemMaria(id, input);
   }
@@ -1214,6 +1240,7 @@ export async function updateInventoryItem(
 }
 
 export async function adjustInventoryQuantity(id: string, nextQuantity: number): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return adjustInventoryQuantityMaria(id, nextQuantity);
   }
@@ -1231,6 +1258,7 @@ export async function adjustInventoryQuantity(id: string, nextQuantity: number):
 }
 
 export async function deleteInventoryItem(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteInventoryItemMaria(id);
   }
@@ -1306,6 +1334,7 @@ export async function createLabourPayment(
   uid: string,
   input: Omit<LabourPayment, 'id' | 'ownerId'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createLabourPaymentMaria(input);
   }
@@ -1363,6 +1392,7 @@ export async function updateLabourPayment(
   id: string,
   input: Omit<LabourPayment, 'id' | 'ownerId' | 'workOrderId' | 'workOrderNo'>,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateLabourPaymentMaria(id, input);
   }
@@ -1411,6 +1441,7 @@ export async function updateLabourPayment(
 }
 
 export async function deleteLabourPayment(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteLabourPaymentMaria(id);
   }
@@ -1430,6 +1461,7 @@ export async function createVendor(
   uid: string,
   input: Omit<Vendor, 'id' | 'ownerId'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createVendorMaria(input);
   }
@@ -1458,6 +1490,7 @@ export async function updateVendor(
   id: string,
   input: Omit<Vendor, 'id' | 'ownerId'>,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateVendorMaria(id, input);
   }
@@ -1479,6 +1512,7 @@ export async function updateVendor(
 }
 
 export async function deleteVendor(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteVendorMaria(id);
   }
@@ -1495,6 +1529,7 @@ export async function createVendorTransaction(
   uid: string,
   input: Omit<VendorTransaction, 'id' | 'ownerId'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createVendorTransactionMaria(input);
   }
@@ -1546,6 +1581,7 @@ export async function updateVendorTransaction(
     | 'description'
   >,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateVendorTransactionMaria(id, input);
   }
@@ -1577,6 +1613,7 @@ export async function updateVendorTransaction(
 }
 
 export async function deleteVendorTransaction(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteVendorTransactionMaria(id);
   }
@@ -1596,6 +1633,7 @@ export async function createProjectExpense(
   uid: string,
   input: Omit<ProjectExpense, 'id' | 'ownerId'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createProjectExpenseMaria(input);
   }
@@ -1618,7 +1656,7 @@ export async function createProjectExpense(
       title: clampString(input.title, BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
       paidTo: clampString(input.paidTo, BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
       amount,
-      paymentMode: input.paymentMode,
+      paymentMode: coerceProjectExpensePaymentMode(input.paymentMode),
       status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -1636,6 +1674,7 @@ export async function updateProjectExpense(
   id: string,
   input: Omit<ProjectExpense, 'id' | 'ownerId'>,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateProjectExpenseMaria(id, input);
   }
@@ -1656,7 +1695,7 @@ export async function updateProjectExpense(
       title: clampString(input.title, BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
       paidTo: clampString(input.paidTo, BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
       amount,
-      paymentMode: input.paymentMode,
+      paymentMode: coerceProjectExpensePaymentMode(input.paymentMode),
       status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -1669,6 +1708,7 @@ export async function updateProjectExpense(
 }
 
 export async function deleteProjectExpense(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteProjectExpenseMaria(id);
   }
@@ -1688,6 +1728,7 @@ export async function createGstPayment(
   uid: string,
   input: Omit<GstPayment, 'id' | 'ownerId'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createGstPaymentMaria(input);
   }
@@ -1721,6 +1762,7 @@ export async function updateGstPayment(
   id: string,
   input: Omit<GstPayment, 'id' | 'ownerId'>,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateGstPaymentMaria(id, input);
   }
@@ -1747,6 +1789,7 @@ export async function updateGstPayment(
 }
 
 export async function deleteGstPayment(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteGstPaymentMaria(id);
   }
@@ -1815,6 +1858,7 @@ export async function createLoan(
   uid: string,
   input: Omit<Loan, 'id' | 'ownerId'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createLoanMaria(input);
   }
@@ -1859,6 +1903,7 @@ export async function updateLoan(
   id: string,
   input: Omit<Loan, 'id' | 'ownerId'>,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateLoanMaria(id, input);
   }
@@ -1903,6 +1948,7 @@ export async function recordLoanPayment(
     paymentDetails: string;
   },
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return recordLoanPaymentMaria(id, loanAmount, input);
   }
@@ -1929,6 +1975,7 @@ export async function recordLoanPayment(
 }
 
 export async function deleteLoan(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteLoanMaria(id);
   }
@@ -1948,6 +1995,7 @@ export async function createLoanExpense(
   uid: string,
   input: Omit<LoanExpense, 'id' | 'ownerId'>,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createLoanExpenseMaria(input);
   }
@@ -1989,6 +2037,7 @@ export async function updateLoanExpense(
   id: string,
   input: Omit<LoanExpense, 'id' | 'ownerId'>,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateLoanExpenseMaria(id, input);
   }
@@ -2023,6 +2072,7 @@ export async function updateLoanExpense(
 }
 
 export async function deleteLoanExpense(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteLoanExpenseMaria(id);
   }
@@ -2177,6 +2227,7 @@ export async function syncLocalDocumentToCloud(
   docId: string,
   blob: Blob,
 ): Promise<number> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return syncLocalDocumentToMaria(docId, blob);
   }
@@ -2203,6 +2254,7 @@ export async function createFirmDocument(
   input: Omit<FirmDocument, 'id' | 'ownerId' | 'hasCloudFile' | 'chunkCount'>,
   file?: File | null,
 ): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createFirmDocumentMaria(input, file);
   }
@@ -2286,6 +2338,7 @@ export async function updateFirmDocument(
   input: Omit<FirmDocument, 'id' | 'ownerId'>,
   file?: File | null,
 ): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateFirmDocumentMaria(id, input, file);
   }
@@ -2361,6 +2414,7 @@ export async function updateFirmDocument(
 }
 
 export async function deleteFirmDocument(uid: string, id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteFirmDocumentMaria(id);
   }
@@ -2503,6 +2557,7 @@ function buildSanitizedInvoiceFields(input: InvoiceInput) {
 }
 
 export async function createInvoice(uid: string, input: InvoiceInput): Promise<string> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return createInvoiceMaria(input);
   }
@@ -2744,6 +2799,7 @@ function valuesEqual(a: unknown, b: unknown): boolean {
 }
 
 export async function updateInvoice(id: string, input: InvoiceInput): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateInvoiceMaria(id, input);
   }
@@ -2841,6 +2897,7 @@ export async function updateInvoice(id: string, input: InvoiceInput): Promise<vo
 }
 
 export async function updateInvoiceStatus(id: string, status: InvoiceStatus): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return updateInvoiceStatusMaria(id, status);
   }
@@ -2872,6 +2929,7 @@ export async function updateInvoiceStatus(id: string, status: InvoiceStatus): Pr
 }
 
 export async function deleteInvoice(id: string): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteInvoiceMaria(id);
   }
@@ -2888,6 +2946,7 @@ export async function deleteInvoice(id: string): Promise<void> {
 // Explicit Sample Dataset Seeding (3 sequential batches so parent exists() passes)
 // -----------------------------------------------------------------------------
 export async function seedSampleOperationsData(uid: string, workspaceExists: boolean): Promise<void> {
+  assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return seedSampleOperationsDataMaria();
   }

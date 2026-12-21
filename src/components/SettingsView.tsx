@@ -1,26 +1,46 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Copy, Lock, QrCode, ShieldAlert, ShieldCheck, Smartphone } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Lock,
+  Pencil,
+  QrCode,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
+  Trash2,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import {
   begin2faSetup,
   changeMariaPassword,
   confirm2faSetup,
+  createWorkspaceMember,
+  deleteWorkspaceMember,
   disable2fa,
   get2faStatus,
+  listWorkspaceMembers,
+  updateWorkspaceMember,
+  type AppUser,
 } from '../lib/authSession';
 import { IS_MARIADB_MODE } from '../lib/backendConfig';
 import { upsertWorkspaceProfile } from '../lib/firestoreService';
 import { formatSecretForDisplay, generateQrDataUrl } from '../lib/totpClient';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
-import type { CurrencyCode, WorkspaceProfile } from '../types/domain';
+import type { CurrencyCode, UserRole, WorkspaceMember, WorkspaceProfile } from '../types/domain';
+import { Modal } from './Modal';
 
 interface SettingsViewProps {
-  uid: string;
-  userEmail: string | null;
-  emailVerified: boolean;
+  user: AppUser;
   workspace: WorkspaceProfile | null;
 }
 
-export function SettingsView({ uid, userEmail, emailVerified, workspace }: SettingsViewProps) {
+export function SettingsView({ user, workspace }: SettingsViewProps) {
+  const uid = user.workspaceOwnerId || user.uid;
+  const userEmail = user.email;
+  const emailVerified = user.emailVerified;
+
   const [companyName, setCompanyName] = useState(workspace?.companyName ?? 'Shiv Enterprise ERP');
   const [companyAddress, setCompanyAddress] = useState(workspace?.companyAddress ?? '');
   const [currencyCode, setCurrencyCode] = useState<CurrencyCode>(workspace?.currencyCode ?? 'INR');
@@ -50,6 +70,26 @@ export function SettingsView({ uid, userEmail, emailVerified, workspace }: Setti
   const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
   const [twoFactorNotice, setTwoFactorNotice] = useState<string | null>(null);
 
+  // Workspace Users & Role Permissions
+  const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const [membersLoading, setMembersLoading] = useState(true);
+  const [membersError, setMembersError] = useState<string | null>(null);
+  const [membersNotice, setMembersNotice] = useState<string | null>(null);
+  const [userModalOpen, setUserModalOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<WorkspaceMember | null>(null);
+  const [userForm, setUserForm] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    address: '',
+    role: 'Operator' as UserRole,
+    password: '',
+  });
+  const [userSaving, setUserSaving] = useState(false);
+  const [userFormError, setUserFormError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<WorkspaceMember | null>(null);
+  const [deletingMember, setDeletingMember] = useState(false);
+
   useEffect(() => {
     if (workspace) {
       setCompanyName(workspace.companyName);
@@ -77,6 +117,122 @@ export function SettingsView({ uid, userEmail, emailVerified, workspace }: Setti
       active = false;
     };
   }, [uid]);
+
+  const refreshMembers = useCallback(async () => {
+    setMembersLoading(true);
+    setMembersError(null);
+    try {
+      const list = await listWorkspaceMembers(user);
+      setMembers(list);
+    } catch (err) {
+      setMembersError(err instanceof Error ? err.message : 'Unable to load workspace users.');
+    } finally {
+      setMembersLoading(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void refreshMembers();
+  }, [refreshMembers]);
+
+  const openAddUserModal = () => {
+    setEditingMember(null);
+    setUserForm({
+      name: '',
+      email: '',
+      phone: '',
+      address: '',
+      role: 'Operator',
+      password: '',
+    });
+    setUserFormError(null);
+    setUserModalOpen(true);
+  };
+
+  const openEditUserModal = (member: WorkspaceMember) => {
+    setEditingMember(member);
+    setUserForm({
+      name: member.name,
+      email: member.email,
+      phone: member.phone,
+      address: member.address,
+      role: member.role,
+      password: '',
+    });
+    setUserFormError(null);
+    setUserModalOpen(true);
+  };
+
+  const handleSaveMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUserFormError(null);
+    setMembersNotice(null);
+
+    if (!userForm.name.trim()) {
+      setUserFormError('Name is required.');
+      return;
+    }
+    if (!editingMember && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userForm.email.trim())) {
+      setUserFormError('Please enter a valid Email ID (e.g. operator@shiventerprise.org).');
+      return;
+    }
+    if (!editingMember && userForm.password.length < 8) {
+      setUserFormError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (editingMember && IS_MARIADB_MODE && userForm.password && userForm.password.length < 8) {
+      setUserFormError('New password must be at least 8 characters long.');
+      return;
+    }
+
+    setUserSaving(true);
+    try {
+      if (editingMember) {
+        await updateWorkspaceMember(user, editingMember.id, {
+          name: userForm.name,
+          address: userForm.address,
+          phone: userForm.phone,
+          role: userForm.role,
+          password: IS_MARIADB_MODE ? userForm.password : undefined,
+        });
+        setMembersNotice(`Updated user ${userForm.name.trim()} (${userForm.role}).`);
+      } else {
+        const created = await createWorkspaceMember(user, {
+          name: userForm.name,
+          address: userForm.address,
+          phone: userForm.phone,
+          email: userForm.email,
+          role: userForm.role,
+          password: userForm.password,
+        });
+        setMembersNotice(`Added ${created.name} (${created.email}) as ${created.role}.`);
+      }
+      setUserModalOpen(false);
+      await refreshMembers();
+    } catch (err) {
+      setUserFormError(err instanceof Error ? err.message : 'Unable to save workspace user.');
+    } finally {
+      setUserSaving(false);
+    }
+  };
+
+  const handleConfirmDeleteMember = async () => {
+    if (!deleteTarget) return;
+    setMembersError(null);
+    setMembersNotice(null);
+    setDeletingMember(true);
+    try {
+      await deleteWorkspaceMember(user, deleteTarget.id);
+      setMembersNotice(`Removed ${deleteTarget.name || deleteTarget.email} from workspace access.`);
+      setDeleteTarget(null);
+      await refreshMembers();
+    } catch (err) {
+      setMembersError(err instanceof Error ? err.message : 'Unable to remove workspace user.');
+      setDeleteTarget(null);
+    } finally {
+      setDeletingMember(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -654,6 +810,386 @@ export function SettingsView({ uid, userEmail, emailVerified, workspace }: Setti
           </form>
         </div>
       )}
+
+      {/* Workspace Users & Role Permissions */}
+      <div className="max-w-4xl bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-md bg-slate-100 text-slate-700 shrink-0">
+              <Users className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Workspace Users &amp; Role Permissions
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Create team logins using organization emails (e.g.{' '}
+                <span className="font-mono text-slate-700">name@shiventerprise.org</span>) and control access privileges.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={openAddUserModal}
+            className="inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>Add User</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="p-3.5 rounded-md bg-indigo-50/60 border border-indigo-200/80 space-y-1">
+            <div className="text-xs font-semibold text-indigo-950">Administrator — Full Access</div>
+            <p className="text-[11px] text-indigo-900/80 leading-relaxed">
+              Create, edit, update status, remove or delete records, upload documents, run database backups, and manage users.
+            </p>
+          </div>
+          <div className="p-3.5 rounded-md bg-slate-50 border border-slate-200 space-y-1">
+            <div className="text-xs font-semibold text-slate-900">Operator — View &amp; Export Only</div>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              View ledgers, search/filter entries, download firm documents, and export final PDF &amp; Excel reports without editing rights.
+            </p>
+          </div>
+        </div>
+
+        {membersError && (
+          <div className="p-3 rounded-md bg-red-50 border border-red-200 text-xs text-red-700">
+            {membersError}
+          </div>
+        )}
+        {membersNotice && (
+          <div className="p-3 rounded-md bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{membersNotice}</span>
+          </div>
+        )}
+
+        <div className="border border-slate-200 rounded-md overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                  <th className="py-2.5 px-3.5">Name &amp; Email ID</th>
+                  <th className="py-2.5 px-3.5 whitespace-nowrap">Phone No</th>
+                  <th className="py-2.5 px-3.5">Address</th>
+                  <th className="py-2.5 px-3.5">Role</th>
+                  <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {membersLoading ? (
+                  <tr>
+                    <td colSpan={5} className="py-6 px-4 text-center text-slate-500">
+                      Loading workspace users...
+                    </td>
+                  </tr>
+                ) : members.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-6 px-4 text-center text-slate-500">
+                      No additional workspace users configured yet.
+                    </td>
+                  </tr>
+                ) : (
+                  members.map((member) => {
+                    const isSelf = member.id === user.uid;
+                    const canEdit = !(member.isPrimaryOwner && !IS_MARIADB_MODE);
+                    const canDelete = !member.isPrimaryOwner && !isSelf;
+
+                    return (
+                      <tr key={member.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-3.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-slate-900">
+                              {member.name || 'Workspace User'}
+                            </span>
+                            {member.isPrimaryOwner && (
+                              <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                Primary Owner
+                              </span>
+                            )}
+                            {isSelf && (
+                              <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                                You
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                            {member.email}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3.5 font-mono text-slate-700 whitespace-nowrap">
+                          {member.phone || '—'}
+                        </td>
+                        <td className="py-3 px-3.5 text-slate-600 max-w-[220px] truncate" title={member.address || ''}>
+                          {member.address || '—'}
+                        </td>
+                        <td className="py-3 px-3.5 whitespace-nowrap">
+                          <span
+                            className={`inline-block rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                              member.role === 'Administrator'
+                                ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {member.role}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                          {canEdit || canDelete ? (
+                            <div className="inline-flex items-center gap-1">
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditUserModal(member)}
+                                  className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                                  title="Edit user details and role"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget(member)}
+                                  className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                                  title="Remove user access"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">Owner</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Add / Edit Workspace User Modal */}
+      <Modal
+        open={userModalOpen}
+        onClose={() => !userSaving && setUserModalOpen(false)}
+        title={editingMember ? 'Edit Workspace User' : 'Add Workspace User'}
+        subtitle="Configure user profile, @shiventerprise.org email ID, and access role."
+      >
+        <form onSubmit={handleSaveMember} className="space-y-4">
+          {userFormError && (
+            <div className="p-3 rounded-md bg-red-50 border border-red-200 text-xs text-red-700 leading-relaxed">
+              {userFormError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="member-name"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Full Name *
+              </label>
+              <input
+                id="member-name"
+                type="text"
+                required
+                maxLength={BLUEPRINT_LIMITS.WorkspaceMember.name.maxLength}
+                placeholder="e.g. Rahul Sharma"
+                value={userForm.name}
+                onChange={(e) => setUserForm((f) => ({ ...f, name: e.target.value }))}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="member-email"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Email ID (Username) *
+              </label>
+              <input
+                id="member-email"
+                type="email"
+                required
+                disabled={Boolean(editingMember)}
+                maxLength={BLUEPRINT_LIMITS.WorkspaceMember.email.maxLength}
+                placeholder="operator@shiventerprise.org"
+                value={userForm.email}
+                onChange={(e) => setUserForm((f) => ({ ...f, email: e.target.value }))}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md disabled:bg-slate-100 disabled:text-slate-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="member-phone"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Phone No
+              </label>
+              <input
+                id="member-phone"
+                type="tel"
+                maxLength={BLUEPRINT_LIMITS.WorkspaceMember.phone.maxLength}
+                placeholder="e.g. 9864602637"
+                value={userForm.phone}
+                onChange={(e) => setUserForm((f) => ({ ...f, phone: e.target.value }))}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="member-role"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Role &amp; Privileges *
+              </label>
+              <select
+                id="member-role"
+                value={userForm.role}
+                disabled={Boolean(
+                  editingMember && (editingMember.isPrimaryOwner || editingMember.id === user.uid),
+                )}
+                onChange={(e) =>
+                  setUserForm((f) => ({ ...f, role: e.target.value as UserRole }))
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100 disabled:text-slate-500"
+              >
+                <option value="Operator">Operator (View Data &amp; Export Reports Only)</option>
+                <option value="Administrator">Administrator (Full Access: Edit / Delete)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="member-address"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Address
+            </label>
+            <input
+              id="member-address"
+              type="text"
+              maxLength={BLUEPRINT_LIMITS.WorkspaceMember.address.maxLength}
+              placeholder="e.g. Barthakur Mill Road, Ulubari, Guwahati - 781007"
+              value={userForm.address}
+              onChange={(e) => setUserForm((f) => ({ ...f, address: e.target.value }))}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          {!editingMember ? (
+            <div>
+              <label
+                htmlFor="member-password"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Initial Password * (min 8 chars)
+              </label>
+              <input
+                id="member-password"
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                placeholder="Minimum 8 characters"
+                value={userForm.password}
+                onChange={(e) => setUserForm((f) => ({ ...f, password: e.target.value }))}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
+          ) : IS_MARIADB_MODE ? (
+            <div>
+              <label
+                htmlFor="member-reset-password"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                Reset Password (optional, min 8 chars)
+              </label>
+              <input
+                id="member-reset-password"
+                type="password"
+                minLength={8}
+                autoComplete="new-password"
+                placeholder="Leave blank to keep existing password"
+                value={userForm.password}
+                onChange={(e) => setUserForm((f) => ({ ...f, password: e.target.value }))}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
+          ) : (
+            <div className="p-2.5 rounded-md bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+              In Firebase mode, users can update or reset their own password via Forgot Password on the sign-in page.
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
+            <button
+              type="button"
+              disabled={userSaving}
+              onClick={() => setUserModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={userSaving}
+              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+            >
+              {userSaving ? 'Saving...' : editingMember ? 'Save Changes' : 'Add User'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Remove Workspace User Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => !deletingMember && setDeleteTarget(null)}
+        title="Remove Workspace User"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Are you sure you want to remove{' '}
+            <span className="font-semibold text-slate-900">
+              {deleteTarget?.name || deleteTarget?.email}
+            </span>{' '}
+            (<span className="font-mono text-slate-700">{deleteTarget?.email}</span>) from this
+            workspace? They will no longer be able to access or export ERP records.
+          </p>
+          <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
+            <button
+              type="button"
+              disabled={deletingMember}
+              onClick={() => setDeleteTarget(null)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deletingMember}
+              onClick={() => void handleConfirmDeleteMember()}
+              className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+            >
+              {deletingMember ? 'Removing...' : 'Remove User'}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

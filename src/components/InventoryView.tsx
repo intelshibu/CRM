@@ -18,6 +18,7 @@ interface InventoryViewProps {
   workspace: WorkspaceProfile | null;
   inventoryItems: InventoryItem[];
   workOrders: WorkOrder[];
+  readOnly?: boolean;
 }
 
 export function InventoryView({
@@ -25,6 +26,7 @@ export function InventoryView({
   workspace,
   inventoryItems,
   workOrders,
+  readOnly = false,
 }: InventoryViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
@@ -245,14 +247,16 @@ export function InventoryView({
             <FileDown className="w-3.5 h-3.5" />
             <span>Export PDF</span>
           </button>
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Material</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Material</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -270,13 +274,13 @@ export function InventoryView({
                 <th className="py-3 px-4 text-right whitespace-nowrap">Unit Cost</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Stock Value</th>
                 <th className="py-3 px-4 whitespace-nowrap">Condition</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 px-4 text-center text-slate-500">
+                  <td colSpan={readOnly ? 8 : 9} className="py-12 px-4 text-center text-slate-500">
                     No inventory items found.
                   </td>
                 </tr>
@@ -319,50 +323,52 @@ export function InventoryView({
                           {isOut ? 'Out of Stock' : isLow ? 'Low Stock' : 'Nominal'}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAdjustItem(item);
-                              setAdjustMode('in');
-                              setAdjustDelta('');
-                            }}
-                            className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded cursor-pointer"
-                            title="Stock In"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAdjustItem(item);
-                              setAdjustMode('out');
-                              setAdjustDelta('');
-                            }}
-                            className="p-1.5 text-amber-700 hover:bg-amber-50 rounded cursor-pointer"
-                            title="Stock Out"
-                          >
-                            <Minus className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEdit(item)}
-                            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
-                            title="Edit item"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteInventoryItem(item.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
-                            title="Delete item"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
+                      {!readOnly && (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdjustItem(item);
+                                setAdjustMode('in');
+                                setAdjustDelta('');
+                              }}
+                              className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded cursor-pointer"
+                              title="Stock In"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdjustItem(item);
+                                setAdjustMode('out');
+                                setAdjustDelta('');
+                              }}
+                              className="p-1.5 text-amber-700 hover:bg-amber-50 rounded cursor-pointer"
+                              title="Stock Out"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEdit(item)}
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                              title="Edit item"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteInventoryItem(item.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                              title="Delete item"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })

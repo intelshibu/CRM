@@ -30,6 +30,7 @@ interface VendorLedgerViewProps {
   vendorSummaries: VendorBalanceSummary[];
   vendorTransactions: VendorTransaction[];
   workOrders: WorkOrder[];
+  readOnly?: boolean;
 }
 
 export function VendorLedgerView({
@@ -39,6 +40,7 @@ export function VendorLedgerView({
   vendorSummaries,
   vendorTransactions,
   workOrders,
+  readOnly = false,
 }: VendorLedgerViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [selectedVendorId, setSelectedVendorId] = useState<string>('ALL');
@@ -462,32 +464,36 @@ export function VendorLedgerView({
             <FileDown className="w-3.5 h-3.5" />
             <span>{selectedVendorObj ? 'Export Vendor PDF' : 'Export All Vendors PDF'}</span>
           </button>
-          <button
-            type="button"
-            onClick={openNewVendor}
-            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Vendor</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => openNewTx('Purchase')}
-            disabled={vendors.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Purchase Entry</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => openNewTx('Payment')}
-            disabled={vendors.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Record Payment</span>
-          </button>
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                onClick={openNewVendor}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Vendor</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openNewTx('Purchase')}
+                disabled={vendors.length === 0}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Purchase Entry</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openNewTx('Payment')}
+                disabled={vendors.length === 0}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Record Payment</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -517,7 +523,9 @@ export function VendorLedgerView({
               {filteredSummaries.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-10 px-4 text-center text-slate-500">
-                    No vendors added yet. Click &ldquo;Add Vendor&rdquo; to create a supplier account.
+                    {readOnly
+                      ? 'No vendors added yet.'
+                      : 'No vendors added yet. Click “Add Vendor” to create a supplier account.'}
                   </td>
                 </tr>
               ) : (
@@ -568,21 +576,25 @@ export function VendorLedgerView({
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openNewTx('Purchase', s.vendor.id)}
-                          className="px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded cursor-pointer"
-                        >
-                          + Purchase
-                        </button>
-                        {s.remainingBalance > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => openNewTx('Payment', s.vendor.id)}
-                            className="px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
-                          >
-                            + Pay
-                          </button>
+                        {!readOnly && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openNewTx('Purchase', s.vendor.id)}
+                              className="px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded cursor-pointer"
+                            >
+                              + Purchase
+                            </button>
+                            {s.remainingBalance > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => openNewTx('Payment', s.vendor.id)}
+                                className="px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
+                              >
+                                + Pay
+                              </button>
+                            )}
+                          </>
                         )}
                         <button
                           type="button"
@@ -592,22 +604,26 @@ export function VendorLedgerView({
                         >
                           <FileDown className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => openEditVendor(s.vendor)}
-                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
-                          title="Edit vendor"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteVendor(s.vendor.id)}
-                          className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
-                          title="Delete vendor"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {!readOnly && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditVendor(s.vendor)}
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                              title="Edit vendor"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteVendor(s.vendor.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                              title="Delete vendor"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -688,13 +704,13 @@ export function VendorLedgerView({
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">GST 18%</th>
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">Total Amount (+)</th>
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">Payment (−)</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">Action</th>
+                {!readOnly && <th className="py-2.5 px-3 text-right whitespace-nowrap">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {filteredTransactions.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 px-4 text-center text-sm text-slate-500">
+                  <td colSpan={readOnly ? 7 : 8} className="py-10 px-4 text-center text-sm text-slate-500">
                     No purchase or payment entries recorded for this selection.
                   </td>
                 </tr>
@@ -738,26 +754,28 @@ export function VendorLedgerView({
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-700 font-semibold whitespace-nowrap align-top">
                       {tx.txType === 'Payment' ? formatCurrency(tx.amount, currency) : '—'}
                     </td>
-                    <td className="py-2.5 px-3 text-right whitespace-nowrap align-top">
-                      <div className="inline-flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditTx(tx)}
-                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
-                          title="Edit entry"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteVendorTransaction(tx.id)}
-                          className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
-                          title="Delete entry"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
+                    {!readOnly && (
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap align-top">
+                        <div className="inline-flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditTx(tx)}
+                            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                            title="Edit entry"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteVendorTransaction(tx.id)}
+                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                            title="Delete entry"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -780,7 +798,7 @@ export function VendorLedgerView({
                   <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
                     {formatCurrency(txTotals.totalPaid, currency)}
                   </td>
-                  <td className="py-2.5 px-3" />
+                  {!readOnly && <td className="py-2.5 px-3" />}
                 </tr>
               </tfoot>
             )}

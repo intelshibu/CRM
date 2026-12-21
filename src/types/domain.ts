@@ -6,10 +6,24 @@ export type EarnestMoneyStatus = 'Held' | 'Partially Withdrawn' | 'Withdrawn' | 
 export type SecurityDepositStatus = 'Held' | 'Released' | 'Forfeited';
 export type CircleName = '' | 'GEC-I' | 'GEC-II';
 export type PaymentMode = 'Bank Transfer' | 'UPI' | 'Cash' | 'Cheque';
+export type ProjectExpensePaymentMode = PaymentMode | 'None';
 export type LoanPaymentMode = PaymentMode;
 export type LoanStatus = 'Pending' | 'Partially Paid' | 'Paid';
 export type ProjectExpenseStatus = 'Paid' | 'Unpaid';
 export type VendorTxType = 'Purchase' | 'Payment';
+export type UserRole = 'Administrator' | 'Operator';
+
+export interface WorkspaceMember {
+  id: string;
+  workspaceOwnerId: string;
+  name: string;
+  address: string;
+  phone: string;
+  email: string;
+  role: UserRole;
+  isPrimaryOwner?: boolean;
+  totpEnabled?: boolean;
+}
 
 export interface WorkspaceProfile {
   id: string;
@@ -185,7 +199,7 @@ export interface ProjectExpense {
   title: string;
   paidTo: string;
   amount: number;
-  paymentMode: PaymentMode;
+  paymentMode: ProjectExpensePaymentMode;
   status: ProjectExpenseStatus;
   voucherNo: string;
   remarks: string;

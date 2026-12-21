@@ -21,12 +21,14 @@ interface WorkOrdersViewProps {
   uid: string;
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
+  readOnly?: boolean;
 }
 
 export function WorkOrdersView({
   uid,
   workspace,
   workOrders,
+  readOnly = false,
 }: WorkOrdersViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
@@ -199,14 +201,16 @@ export function WorkOrdersView({
             <FileDown className="w-3.5 h-3.5" />
             <span>Export PDF</span>
           </button>
-          <button
-            type="button"
-            onClick={openNewWo}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Work Order</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={openNewWo}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Work Order</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -221,14 +225,16 @@ export function WorkOrdersView({
                 <th className="py-3 px-4">Project & Client</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Contract Value</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filteredWos.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 px-4 text-center text-slate-500">
-                    No work orders match the current view. Click &ldquo;New Work Order&rdquo; to create one.
+                  <td colSpan={readOnly ? 5 : 6} className="py-12 px-4 text-center text-slate-500">
+                    {readOnly
+                      ? 'No work orders match the current view.'
+                      : 'No work orders match the current view. Click “New Work Order” to create one.'}
                   </td>
                 </tr>
               ) : (
@@ -275,28 +281,30 @@ export function WorkOrdersView({
                           {wo.status}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          {!isTerminal && (
+                      {!readOnly && (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {!isTerminal && (
+                              <button
+                                type="button"
+                                onClick={() => openEditWo(wo)}
+                                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                                title="Edit Work Order"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => openEditWo(wo)}
-                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
-                              title="Edit Work Order"
+                              onClick={() => deleteWorkOrder(wo.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                              title="Delete Work Order"
                             >
-                              <Pencil className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => deleteWorkOrder(wo.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                            title="Delete Work Order"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })

@@ -33,6 +33,7 @@ import type {
   InvoiceItem,
   LoanRepaymentEntry,
   PaymentMode,
+  ProjectExpensePaymentMode,
   SecurityDepositStatus,
   VendorTxType,
 } from '../src/types/domain.ts';
@@ -103,6 +104,13 @@ function promptSecret(question: string): Promise<string> {
 
 function coerceMode(val: unknown): PaymentMode {
   if (val === 'Bank Transfer' || val === 'UPI' || val === 'Cash' || val === 'Cheque') {
+    return val;
+  }
+  return 'Bank Transfer';
+}
+
+function coerceProjectExpenseMode(val: unknown): ProjectExpensePaymentMode {
+  if (val === 'Bank Transfer' || val === 'UPI' || val === 'Cash' || val === 'Cheque' || val === 'None') {
     return val;
   }
   return 'Bank Transfer';
@@ -329,6 +337,26 @@ async function main() {
       [
         'totp_pending_secret',
         "ALTER TABLE users ADD COLUMN totp_pending_secret VARCHAR(128) NOT NULL DEFAULT '' AFTER totp_secret",
+      ],
+      [
+        'workspace_owner_id',
+        "ALTER TABLE users ADD COLUMN workspace_owner_id VARCHAR(128) NOT NULL DEFAULT '' AFTER id",
+      ],
+      [
+        'full_name',
+        "ALTER TABLE users ADD COLUMN full_name VARCHAR(120) NOT NULL DEFAULT '' AFTER password_hash",
+      ],
+      [
+        'address',
+        "ALTER TABLE users ADD COLUMN address VARCHAR(240) NOT NULL DEFAULT '' AFTER full_name",
+      ],
+      [
+        'phone',
+        "ALTER TABLE users ADD COLUMN phone VARCHAR(32) NOT NULL DEFAULT '' AFTER address",
+      ],
+      [
+        'role',
+        "ALTER TABLE users ADD COLUMN role VARCHAR(24) NOT NULL DEFAULT 'Administrator' AFTER phone",
       ],
     ];
     for (const [colName, ddl] of userTotpChecks) {
@@ -676,7 +704,7 @@ async function main() {
           String(d.title ?? ''),
           String(d.paidTo ?? ''),
           Number(d.amount ?? 0),
-          coerceMode(d.paymentMode),
+          coerceProjectExpenseMode(d.paymentMode),
           d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
           String(d.voucherNo ?? ''),
           String(d.remarks ?? ''),

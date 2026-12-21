@@ -1,10 +1,15 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 
+export type AuthUserRole = 'Administrator' | 'Operator';
+
 export interface AuthUserPayload {
   uid: string;
   email: string;
   emailVerified: boolean;
+  workspaceOwnerId: string;
+  role: AuthUserRole;
+  fullName: string;
 }
 
 export interface AuthedRequest extends Request {
@@ -52,6 +57,9 @@ export function signAuthToken(user: AuthUserPayload): string {
     uid: user.uid,
     email: user.email,
     emailVerified: Boolean(user.emailVerified),
+    workspaceOwnerId: user.workspaceOwnerId || user.uid,
+    role: user.role === 'Operator' ? 'Operator' : 'Administrator',
+    fullName: user.fullName || '',
     purpose: 'session',
     exp: Date.now() + TOKEN_TTL_MS,
   };
@@ -67,6 +75,9 @@ function verifySignedPayload(token: string): {
   uid: string;
   email: string;
   emailVerified: boolean;
+  workspaceOwnerId: string;
+  role: AuthUserRole;
+  fullName: string;
   purpose: string;
 } | null {
   const parts = token.split('.');
@@ -88,6 +99,9 @@ function verifySignedPayload(token: string): {
       uid?: unknown;
       email?: unknown;
       emailVerified?: unknown;
+      workspaceOwnerId?: unknown;
+      role?: unknown;
+      fullName?: unknown;
       purpose?: unknown;
       exp?: unknown;
     };
@@ -99,6 +113,12 @@ function verifySignedPayload(token: string): {
       uid: raw.uid,
       email: raw.email,
       emailVerified: Boolean(raw.emailVerified),
+      workspaceOwnerId:
+        typeof raw.workspaceOwnerId === 'string' && raw.workspaceOwnerId
+          ? raw.workspaceOwnerId
+          : raw.uid,
+      role: raw.role === 'Operator' ? 'Operator' : 'Administrator',
+      fullName: typeof raw.fullName === 'string' ? raw.fullName : '',
       purpose: typeof raw.purpose === 'string' ? raw.purpose : 'session',
     };
   } catch {
@@ -113,6 +133,9 @@ export function verifyAuthToken(token: string): AuthUserPayload | null {
     uid: payload.uid,
     email: payload.email,
     emailVerified: payload.emailVerified,
+    workspaceOwnerId: payload.workspaceOwnerId,
+    role: payload.role,
+    fullName: payload.fullName,
   };
 }
 
@@ -121,6 +144,9 @@ export function sign2faChallengeToken(user: AuthUserPayload): string {
     uid: user.uid,
     email: user.email,
     emailVerified: Boolean(user.emailVerified),
+    workspaceOwnerId: user.workspaceOwnerId || user.uid,
+    role: user.role === 'Operator' ? 'Operator' : 'Administrator',
+    fullName: user.fullName || '',
     purpose: '2fa_challenge',
     exp: Date.now() + CHALLENGE_TTL_MS,
   };
@@ -139,6 +165,9 @@ export function verify2faChallengeToken(token: string): AuthUserPayload | null {
     uid: payload.uid,
     email: payload.email,
     emailVerified: payload.emailVerified,
+    workspaceOwnerId: payload.workspaceOwnerId,
+    role: payload.role,
+    fullName: payload.fullName,
   };
 }
 

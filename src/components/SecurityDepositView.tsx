@@ -50,6 +50,7 @@ interface SecurityDepositViewProps {
   purchaseOrders: PurchaseOrder[];
   securityDeposits: SecurityDeposit[];
   invoices: Invoice[];
+  readOnly?: boolean;
 }
 
 export function SecurityDepositView({
@@ -59,6 +60,7 @@ export function SecurityDepositView({
   purchaseOrders,
   securityDeposits,
   invoices,
+  readOnly = false,
 }: SecurityDepositViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
@@ -597,16 +599,18 @@ export function SecurityDepositView({
                   <span className="font-mono font-bold text-slate-900 tabular-nums">
                     {formatCurrency(entry.securityAmount, currency)}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateSecurityDepositStatus(entry.id, 'Released', entry.remarks)
-                    }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Mark Released</span>
-                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSecurityDepositStatus(entry.id, 'Released', entry.remarks)
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Mark Released</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -690,15 +694,17 @@ export function SecurityDepositView({
             <FileDown className="w-3.5 h-3.5" />
             <span>Export PDF</span>
           </button>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            disabled={workOrders.length === 0 && purchaseOrders.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Record SD Money</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              disabled={workOrders.length === 0 && purchaseOrders.length === 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Record SD Money</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -716,15 +722,17 @@ export function SecurityDepositView({
                 <th className="py-3 px-4 whitespace-nowrap">C.B No & MB Page</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Bill / 10% Security</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 px-4 text-center text-slate-500">
+                  <td colSpan={readOnly ? 8 : 9} className="py-12 px-4 text-center text-slate-500">
                     {workOrders.length === 0 && purchaseOrders.length === 0
-                      ? 'Create a Work Order or P.O. first, then record SD Money.'
+                      ? readOnly
+                        ? 'No SD Money entries recorded yet.'
+                        : 'Create a Work Order or P.O. first, then record SD Money.'
                       : 'No SD Money entries match the current filter.'}
                   </td>
                 </tr>
@@ -811,52 +819,54 @@ export function SecurityDepositView({
                           {entry.status}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          {!isTerminal && (
-                            <>
-                              {IS_MARIADB_MODE && reminder.dueDate && (
+                      {!readOnly && (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {!isTerminal && (
+                              <>
+                                {IS_MARIADB_MODE && reminder.dueDate && (
+                                  <button
+                                    type="button"
+                                    disabled={sendingEmailId === entry.id}
+                                    onClick={() => void handleSendReminderEmail(entry.id)}
+                                    className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 disabled:opacity-50 rounded transition-colors cursor-pointer"
+                                    title="Send Withdrawal Reminder Email"
+                                  >
+                                    <Mail className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  disabled={sendingEmailId === entry.id}
-                                  onClick={() => void handleSendReminderEmail(entry.id)}
-                                  className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 disabled:opacity-50 rounded transition-colors cursor-pointer"
-                                  title="Send Withdrawal Reminder Email"
+                                  onClick={() =>
+                                    updateSecurityDepositStatus(entry.id, 'Released', entry.remarks)
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                                  title="Mark Security Money Released"
                                 >
-                                  <Mail className="w-3.5 h-3.5" />
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Release</span>
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateSecurityDepositStatus(entry.id, 'Released', entry.remarks)
-                                }
-                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
-                                title="Mark Security Money Released"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Release</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openEditModal(entry)}
-                                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
-                                title="Edit SD Money"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => deleteSecurityDeposit(entry.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                            title="Delete SD Money"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(entry)}
+                                  className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                                  title="Edit SD Money"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => deleteSecurityDeposit(entry.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                              title="Delete SD Money"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })

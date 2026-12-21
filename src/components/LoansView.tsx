@@ -43,6 +43,7 @@ interface LoansViewProps {
   workOrders: WorkOrder[];
   loans: Loan[];
   loanExpenses: LoanExpense[];
+  readOnly?: boolean;
 }
 
 interface RepaymentDraft {
@@ -64,7 +65,14 @@ export function getLoanPaymentTypeLabel(loan: Pick<Loan, 'loanAmount' | 'paidAmo
   return 'Unpaid';
 }
 
-export function LoansView({ uid, workspace, workOrders, loans, loanExpenses }: LoansViewProps) {
+export function LoansView({
+  uid,
+  workspace,
+  workOrders,
+  loans,
+  loanExpenses,
+  readOnly = false,
+}: LoansViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -744,14 +752,16 @@ export function LoansView({ uid, workspace, workOrders, loans, loanExpenses }: L
             <FileDown className="w-3.5 h-3.5" />
             <span>Export PDF</span>
           </button>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Record Loan</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Record Loan</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -769,14 +779,16 @@ export function LoansView({ uid, workspace, workOrders, loans, loanExpenses }: L
                 <th className="py-3 px-4 text-right whitespace-nowrap">Total Paid Back</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Balance</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 px-4 text-center text-slate-500">
-                    No loan entries found. Click "Record Loan" to add a borrower and repayment schedule.
+                  <td colSpan={readOnly ? 8 : 9} className="py-12 px-4 text-center text-slate-500">
+                    {readOnly
+                      ? 'No loan entries found.'
+                      : 'No loan entries found. Click "Record Loan" to add a borrower and repayment schedule.'}
                   </td>
                 </tr>
               ) : (
@@ -859,50 +871,52 @@ export function LoansView({ uid, workspace, workOrders, loans, loanExpenses }: L
                             {loan.status}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openCreateExpenseModal(loan.id)}
-                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-50 rounded transition-colors cursor-pointer whitespace-nowrap"
-                              title="Record expense from this Loan Amount"
-                            >
-                              <Receipt className="w-3.5 h-3.5" />
-                              <span>Expense</span>
-                            </button>
-                            {!isPaid && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => openPaymentModal(loan)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer whitespace-nowrap"
-                                >
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>Add Repayment</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openEditModal(loan)}
-                                  className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
-                                  title="Edit loan"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </button>
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => deleteLoan(loan.id)}
-                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                              title="Delete loan"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
+                        {!readOnly && (
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openCreateExpenseModal(loan.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-50 rounded transition-colors cursor-pointer whitespace-nowrap"
+                                title="Record expense from this Loan Amount"
+                              >
+                                <Receipt className="w-3.5 h-3.5" />
+                                <span>Expense</span>
+                              </button>
+                              {!isPaid && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openPaymentModal(loan)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span>Add Repayment</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditModal(loan)}
+                                    className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                                    title="Edit loan"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => deleteLoan(loan.id)}
+                                className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                                title="Delete loan"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                       <tr className="bg-slate-50/60 border-b border-slate-200/80">
-                        <td colSpan={9} className="py-2 px-4 text-xs text-slate-600">
+                        <td colSpan={readOnly ? 8 : 9} className="py-2 px-4 text-xs text-slate-600">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                               <span className="font-semibold text-slate-700 inline-flex items-center gap-1">
@@ -930,13 +944,15 @@ export function LoansView({ uid, workspace, workOrders, loans, loanExpenses }: L
                                   </span>
                                 ))}
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => openCreateExpenseModal(loan.id)}
-                              className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer whitespace-nowrap"
-                            >
-                              + Record Expense
-                            </button>
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                onClick={() => openCreateExpenseModal(loan.id)}
+                                className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer whitespace-nowrap"
+                              >
+                                + Record Expense
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1000,15 +1016,17 @@ export function LoansView({ uid, workspace, workOrders, loans, loanExpenses }: L
               <FileDown className="w-3.5 h-3.5" />
               <span>Export PDF</span>
             </button>
-            <button
-              type="button"
-              onClick={() => openCreateExpenseModal()}
-              disabled={loans.length === 0 || workOrders.length === 0}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Record Loan Expense</span>
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => openCreateExpenseModal()}
+                disabled={loans.length === 0 || workOrders.length === 0}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Record Loan Expense</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1114,16 +1132,20 @@ export function LoansView({ uid, workspace, workOrders, loans, loanExpenses }: L
                   <th className="py-3 px-4">Mode & Details</th>
                   <th className="py-3 px-4 text-right whitespace-nowrap">Amount Spent</th>
                   <th className="py-3 px-4 text-right whitespace-nowrap">Remaining Balance</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                  {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filteredExpenses.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 px-4 text-center text-slate-500">
+                    <td colSpan={readOnly ? 7 : 8} className="py-10 px-4 text-center text-slate-500">
                       {loans.length === 0
-                        ? 'Record a loan above first to start tracking expenses from the Loan Amount.'
-                        : 'No loan expenses recorded yet. Click "Record Loan Expense" to log an expense.'}
+                        ? readOnly
+                          ? 'No loan expenses recorded yet.'
+                          : 'Record a loan above first to start tracking expenses from the Loan Amount.'
+                        : readOnly
+                          ? 'No loan expenses recorded yet.'
+                          : 'No loan expenses recorded yet. Click "Record Loan Expense" to log an expense.'}
                     </td>
                   </tr>
                 ) : (
@@ -1169,26 +1191,28 @@ export function LoansView({ uid, workspace, workOrders, loans, loanExpenses }: L
                         >
                           {formatCurrency(remBalance, currency)}
                         </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openEditExpenseModal(exp)}
-                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
-                              title="Edit loan expense"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => deleteLoanExpense(exp.id)}
-                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                              title="Delete loan expense"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
+                        {!readOnly && (
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditExpenseModal(exp)}
+                                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                                title="Edit loan expense"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteLoanExpense(exp.id)}
+                                className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                                title="Delete loan expense"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     );
                   })

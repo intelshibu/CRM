@@ -138,7 +138,16 @@ function DashboardShell() {
     };
   }, [authReady, user?.uid]);
 
-  const ops = useOperationsData(authReady, user?.uid);
+  const workspaceUid = user?.workspaceOwnerId || user?.uid;
+  const isAdmin = user?.role === 'Administrator';
+
+  useEffect(() => {
+    if (user && !isAdmin && (activeSection === 'database' || activeSection === 'settings')) {
+      setActiveSection('overview');
+    }
+  }, [user, isAdmin, activeSection]);
+
+  const ops = useOperationsData(authReady, workspaceUid);
 
   const vendorSummaries: VendorBalanceSummary[] = useMemo(() => {
     return ops.vendors
@@ -282,7 +291,7 @@ function DashboardShell() {
         </header>
 
         <main className="flex-1 p-6 max-w-[1440px] w-full mx-auto space-y-5">
-          {!IS_MARIADB_MODE && !user.emailVerified && (
+          {!IS_MARIADB_MODE && !user.emailVerified && isAdmin && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 text-xs text-amber-900">
                 <MailCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
@@ -387,7 +396,7 @@ function DashboardShell() {
             )}
           {activeSection === 'overview' && (
             <OverviewView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               loading={ops.loading}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
@@ -403,110 +412,122 @@ function DashboardShell() {
               invoices={ops.invoices}
               gstPayments={ops.gstPayments}
               onNavigate={setActiveSection}
+              readOnly={!isAdmin}
             />
           )}
 
           {activeSection === 'work-orders' && (
             <WorkOrdersView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
+              readOnly={!isAdmin}
             />
           )}
 
           {activeSection === 'invoices' && (
             <InvoicesView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               invoices={ops.invoices}
+              readOnly={!isAdmin}
             />
           )}
 
           {activeSection === 'earnest-money' && (
             <EarnestMoneyView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               earnestMoney={ops.earnestMoney}
+              readOnly={!isAdmin}
             />
           )}
 
           {activeSection === 'security-deposit' && (
             <SecurityDepositView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               purchaseOrders={ops.purchaseOrders}
               securityDeposits={ops.securityDeposits}
               invoices={ops.invoices}
+              readOnly={!isAdmin}
             />
           )}
 
           {activeSection === 'inventory' && (
             <InventoryView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               inventoryItems={ops.inventoryItems}
               workOrders={ops.workOrders}
+              readOnly={!isAdmin}
             />
           )}
 
           {activeSection === 'labour' && (
             <LabourPaymentsView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               labourPayments={ops.labourPayments}
+              readOnly={!isAdmin}
             />
           )}
 
           {activeSection === 'vendors' && (
             <VendorLedgerView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               vendors={ops.vendors}
               vendorSummaries={vendorSummaries}
               vendorTransactions={ops.vendorTransactions}
               workOrders={ops.workOrders}
+              readOnly={!isAdmin}
             />
           )}
 
           {activeSection === 'gst' && (
             <GstView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               invoices={ops.invoices}
               vendorTransactions={ops.vendorTransactions}
               gstPayments={ops.gstPayments}
+              readOnly={!isAdmin}
             />
           )}
 
           {activeSection === 'expenses' && (
             <ProjectExpensesView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               projectExpenses={ops.projectExpenses}
+              readOnly={!isAdmin}
             />
           )}
 
           {activeSection === 'loans' && (
             <LoansView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               loans={ops.loans}
               loanExpenses={ops.loanExpenses}
+              readOnly={!isAdmin}
             />
           )}
 
           {activeSection === 'documents' && (
             <OfficialDocumentsView
-              uid={user.uid}
+              uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               firmDocuments={ops.firmDocuments}
+              readOnly={!isAdmin}
             />
           )}
 
@@ -528,15 +549,13 @@ function DashboardShell() {
             />
           )}
 
-          {activeSection === 'database' && (
-            <DatabaseView uid={user.uid} ops={ops} />
+          {isAdmin && activeSection === 'database' && (
+            <DatabaseView uid={workspaceUid || user.uid} ops={ops} />
           )}
 
-          {activeSection === 'settings' && (
+          {isAdmin && activeSection === 'settings' && (
             <SettingsView
-              uid={user.uid}
-              userEmail={user.email}
-              emailVerified={user.emailVerified}
+              user={user}
               workspace={ops.workspace}
             />
           )}

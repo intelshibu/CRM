@@ -42,6 +42,7 @@ interface OverviewViewProps {
   invoices: Invoice[];
   gstPayments: GstPayment[];
   onNavigate: (section: NavSection) => void;
+  readOnly?: boolean;
 }
 
 export function OverviewView({
@@ -61,6 +62,7 @@ export function OverviewView({
   invoices,
   gstPayments,
   onNavigate,
+  readOnly = false,
 }: OverviewViewProps) {
   const [seeding, setSeeding] = useState(false);
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -245,28 +247,31 @@ export function OverviewView({
           <div className="space-y-1">
             <h2 className="text-base font-semibold text-slate-900">Your Operations Ledger is Empty</h2>
             <p className="text-sm text-slate-600">
-              Start by adding your first Work Order, or load realistic sample construction records to
-              preview financial tracking and PDF exports immediately.
+              {readOnly
+                ? 'No operational records have been logged yet. Once an Administrator adds work orders, invoices, or expenses, you can review statements and export PDF/Excel reports here.'
+                : 'Start by adding your first Work Order, or load realistic sample construction records to preview financial tracking and PDF exports immediately.'}
             </p>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={handleLoadSample}
-              disabled={seeding}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Database className="w-4 h-4" />
-              <span>{seeding ? 'Loading Sample Data...' : 'Load Sample Operations Data'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('work-orders')}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <span>Create Work Order</span>
-            </button>
-          </div>
+          {!readOnly && (
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={handleLoadSample}
+                disabled={seeding}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Database className="w-4 h-4" />
+                <span>{seeding ? 'Loading Sample Data...' : 'Load Sample Operations Data'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('work-orders')}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <span>Create Work Order</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 

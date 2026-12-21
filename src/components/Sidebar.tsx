@@ -78,6 +78,11 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
+  const isAdmin = user.role === 'Administrator';
+  const visibleNavItems = isAdmin
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => item.id !== 'database' && item.id !== 'settings');
+
   const navContent = (
     <div className="flex flex-col h-full bg-slate-900 text-slate-100 w-64 shrink-0">
       <div className="px-4 py-4 border-b border-slate-800 flex items-center justify-between gap-3">
@@ -110,7 +115,7 @@ export function Sidebar({
       </div>
 
       <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto" aria-label="Primary navigation">
-        {NAV_ITEMS.map((item) => {
+        {visibleNavItems.map((item) => {
           const Icon = item.icon;
           const isActive = active === item.id;
           return (
@@ -148,8 +153,13 @@ export function Sidebar({
 
       <div className="p-4 border-t border-slate-800 space-y-3">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-white truncate">Somnath</p>
+          <p className="text-xs font-semibold text-white truncate">
+            {user.fullName || 'Workspace User'}
+          </p>
           <p className="text-xs text-slate-400 truncate">{user.email}</p>
+          <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+            {isAdmin ? 'Administrator · Full Access' : 'Operator · View & Export'}
+          </p>
         </div>
         <button
           type="button"

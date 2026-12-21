@@ -786,7 +786,7 @@
         },
         "paymentMode": {
           "type": "string",
-          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque"]
+          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque", "None"]
         },
         "status": {
           "type": "string",
@@ -1497,6 +1497,75 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Workspace team member with role-based access control (Administrator or Operator).",
+      "type": "object",
+      "properties": {
+        "memberUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceOwnerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "address": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 255
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Administrator", "Operator"]
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "memberUid",
+        "workspaceOwnerId",
+        "name",
+        "address",
+        "phone",
+        "email",
+        "role",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1507,6 +1576,10 @@
     "/userSecurity/{userId}": {
       "schema": { "$ref": "#/entities/UserSecurity" },
       "description": "Per-user Google Authenticator TOTP two-factor authentication settings."
+    },
+    "/workspaceMembers/{memberUid}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Assigned workspace users and their RBAC role (Administrator or Operator)."
     },
     "/workOrders/{workOrderId}": {
       "schema": { "$ref": "#/entities/WorkOrder" },

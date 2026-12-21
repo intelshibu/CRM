@@ -23,6 +23,7 @@ interface EarnestMoneyViewProps {
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   earnestMoney: EarnestMoney[];
+  readOnly?: boolean;
 }
 
 export function EarnestMoneyView({
@@ -30,6 +31,7 @@ export function EarnestMoneyView({
   workspace,
   workOrders,
   earnestMoney,
+  readOnly = false,
 }: EarnestMoneyViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
@@ -254,15 +256,17 @@ export function EarnestMoneyView({
             <FileDown className="w-3.5 h-3.5" />
             <span>Export PDF</span>
           </button>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            disabled={workOrders.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Record EMD</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              disabled={workOrders.length === 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Record EMD</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -280,13 +284,13 @@ export function EarnestMoneyView({
                 <th className="py-3 px-4 text-right whitespace-nowrap">Withdrawn</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Balance Held</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 px-4 text-center text-slate-500">
+                  <td colSpan={readOnly ? 8 : 9} className="py-12 px-4 text-center text-slate-500">
                     No earnest money entries recorded yet.
                   </td>
                 </tr>
@@ -338,28 +342,30 @@ export function EarnestMoneyView({
                           {entry.status}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          {!isTerminal && (
+                      {!readOnly && (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {!isTerminal && (
+                              <button
+                                type="button"
+                                onClick={() => openWithdrawModal(entry)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                              >
+                                <ArrowDownLeft className="w-3.5 h-3.5" />
+                                <span>Withdraw</span>
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => openWithdrawModal(entry)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                              onClick={() => deleteEarnestMoney(entry.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                              title="Delete EMD entry"
                             >
-                              <ArrowDownLeft className="w-3.5 h-3.5" />
-                              <span>Withdraw</span>
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => deleteEarnestMoney(entry.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                            title="Delete EMD entry"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })
