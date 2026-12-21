@@ -83,7 +83,7 @@ export function InventoryView({
       quantity: '0',
       minThreshold: '25',
       unitCost: '0',
-      workOrderNo: workOrders[0]?.workOrderNo ?? '',
+      workOrderNo: '',
       lastUpdatedDate: todayIsoDate(),
     });
     setError(null);
@@ -100,7 +100,7 @@ export function InventoryView({
       quantity: String(item.quantity),
       minThreshold: String(item.minThreshold),
       unitCost: String(item.unitCost),
-      workOrderNo: item.workOrderNo,
+      workOrderNo: item.workOrderNo || 'General Stock',
       lastUpdatedDate: item.lastUpdatedDate,
     });
     setError(null);
@@ -114,6 +114,10 @@ export function InventoryView({
       setError('SKU and Material Name are required.');
       return;
     }
+    if (!form.workOrderNo.trim()) {
+      setError('Client Name is required.');
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -124,7 +128,7 @@ export function InventoryView({
         quantity: Number(form.quantity || 0),
         minThreshold: Number(form.minThreshold || 0),
         unitCost: Number(form.unitCost || 0),
-        workOrderNo: form.workOrderNo,
+        workOrderNo: form.workOrderNo === 'General Stock' ? '' : form.workOrderNo,
         lastUpdatedDate: form.lastUpdatedDate,
       };
       if (editing) {
@@ -470,24 +474,27 @@ export function InventoryView({
             </div>
             <div>
               <label
-                htmlFor="inv-work-order"
+                htmlFor="inv-client-name"
                 className="block text-xs font-medium text-slate-700 mb-1"
               >
-                Work Order No (Project)
+                Client Name *
               </label>
               <select
-                id="inv-work-order"
+                id="inv-client-name"
+                required
                 value={form.workOrderNo}
                 onChange={(e) => setForm({ ...form, workOrderNo: e.target.value })}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                <option value="">General Stock (Unlinked)</option>
+                <option value="">Select Client Name</option>
+                <option value="General Stock">General Stock</option>
                 {workOrders.map((w) => (
                   <option key={w.id} value={w.workOrderNo}>
-                    {w.workOrderNo} — {w.title}
+                    {w.clientName || w.title}
                   </option>
                 ))}
                 {form.workOrderNo &&
+                  form.workOrderNo !== 'General Stock' &&
                   !workOrders.some((w) => w.workOrderNo === form.workOrderNo) && (
                     <option value={form.workOrderNo}>{form.workOrderNo}</option>
                   )}
