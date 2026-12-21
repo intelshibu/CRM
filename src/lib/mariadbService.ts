@@ -24,6 +24,7 @@ import type {
   Loan,
   LoanExpense,
   LoanRepaymentEntry,
+  ProjectBill,
   ProjectExpense,
   PurchaseOrder,
   PurchaseOrderStatus,
@@ -35,7 +36,7 @@ import type {
   WorkOrderStatus,
   WorkspaceProfile,
 } from '../types/domain';
-import type { InvoiceInput, OperationsState } from './firestoreService';
+import type { InvoiceInput, OperationsState, ProjectBillInput } from './firestoreService';
 
 type OperationsSnapshot = Omit<OperationsState, 'loading'>;
 
@@ -71,6 +72,7 @@ export function useMariaOperationsData(
     loanExpenses: [],
     firmDocuments: [],
     invoices: [],
+    projectBills: [],
   });
 
   useEffect(() => {
@@ -92,6 +94,7 @@ export function useMariaOperationsData(
         loanExpenses: [],
         firmDocuments: [],
         invoices: [],
+        projectBills: [],
       });
       return;
     }
@@ -673,6 +676,28 @@ export async function updateInvoiceStatusMaria(id: string, status: InvoiceStatus
 
 export async function deleteInvoiceMaria(id: string): Promise<void> {
   await apiRequest(`/api/invoices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  notifyOperationsRefresh();
+}
+
+export async function createProjectBillMaria(input: ProjectBillInput): Promise<string> {
+  const res = await apiRequest<{ id: string }>('/api/project-bills', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+  return res.id;
+}
+
+export async function updateProjectBillMaria(id: string, input: ProjectBillInput): Promise<void> {
+  await apiRequest(`/api/project-bills/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+}
+
+export async function deleteProjectBillMaria(id: string): Promise<void> {
+  await apiRequest(`/api/project-bills/${encodeURIComponent(id)}`, { method: 'DELETE' });
   notifyOperationsRefresh();
 }
 

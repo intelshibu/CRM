@@ -38,7 +38,8 @@ function totalRecordCount(c: BackupSummaryCounts): number {
     c.projectExpenses +
     c.loans +
     c.firmDocuments +
-    c.invoices
+    c.invoices +
+    (c.projectBills ?? 0)
   );
 }
 
@@ -71,6 +72,7 @@ export function DatabaseView({ uid, ops }: DatabaseViewProps) {
       { label: 'Work Orders', count: ops.workOrders.length },
       { label: 'Purchase Orders', count: ops.purchaseOrders.length },
       { label: 'APDCL Invoices', count: ops.invoices.length },
+      { label: 'Project Bills', count: ops.projectBills.length },
       { label: 'Vendors', count: ops.vendors.length },
       { label: 'Vendor Tx', count: ops.vendorTransactions.length },
       { label: 'Labour Entries', count: ops.labourPayments.length },

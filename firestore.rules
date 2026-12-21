@@ -613,6 +613,70 @@ service cloud.firestore {
       return status in ['Draft', 'Issued', 'Paid', 'Cancelled'];
     }
 
+    function isValidProjectBillItem(entry) {
+      return entry is map
+        && entry.keys().hasAll([
+          'slNo', 'description', 'bookNo', 'pageNo', 'unit', 'qty',
+          'supplyUnitPrice', 'supplyTotalAmount', 'erectionUnitPrice',
+          'erectionTotalAmount', 'totalAmount'
+        ])
+        && entry.keys().hasOnly([
+          'slNo', 'description', 'bookNo', 'pageNo', 'unit', 'qty',
+          'supplyUnitPrice', 'supplyTotalAmount', 'erectionUnitPrice',
+          'erectionTotalAmount', 'totalAmount'
+        ])
+        && entry.slNo is string && entry.slNo.size() >= 1 && entry.slNo.size() <= 16
+        && entry.description is string && entry.description.size() >= 1 && entry.description.size() <= 500
+        && entry.bookNo is string && entry.bookNo.size() <= 64
+        && entry.pageNo is string && entry.pageNo.size() <= 64
+        && entry.unit is string && entry.unit.size() <= 24
+        && isNonNegNumber(entry.qty)
+        && isNonNegNumber(entry.supplyUnitPrice)
+        && isNonNegNumber(entry.supplyTotalAmount)
+        && isNonNegNumber(entry.erectionUnitPrice)
+        && isNonNegNumber(entry.erectionTotalAmount)
+        && isNonNegNumber(entry.totalAmount);
+    }
+
+    function isValidProjectBill(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderId', 'nameOfWork', 'contractorName',
+          'workOrderNo', 'gstNo', 'billNo', 'poNo', 'bookNo', 'pageNo',
+          'items', 'subTotal', 'cgstRate', 'cgstAmount', 'sgstRate',
+          'sgstAmount', 'totalAmount', 'roundedOffTotal', 'amountInWords',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderId', 'nameOfWork', 'contractorName',
+          'workOrderNo', 'gstNo', 'billNo', 'poNo', 'bookNo', 'pageNo',
+          'items', 'subTotal', 'cgstRate', 'cgstAmount', 'sgstRate',
+          'sgstAmount', 'totalAmount', 'roundedOffTotal', 'amountInWords',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && canWriteWorkspace(data.ownerId)
+        && isValidOptionalId(data.workOrderId)
+        && data.nameOfWork is string && data.nameOfWork.size() >= 1 && data.nameOfWork.size() <= 500
+        && data.contractorName is string && data.contractorName.size() >= 1 && data.contractorName.size() <= 300
+        && data.workOrderNo is string && data.workOrderNo.size() <= 160
+        && data.gstNo is string && data.gstNo.size() <= 32
+        && data.billNo is string && data.billNo.size() >= 1 && data.billNo.size() <= 64
+        && data.poNo is string && data.poNo.size() <= 64
+        && data.bookNo is string && data.bookNo.size() <= 64
+        && data.pageNo is string && data.pageNo.size() <= 64
+        && data.items is list
+        && data.items.size() >= 1 && data.items.size() <= 80
+        && isValidProjectBillItem(data.items[0])
+        && isNonNegNumber(data.subTotal)
+        && isNonNegNumber(data.cgstRate) && data.cgstRate <= 100
+        && isNonNegNumber(data.cgstAmount)
+        && isNonNegNumber(data.sgstRate) && data.sgstRate <= 100
+        && isNonNegNumber(data.sgstAmount)
+        && isNonNegNumber(data.totalAmount)
+        && isNonNegNumber(data.roundedOffTotal)
+        && data.amountInWords is string && data.amountInWords.size() <= 300;
+    }
+
     // -------------------------------------------------------------------------
     // Relational Ownership Helpers
     // -------------------------------------------------------------------------
@@ -1069,6 +1133,38 @@ service cloud.firestore {
         && !(existing().status in ['Paid', 'Cancelled'])
         && isValidInvoiceUpdate(incoming(), existing());
       allow delete: if isVerifiedUser() && isValidId(invoiceId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    function isValidProjectBillUpdate(data, ex) {
+      let changed = data.diff(ex).affectedKeys();
+      return data.ownerId == ex.ownerId
+        && !changed.hasAny(['ownerId', 'createdAt'])
+        && data.updatedAt == request.time
+        && changed.hasOnly([
+          'workOrderId', 'nameOfWork', 'contractorName', 'workOrderNo',
+          'gstNo', 'billNo', 'poNo', 'bookNo', 'pageNo', 'items',
+          'subTotal', 'cgstRate', 'cgstAmount', 'sgstRate', 'sgstAmount',
+          'totalAmount', 'roundedOffTotal', 'amountInWords', 'updatedAt'
+        ])
+        && isValidProjectBill(data)
+        && (
+          data.workOrderId == ''
+          || !changed.hasAny(['workOrderId'])
+          || ownsWorkOrder(data.workOrderId)
+        );
+    }
+
+    match /projectBills/{billId} {
+      allow get: if isValidId(billId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
+      allow create: if isVerifiedUser() && isValidId(billId)
+        && isValidProjectBill(incoming())
+        && isValidCreateTimestamps(incoming())
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
+      allow update: if isVerifiedUser() && isValidId(billId)
+        && canWriteWorkspace(existing().ownerId)
+        && isValidProjectBillUpdate(incoming(), existing());
+      allow delete: if isVerifiedUser() && isValidId(billId) && canWriteWorkspace(existing().ownerId);
     }
   }
 }

@@ -22,10 +22,13 @@ import {
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from './totp.ts';
 import {
   BLUEPRINT_LIMITS,
+  DEFAULT_BILL_PROFILE,
   calculateSecurityAmount,
   clampString,
   computeInvoiceLineItem,
   computeInvoiceTotals,
+  computeProjectBillLineItem,
+  computeProjectBillTotals,
   computeVendorPurchaseGst,
   deriveVendorPurchaseBreakdown,
   isValidDateStr,
@@ -58,6 +61,8 @@ import type {
   LoanRepaymentEntry,
   LoanStatus,
   PaymentMode,
+  ProjectBill,
+  ProjectBillItem,
   ProjectExpense,
   ProjectExpensePaymentMode,
   ProjectExpenseStatus,
@@ -398,6 +403,143 @@ function buildSanitizedInvoiceFields(input: Record<string, unknown>) {
   };
 }
 
+function buildSanitizedProjectBillFields(input: Record<string, unknown>) {
+  const nameOfWork = clampString(
+    String(input.nameOfWork ?? ''),
+    BLUEPRINT_LIMITS.ProjectBill.nameOfWork.maxLength,
+  );
+  if (!nameOfWork) throw Object.assign(new Error('Name of Work is required.'), { status: 400 });
+
+  const billNo = clampString(
+    String(input.billNo ?? ''),
+    BLUEPRINT_LIMITS.ProjectBill.billNo.maxLength,
+  );
+  if (!billNo) throw Object.assign(new Error('Bill No is required.'), { status: 400 });
+
+  const rawItems = Array.isArray(input.items) ? input.items : [];
+  const sanitizedItems = rawItems
+    .slice(0, BLUEPRINT_LIMITS.ProjectBill.maxItems)
+    .map((raw, idx) => {
+      const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+      const rawSl = String(r.slNo ?? '').trim();
+      return computeProjectBillLineItem({
+        slNo: rawSl || String(idx + 1),
+        description: String(r.description ?? ''),
+        bookNo: String(r.bookNo ?? ''),
+        pageNo: String(r.pageNo ?? ''),
+        unit: String(r.unit ?? ''),
+        qty: typeof r.qty === 'number' || typeof r.qty === 'string' ? r.qty : 0,
+        supplyUnitPrice:
+          typeof r.supplyUnitPrice === 'number' || typeof r.supplyUnitPrice === 'string'
+            ? r.supplyUnitPrice
+            : 0,
+        erectionUnitPrice:
+          typeof r.erectionUnitPrice === 'number' || typeof r.erectionUnitPrice === 'string'
+            ? r.erectionUnitPrice
+            : 0,
+      });
+    })
+    .filter((item) => item.description.length > 0);
+
+  if (sanitizedItems.length === 0) {
+    throw Object.assign(
+      new Error('At least one line item with Description of Work is required.'),
+      { status: 400 },
+    );
+  }
+
+  const cgstRateRaw =
+    input.cgstRate !== undefined && input.cgstRate !== ''
+      ? (typeof input.cgstRate === 'number' || typeof input.cgstRate === 'string'
+          ? input.cgstRate
+          : DEFAULT_BILL_PROFILE.defaultCgstRate)
+      : DEFAULT_BILL_PROFILE.defaultCgstRate;
+  const sgstRateRaw =
+    input.sgstRate !== undefined && input.sgstRate !== ''
+      ? (typeof input.sgstRate === 'number' || typeof input.sgstRate === 'string'
+          ? input.sgstRate
+          : DEFAULT_BILL_PROFILE.defaultSgstRate)
+      : DEFAULT_BILL_PROFILE.defaultSgstRate;
+
+  const totals = computeProjectBillTotals(sanitizedItems, cgstRateRaw, sgstRateRaw);
+  const autoWords = numberToIndianRupeesWords(totals.roundedOffTotal);
+  const rawWords = String(input.amountInWords ?? '');
+  const amountInWords = clampString(
+    rawWords.trim().length > 0 ? rawWords : autoWords,
+    BLUEPRINT_LIMITS.ProjectBill.amountInWords.maxLength,
+  );
+
+  const workOrderId = clampString(String(input.workOrderId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const contractorName =
+    clampString(
+      String(input.contractorName ?? DEFAULT_BILL_PROFILE.contractorName),
+      BLUEPRINT_LIMITS.ProjectBill.contractorName.maxLength,
+    ) || DEFAULT_BILL_PROFILE.contractorName;
+  const gstNo =
+    clampString(
+      String(input.gstNo ?? DEFAULT_BILL_PROFILE.gstNo).toUpperCase(),
+      BLUEPRINT_LIMITS.ProjectBill.gstNo.maxLength,
+    ) || DEFAULT_BILL_PROFILE.gstNo;
+
+  return {
+    workOrderId,
+    nameOfWork,
+    contractorName,
+    workOrderNo: clampString(
+      String(input.workOrderNo ?? ''),
+      BLUEPRINT_LIMITS.ProjectBill.workOrderNo.maxLength,
+    ),
+    gstNo,
+    billNo,
+    poNo: clampString(String(input.poNo ?? ''), BLUEPRINT_LIMITS.ProjectBill.poNo.maxLength),
+    bookNo: clampString(String(input.bookNo ?? ''), BLUEPRINT_LIMITS.ProjectBill.bookNo.maxLength),
+    pageNo: clampString(String(input.pageNo ?? ''), BLUEPRINT_LIMITS.ProjectBill.pageNo.maxLength),
+    items: sanitizedItems,
+    subTotal: totals.subTotal,
+    cgstRate: totals.cgstRate,
+    cgstAmount: totals.cgstAmount,
+    sgstRate: totals.sgstRate,
+    sgstAmount: totals.sgstAmount,
+    totalAmount: totals.totalAmount,
+    roundedOffTotal: totals.roundedOffTotal,
+    amountInWords,
+  };
+}
+
+let projectBillsTableEnsured = false;
+
+export async function ensureProjectBillsTable(pool: Pool): Promise<void> {
+  if (projectBillsTableEnsured) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS project_bills (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+      name_of_work VARCHAR(500) NOT NULL,
+      contractor_name VARCHAR(300) NOT NULL,
+      work_order_no VARCHAR(160) NOT NULL DEFAULT '',
+      gst_no VARCHAR(32) NOT NULL DEFAULT '',
+      bill_no VARCHAR(64) NOT NULL,
+      po_no VARCHAR(64) NOT NULL DEFAULT '',
+      book_no VARCHAR(64) NOT NULL DEFAULT '',
+      page_no VARCHAR(64) NOT NULL DEFAULT '',
+      items LONGTEXT NOT NULL,
+      sub_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      cgst_rate DECIMAL(6,2) NOT NULL DEFAULT 9.00,
+      cgst_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      sgst_rate DECIMAL(6,2) NOT NULL DEFAULT 9.00,
+      sgst_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      total_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      rounded_off_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      amount_in_words VARCHAR(300) NOT NULL DEFAULT '',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_project_bills_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  projectBillsTableEnsured = true;
+}
+
 let resetTableEnsured = false;
 
 async function ensurePasswordResetTable(pool: Pool): Promise<void> {
@@ -566,6 +708,7 @@ export function createApiRouter(): Router {
           INDEX idx_loan_expenses_loan (loan_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
+      await ensureProjectBillsTable(pool);
       await ensureUserTotpColumns(pool);
     } catch (err) {
       console.warn('[MariaDB schema check] startup check skipped:', err);
@@ -1466,6 +1609,8 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       const uid = req.authUser!.workspaceOwnerId;
 
+      await ensureProjectBillsTable(pool);
+
       const [
         [wsRows],
         [woRows],
@@ -1482,6 +1627,7 @@ export function createApiRouter(): Router {
         [loanExpRows],
         [docRows],
         [invoiceRows],
+        [billRows],
       ] = await Promise.all([
         pool.query<RowDataPacket[]>('SELECT * FROM workspaces WHERE owner_id = ? LIMIT 1', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM work_orders WHERE owner_id = ?', [uid]),
@@ -1498,6 +1644,7 @@ export function createApiRouter(): Router {
         pool.query<RowDataPacket[]>('SELECT * FROM loan_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM firm_documents WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM invoices WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM project_bills WHERE owner_id = ?', [uid]),
       ]);
 
       const workspace: WorkspaceProfile | null = wsRows[0]
@@ -1797,6 +1944,46 @@ export function createApiRouter(): Router {
         };
       });
 
+      const projectBills: ProjectBill[] = billRows.map((d) => {
+        const items: ProjectBillItem[] = parseJsonArray<Record<string, unknown>>(d.items).map(
+          (it, idx) => ({
+            slNo: String(it.slNo ?? idx + 1),
+            description: String(it.description ?? ''),
+            bookNo: String(it.bookNo ?? ''),
+            pageNo: String(it.pageNo ?? ''),
+            unit: String(it.unit ?? ''),
+            qty: Number(it.qty ?? 0),
+            supplyUnitPrice: Number(it.supplyUnitPrice ?? 0),
+            supplyTotalAmount: Number(it.supplyTotalAmount ?? 0),
+            erectionUnitPrice: Number(it.erectionUnitPrice ?? 0),
+            erectionTotalAmount: Number(it.erectionTotalAmount ?? 0),
+            totalAmount: Number(it.totalAmount ?? 0),
+          }),
+        );
+        return {
+          id: String(d.id),
+          ownerId: String(d.owner_id),
+          workOrderId: String(d.work_order_id ?? ''),
+          nameOfWork: String(d.name_of_work ?? ''),
+          contractorName: String(d.contractor_name ?? DEFAULT_BILL_PROFILE.contractorName),
+          workOrderNo: String(d.work_order_no ?? ''),
+          gstNo: String(d.gst_no ?? DEFAULT_BILL_PROFILE.gstNo),
+          billNo: String(d.bill_no ?? ''),
+          poNo: String(d.po_no ?? ''),
+          bookNo: String(d.book_no ?? ''),
+          pageNo: String(d.page_no ?? ''),
+          items,
+          subTotal: Number(d.sub_total ?? 0),
+          cgstRate: Number(d.cgst_rate ?? DEFAULT_BILL_PROFILE.defaultCgstRate),
+          cgstAmount: Number(d.cgst_amount ?? 0),
+          sgstRate: Number(d.sgst_rate ?? DEFAULT_BILL_PROFILE.defaultSgstRate),
+          sgstAmount: Number(d.sgst_amount ?? 0),
+          totalAmount: Number(d.total_amount ?? 0),
+          roundedOffTotal: Number(d.rounded_off_total ?? 0),
+          amountInWords: String(d.amount_in_words ?? ''),
+        };
+      });
+
       res.json({
         workspace,
         workOrders,
@@ -1813,6 +2000,7 @@ export function createApiRouter(): Router {
         loanExpenses,
         firmDocuments,
         invoices,
+        projectBills,
       });
     }),
   );
@@ -3436,6 +3624,109 @@ export function createApiRouter(): Router {
     '/invoices/:id',
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM invoices WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.workspaceOwnerId,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Project Bills (Landscape Supply & Erection Bill)
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/project-bills',
+    asyncHandler(async (req, res) => {
+      await ensureProjectBillsTable(pool);
+      const uid = req.authUser!.workspaceOwnerId;
+      const fields = buildSanitizedProjectBillFields((req.body ?? {}) as Record<string, unknown>);
+      const id = makeId('bill');
+
+      await pool.query(
+        `INSERT INTO project_bills
+         (id, owner_id, work_order_id, name_of_work, contractor_name, work_order_no, gst_no, bill_no, po_no, book_no, page_no, items, sub_total, cgst_rate, cgst_amount, sgst_rate, sgst_amount, total_amount, rounded_off_total, amount_in_words)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          fields.workOrderId,
+          fields.nameOfWork,
+          fields.contractorName,
+          fields.workOrderNo,
+          fields.gstNo,
+          fields.billNo,
+          fields.poNo,
+          fields.bookNo,
+          fields.pageNo,
+          JSON.stringify(fields.items),
+          fields.subTotal,
+          fields.cgstRate,
+          fields.cgstAmount,
+          fields.sgstRate,
+          fields.sgstAmount,
+          fields.totalAmount,
+          fields.roundedOffTotal,
+          fields.amountInWords,
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/project-bills/:id',
+    asyncHandler(async (req, res) => {
+      await ensureProjectBillsTable(pool);
+      const uid = req.authUser!.workspaceOwnerId;
+      const [existing] = await pool.query<RowDataPacket[]>(
+        'SELECT id FROM project_bills WHERE id = ? AND owner_id = ? LIMIT 1',
+        [req.params.id, uid],
+      );
+      if (!existing[0]) {
+        res.status(404).json({ error: 'Project bill not found.' });
+        return;
+      }
+
+      const fields = buildSanitizedProjectBillFields((req.body ?? {}) as Record<string, unknown>);
+      await pool.query(
+        `UPDATE project_bills SET
+           work_order_id = ?, name_of_work = ?, contractor_name = ?, work_order_no = ?,
+           gst_no = ?, bill_no = ?, po_no = ?, book_no = ?, page_no = ?, items = ?,
+           sub_total = ?, cgst_rate = ?, cgst_amount = ?, sgst_rate = ?, sgst_amount = ?,
+           total_amount = ?, rounded_off_total = ?, amount_in_words = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          fields.workOrderId,
+          fields.nameOfWork,
+          fields.contractorName,
+          fields.workOrderNo,
+          fields.gstNo,
+          fields.billNo,
+          fields.poNo,
+          fields.bookNo,
+          fields.pageNo,
+          JSON.stringify(fields.items),
+          fields.subTotal,
+          fields.cgstRate,
+          fields.cgstAmount,
+          fields.sgstRate,
+          fields.sgstAmount,
+          fields.totalAmount,
+          fields.roundedOffTotal,
+          fields.amountInWords,
+          req.params.id,
+          uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/project-bills/:id',
+    asyncHandler(async (req, res) => {
+      await ensureProjectBillsTable(pool);
+      await pool.query('DELETE FROM project_bills WHERE id = ? AND owner_id = ?', [
         req.params.id,
         req.authUser!.workspaceOwnerId,
       ]);

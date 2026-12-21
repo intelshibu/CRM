@@ -11,6 +11,7 @@ import type {
   LabourPayment,
   Loan,
   LoanExpense,
+  ProjectBill,
   ProjectExpense,
   PurchaseOrder,
   SecurityDeposit,
@@ -1122,6 +1123,83 @@ export function exportGstReportExcel(
       { name: 'Input GST Purchases', rows: inputRows },
     ],
     `gst-summary-${todayIsoDate()}.xlsx`,
+  );
+}
+
+export function exportProjectBillsExcel(
+  _workspace: WorkspaceProfile | null,
+  bills: ProjectBill[],
+): void {
+  const registerRows: (string | number)[][] = [
+    [
+      'Bill No',
+      'Work Order No',
+      'P.O. No',
+      'Name of Work',
+      'Book No',
+      'Page No',
+      'Line Items',
+      'Sub Total (INR)',
+      'CGST (INR)',
+      'SGST (INR)',
+      'Total Amt. (INR)',
+      'SAY Rounded (INR)',
+    ],
+    ...bills.map((b) => [
+      b.billNo,
+      b.workOrderNo,
+      b.poNo,
+      b.nameOfWork,
+      b.bookNo,
+      b.pageNo,
+      b.items.length,
+      b.subTotal,
+      b.cgstAmount,
+      b.sgstAmount,
+      b.totalAmount,
+      b.roundedOffTotal,
+    ]),
+  ];
+
+  const itemRows: (string | number)[][] = [
+    [
+      'Bill No',
+      'Sl No.',
+      'Description of Work',
+      'Book No',
+      'Page No',
+      'Unit',
+      'Qty',
+      'Supply Unit Price',
+      'Supply Total Amt.',
+      'Erection Unit Price',
+      'Erection Total Amt.',
+      'Total',
+    ],
+    ...bills.flatMap((b) =>
+      b.items.map((it) => [
+        b.billNo,
+        it.slNo,
+        it.description,
+        it.bookNo || b.bookNo,
+        it.pageNo || b.pageNo,
+        it.unit,
+        it.qty,
+        it.supplyUnitPrice,
+        it.supplyTotalAmount,
+        it.erectionUnitPrice,
+        it.erectionTotalAmount,
+        it.totalAmount,
+      ]),
+    ),
+  ];
+
+  saveWorkbook(
+    [
+      { name: 'Bills Register', rows: registerRows },
+      { name: 'Bill Line Items', rows: itemRows },
+    ],
+    `project-bills-${todayIsoDate()}.xlsx`,
   );
 }
 

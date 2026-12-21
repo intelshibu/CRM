@@ -194,6 +194,7 @@ async function main() {
     loanExpenses,
     firmDocuments,
     invoices,
+    projectBills,
   ] = await Promise.all([
     readCollection('workOrders'),
     readCollection('purchaseOrders'),
@@ -209,6 +210,7 @@ async function main() {
     readCollection('loanExpenses'),
     readCollection('firmDocuments'),
     readCollection('invoices'),
+    readCollection('projectBills'),
   ]);
 
   // Read existing MariaDB document file metadata so we never re-download unchanged binary chunks
@@ -322,6 +324,34 @@ async function main() {
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         INDEX idx_loan_expenses_owner (owner_id),
         INDEX idx_loan_expenses_loan (loan_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS project_bills (
+        id VARCHAR(128) NOT NULL PRIMARY KEY,
+        owner_id VARCHAR(128) NOT NULL,
+        work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+        name_of_work VARCHAR(500) NOT NULL,
+        contractor_name VARCHAR(300) NOT NULL,
+        work_order_no VARCHAR(160) NOT NULL DEFAULT '',
+        gst_no VARCHAR(32) NOT NULL DEFAULT '',
+        bill_no VARCHAR(64) NOT NULL,
+        po_no VARCHAR(64) NOT NULL DEFAULT '',
+        book_no VARCHAR(64) NOT NULL DEFAULT '',
+        page_no VARCHAR(64) NOT NULL DEFAULT '',
+        items LONGTEXT NOT NULL,
+        sub_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        cgst_rate DECIMAL(6,2) NOT NULL DEFAULT 9.00,
+        cgst_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        sgst_rate DECIMAL(6,2) NOT NULL DEFAULT 9.00,
+        sgst_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        total_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        rounded_off_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        amount_in_words VARCHAR(300) NOT NULL DEFAULT '',
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_project_bills_owner (owner_id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
@@ -951,6 +981,61 @@ async function main() {
       );
     }
 
+    for (const { id, data: d } of projectBills) {
+      const rawItems = Array.isArray(d.items) ? d.items : [];
+      const items = rawItems.map((it, idx) => {
+        const entry = (it && typeof it === 'object' ? it : {}) as Record<string, unknown>;
+        return {
+          slNo: String(entry.slNo ?? idx + 1),
+          description: String(entry.description ?? ''),
+          bookNo: String(entry.bookNo ?? ''),
+          pageNo: String(entry.pageNo ?? ''),
+          unit: String(entry.unit ?? ''),
+          qty: Number(entry.qty ?? 0),
+          supplyUnitPrice: Number(entry.supplyUnitPrice ?? 0),
+          supplyTotalAmount: Number(entry.supplyTotalAmount ?? 0),
+          erectionUnitPrice: Number(entry.erectionUnitPrice ?? 0),
+          erectionTotalAmount: Number(entry.erectionTotalAmount ?? 0),
+          totalAmount: Number(entry.totalAmount ?? 0),
+        };
+      });
+
+      await conn.query(
+        `INSERT INTO project_bills (id, owner_id, work_order_id, name_of_work, contractor_name, work_order_no, gst_no, bill_no, po_no, book_no, page_no, items, sub_total, cgst_rate, cgst_amount, sgst_rate, sgst_amount, total_amount, rounded_off_total, amount_in_words)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_id = VALUES(work_order_id), name_of_work = VALUES(name_of_work),
+           contractor_name = VALUES(contractor_name), work_order_no = VALUES(work_order_no),
+           gst_no = VALUES(gst_no), bill_no = VALUES(bill_no), po_no = VALUES(po_no),
+           book_no = VALUES(book_no), page_no = VALUES(page_no), items = VALUES(items),
+           sub_total = VALUES(sub_total), cgst_rate = VALUES(cgst_rate), cgst_amount = VALUES(cgst_amount),
+           sgst_rate = VALUES(sgst_rate), sgst_amount = VALUES(sgst_amount), total_amount = VALUES(total_amount),
+           rounded_off_total = VALUES(rounded_off_total), amount_in_words = VALUES(amount_in_words)`,
+        [
+          id,
+          uid,
+          String(d.workOrderId ?? ''),
+          String(d.nameOfWork ?? ''),
+          String(d.contractorName ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.gstNo ?? ''),
+          String(d.billNo ?? ''),
+          String(d.poNo ?? ''),
+          String(d.bookNo ?? ''),
+          String(d.pageNo ?? ''),
+          JSON.stringify(items),
+          Number(d.subTotal ?? 0),
+          Number(d.cgstRate ?? 9),
+          Number(d.cgstAmount ?? 0),
+          Number(d.sgstRate ?? 9),
+          Number(d.sgstAmount ?? 0),
+          Number(d.totalAmount ?? 0),
+          Number(d.roundedOffTotal ?? 0),
+          String(d.amountInWords ?? ''),
+        ],
+      );
+    }
+
     await conn.commit();
   } catch (err) {
     await conn.rollback();
@@ -978,6 +1063,7 @@ async function main() {
     `  - Firm Documents    : ${firmDocuments.length} (${docFiles.size} downloaded, ${skippedFileCount} skipped/unchanged)`,
   );
   console.log(`  - Tax Invoices      : ${invoices.length}`);
+  console.log(`  - Project Bills     : ${projectBills.length}`);
 
   await pool.end();
   process.exit(0);

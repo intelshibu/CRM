@@ -38,16 +38,19 @@ import type {
   CurrencyCode,
   Invoice,
   InvoiceStatus,
+  ProjectBill,
   WorkOrder,
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
+import { ProjectBillsSection } from './ProjectBillsSection';
 
 interface InvoicesViewProps {
   uid: string;
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   invoices: Invoice[];
+  projectBills: ProjectBill[];
   readOnly?: boolean;
 }
 
@@ -588,6 +591,7 @@ export function InvoicesView({
   workspace,
   workOrders,
   invoices,
+  projectBills,
   readOnly = false,
 }: InvoicesViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -1095,6 +1099,15 @@ export function InvoicesView({
           </table>
         </div>
       </div>
+
+      {/* Create Bill & Supply/Erection Bills Section directly below Tax Invoices */}
+      <ProjectBillsSection
+        uid={uid}
+        workspace={workspace}
+        workOrders={workOrders}
+        projectBills={projectBills}
+        readOnly={readOnly}
+      />
 
       {/* Create / Edit Tax Invoice Modal */}
       <Modal

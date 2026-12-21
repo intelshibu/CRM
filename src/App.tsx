@@ -431,6 +431,7 @@ function DashboardShell() {
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               invoices={ops.invoices}
+              projectBills={ops.projectBills}
               readOnly={!isAdmin}
             />
           )}

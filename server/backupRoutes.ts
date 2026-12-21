@@ -4,10 +4,14 @@ import type { AuthedRequest } from './auth.ts';
 import { parseJsonArray } from './db.ts';
 import {
   BLUEPRINT_LIMITS,
+  DEFAULT_BILL_PROFILE,
   clampString,
+  computeProjectBillLineItem,
+  computeProjectBillTotals,
   deriveVendorPurchaseBreakdown,
   toNonNegNumber,
 } from '../src/lib/validation.ts';
+import { numberToIndianRupeesWords } from '../src/lib/format.ts';
 import { coerceCircleName } from '../src/lib/sdReminder.ts';
 
 function toNum(val: unknown): number {
@@ -37,6 +41,8 @@ import type {
   LoanRepaymentEntry,
   LoanStatus,
   PaymentMode,
+  ProjectBill,
+  ProjectBillItem,
   ProjectExpense,
   ProjectExpensePaymentMode,
   PurchaseOrder,
@@ -121,7 +127,38 @@ const DATA_TABLES_WITH_ID = [
   'loan_expenses',
   'firm_documents',
   'invoices',
+  'project_bills',
 ] as const;
+
+async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS project_bills (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+      name_of_work VARCHAR(500) NOT NULL,
+      contractor_name VARCHAR(300) NOT NULL,
+      work_order_no VARCHAR(160) NOT NULL DEFAULT '',
+      gst_no VARCHAR(32) NOT NULL DEFAULT '',
+      bill_no VARCHAR(64) NOT NULL,
+      po_no VARCHAR(64) NOT NULL DEFAULT '',
+      book_no VARCHAR(64) NOT NULL DEFAULT '',
+      page_no VARCHAR(64) NOT NULL DEFAULT '',
+      items LONGTEXT NOT NULL,
+      sub_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      cgst_rate DECIMAL(6,2) NOT NULL DEFAULT 9.00,
+      cgst_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      sgst_rate DECIMAL(6,2) NOT NULL DEFAULT 9.00,
+      sgst_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      total_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      rounded_off_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      amount_in_words VARCHAR(300) NOT NULL DEFAULT '',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_project_bills_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+}
 
 async function assertNoForeignIdConflict(
   conn: PoolConnection,
@@ -153,6 +190,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
     asyncHandler(async (req, res) => {
       const uid = req.authUser!.workspaceOwnerId;
 
+      await ensureProjectBillsTableForBackup(pool);
+
       const [
         [wsRows],
         [woRows],
@@ -169,6 +208,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         [loanExpRows],
         [docRows],
         [invoiceRows],
+        [billRows],
         [docFileRows],
       ] = await Promise.all([
         pool.query<RowDataPacket[]>('SELECT * FROM workspaces WHERE owner_id = ? LIMIT 1', [uid]),
@@ -186,6 +226,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         pool.query<RowDataPacket[]>('SELECT * FROM loan_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM firm_documents WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM invoices WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM project_bills WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>(
           'SELECT doc_id, file_name, file_type, file_size, file_data FROM firm_document_files WHERE owner_id = ?',
           [uid],
@@ -491,6 +532,46 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         };
       });
 
+      const projectBills: ProjectBill[] = billRows.map((d) => {
+        const items: ProjectBillItem[] = parseJsonArray<Record<string, unknown>>(d.items).map(
+          (it, idx) => ({
+            slNo: String(it.slNo ?? idx + 1),
+            description: String(it.description ?? ''),
+            bookNo: String(it.bookNo ?? ''),
+            pageNo: String(it.pageNo ?? ''),
+            unit: String(it.unit ?? ''),
+            qty: Number(it.qty ?? 0),
+            supplyUnitPrice: Number(it.supplyUnitPrice ?? 0),
+            supplyTotalAmount: Number(it.supplyTotalAmount ?? 0),
+            erectionUnitPrice: Number(it.erectionUnitPrice ?? 0),
+            erectionTotalAmount: Number(it.erectionTotalAmount ?? 0),
+            totalAmount: Number(it.totalAmount ?? 0),
+          }),
+        );
+        return {
+          id: String(d.id),
+          ownerId: String(d.owner_id),
+          workOrderId: String(d.work_order_id ?? ''),
+          nameOfWork: String(d.name_of_work ?? ''),
+          contractorName: String(d.contractor_name ?? DEFAULT_BILL_PROFILE.contractorName),
+          workOrderNo: String(d.work_order_no ?? ''),
+          gstNo: String(d.gst_no ?? DEFAULT_BILL_PROFILE.gstNo),
+          billNo: String(d.bill_no ?? ''),
+          poNo: String(d.po_no ?? ''),
+          bookNo: String(d.book_no ?? ''),
+          pageNo: String(d.page_no ?? ''),
+          items,
+          subTotal: Number(d.sub_total ?? 0),
+          cgstRate: Number(d.cgst_rate ?? DEFAULT_BILL_PROFILE.defaultCgstRate),
+          cgstAmount: Number(d.cgst_amount ?? 0),
+          sgstRate: Number(d.sgst_rate ?? DEFAULT_BILL_PROFILE.defaultSgstRate),
+          sgstAmount: Number(d.sgst_amount ?? 0),
+          totalAmount: Number(d.total_amount ?? 0),
+          roundedOffTotal: Number(d.rounded_off_total ?? 0),
+          amountInWords: String(d.amount_in_words ?? ''),
+        };
+      });
+
       const firmDocumentFiles: FirmDocumentBackupFile[] = docFileRows.map((d) => {
         const rawData = d.file_data;
         const buf = Buffer.isBuffer(rawData) ? rawData : Buffer.from(rawData ?? '');
@@ -523,6 +604,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         loanExpenses,
         firmDocuments,
         invoices,
+        projectBills,
         firmDocumentFiles,
       };
 
@@ -576,8 +658,12 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         : [];
       const firmDocuments = assertArray(rawBackup.firmDocuments, 'firmDocuments');
       const invoices = assertArray(rawBackup.invoices, 'invoices');
+      const projectBills = Array.isArray(rawBackup.projectBills)
+        ? assertArray(rawBackup.projectBills, 'projectBills')
+        : [];
       const firmDocumentFiles = assertArray(rawBackup.firmDocumentFiles, 'firmDocumentFiles');
 
+      await ensureProjectBillsTableForBackup(pool);
       const conn = await pool.getConnection();
       try {
         await conn.beginTransaction();
@@ -604,6 +690,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
             loan_expenses: loanExpenses.map((r, i) => sanitizeId(r.id, 'lnx', i)),
             firm_documents: firmDocuments.map((r, i) => sanitizeId(r.id, 'doc', i)),
             invoices: invoices.map((r, i) => sanitizeId(r.id, 'invoice', i)),
+            project_bills: projectBills.map((r, i) => sanitizeId(r.id, 'bill', i)),
           };
           for (const tableName of DATA_TABLES_WITH_ID) {
             await assertNoForeignIdConflict(conn, tableName, tableIdMap[tableName], uid);
@@ -1336,6 +1423,112 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           );
         }
 
+        for (let i = 0; i < projectBills.length; i++) {
+          const d = projectBills[i];
+          const items = Array.isArray(d.items)
+            ? d.items.slice(0, BLUEPRINT_LIMITS.ProjectBill.maxItems).map((rawItem, idx) => {
+                const it =
+                  typeof rawItem === 'object' && rawItem !== null
+                    ? (rawItem as Record<string, unknown>)
+                    : {};
+                const rawSl = String(it.slNo ?? '').trim();
+                return computeProjectBillLineItem({
+                  slNo: rawSl || String(idx + 1),
+                  description: String(it.description ?? ''),
+                  bookNo: String(it.bookNo ?? ''),
+                  pageNo: String(it.pageNo ?? ''),
+                  unit: String(it.unit ?? ''),
+                  qty:
+                    typeof it.qty === 'number' || typeof it.qty === 'string' ? it.qty : 0,
+                  supplyUnitPrice:
+                    typeof it.supplyUnitPrice === 'number' || typeof it.supplyUnitPrice === 'string'
+                      ? it.supplyUnitPrice
+                      : 0,
+                  erectionUnitPrice:
+                    typeof it.erectionUnitPrice === 'number' ||
+                    typeof it.erectionUnitPrice === 'string'
+                      ? it.erectionUnitPrice
+                      : 0,
+                });
+              })
+            : [];
+          const cgstRate =
+            typeof d.cgstRate === 'number' || typeof d.cgstRate === 'string'
+              ? d.cgstRate
+              : DEFAULT_BILL_PROFILE.defaultCgstRate;
+          const sgstRate =
+            typeof d.sgstRate === 'number' || typeof d.sgstRate === 'string'
+              ? d.sgstRate
+              : DEFAULT_BILL_PROFILE.defaultSgstRate;
+          const totals = computeProjectBillTotals(items, cgstRate, sgstRate);
+          const rawWords = String(d.amountInWords ?? '').trim();
+          const amountInWords = clampString(
+            rawWords || numberToIndianRupeesWords(totals.roundedOffTotal),
+            BLUEPRINT_LIMITS.ProjectBill.amountInWords.maxLength,
+          );
+
+          await conn.query(
+            `INSERT INTO project_bills (
+               id, owner_id, work_order_id, name_of_work, contractor_name, work_order_no, gst_no,
+               bill_no, po_no, book_no, page_no, items, sub_total, cgst_rate, cgst_amount,
+               sgst_rate, sgst_amount, total_amount, rounded_off_total, amount_in_words
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_id = VALUES(work_order_id),
+               name_of_work = VALUES(name_of_work),
+               contractor_name = VALUES(contractor_name),
+               work_order_no = VALUES(work_order_no),
+               gst_no = VALUES(gst_no),
+               bill_no = VALUES(bill_no),
+               po_no = VALUES(po_no),
+               book_no = VALUES(book_no),
+               page_no = VALUES(page_no),
+               items = VALUES(items),
+               sub_total = VALUES(sub_total),
+               cgst_rate = VALUES(cgst_rate),
+               cgst_amount = VALUES(cgst_amount),
+               sgst_rate = VALUES(sgst_rate),
+               sgst_amount = VALUES(sgst_amount),
+               total_amount = VALUES(total_amount),
+               rounded_off_total = VALUES(rounded_off_total),
+               amount_in_words = VALUES(amount_in_words)`,
+            [
+              sanitizeId(d.id, 'bill', i),
+              uid,
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(
+                String(d.nameOfWork ?? ''),
+                BLUEPRINT_LIMITS.ProjectBill.nameOfWork.maxLength,
+              ),
+              clampString(
+                String(d.contractorName ?? DEFAULT_BILL_PROFILE.contractorName),
+                BLUEPRINT_LIMITS.ProjectBill.contractorName.maxLength,
+              ),
+              clampString(
+                String(d.workOrderNo ?? ''),
+                BLUEPRINT_LIMITS.ProjectBill.workOrderNo.maxLength,
+              ),
+              clampString(
+                String(d.gstNo ?? DEFAULT_BILL_PROFILE.gstNo).toUpperCase(),
+                BLUEPRINT_LIMITS.ProjectBill.gstNo.maxLength,
+              ),
+              clampString(String(d.billNo ?? ''), BLUEPRINT_LIMITS.ProjectBill.billNo.maxLength),
+              clampString(String(d.poNo ?? ''), BLUEPRINT_LIMITS.ProjectBill.poNo.maxLength),
+              clampString(String(d.bookNo ?? ''), BLUEPRINT_LIMITS.ProjectBill.bookNo.maxLength),
+              clampString(String(d.pageNo ?? ''), BLUEPRINT_LIMITS.ProjectBill.pageNo.maxLength),
+              JSON.stringify(items),
+              totals.subTotal,
+              totals.cgstRate,
+              totals.cgstAmount,
+              totals.sgstRate,
+              totals.sgstAmount,
+              totals.totalAmount,
+              totals.roundedOffTotal,
+              amountInWords,
+            ],
+          );
+        }
+
         await conn.commit();
 
         const counts: BackupSummaryCounts = {
@@ -1353,6 +1546,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           loanExpenses: loanExpenses.length,
           firmDocuments: firmDocuments.length,
           invoices: invoices.length,
+          projectBills: projectBills.length,
           firmDocumentFiles: restoredFilesCount,
         };
 

@@ -190,6 +190,28 @@ export const BLUEPRINT_LIMITS = {
     certificationNote: { minLength: 0, maxLength: 240 },
     statuses: ['Draft', 'Issued', 'Paid', 'Cancelled'] as const,
   },
+  ProjectBill: {
+    nameOfWork: { minLength: 1, maxLength: 500 },
+    contractorName: { minLength: 1, maxLength: 300 },
+    workOrderNo: { minLength: 0, maxLength: 160 },
+    gstNo: { minLength: 0, maxLength: 32 },
+    billNo: { minLength: 1, maxLength: 64 },
+    poNo: { minLength: 0, maxLength: 64 },
+    bookNo: { minLength: 0, maxLength: 64 },
+    pageNo: { minLength: 0, maxLength: 64 },
+    slNo: { minLength: 1, maxLength: 16 },
+    description: { minLength: 1, maxLength: 500 },
+    unit: { minLength: 0, maxLength: 24 },
+    maxItems: 80,
+    amountInWords: { minLength: 0, maxLength: 300 },
+  },
+} as const;
+
+export const DEFAULT_BILL_PROFILE = {
+  contractorName: 'M/S Shiv Enterprise, Barthakur Mill Road, Ulubari, Guwahati - 781007.',
+  gstNo: '18ASKPM4238N1Z4',
+  defaultCgstRate: 9,
+  defaultSgstRate: 9,
 } as const;
 
 export const DEFAULT_INVOICE_PROFILE = {
@@ -281,6 +303,61 @@ export function computeInvoiceTotals(
     totalCgstAmount,
     totalSgstAmount,
     totalInvoiceValue,
+    roundedOffTotal,
+  };
+}
+
+export function computeProjectBillLineItem(raw: {
+  slNo: string;
+  description: string;
+  bookNo?: string;
+  pageNo?: string;
+  unit: string;
+  qty: number | string;
+  supplyUnitPrice: number | string;
+  erectionUnitPrice: number | string;
+}) {
+  const qtyNum = typeof raw.qty === 'number' ? raw.qty : Number(raw.qty);
+  const qty = !Number.isFinite(qtyNum) || qtyNum < 0 ? 0 : Math.round(qtyNum * 1000) / 1000;
+  const supplyUnitPrice = toNonNegNumber(raw.supplyUnitPrice);
+  const erectionUnitPrice = toNonNegNumber(raw.erectionUnitPrice);
+  const supplyTotalAmount = round2(qty * supplyUnitPrice);
+  const erectionTotalAmount = round2(qty * erectionUnitPrice);
+  const totalAmount = round2(supplyTotalAmount + erectionTotalAmount);
+  return {
+    slNo: clampString(raw.slNo || '', BLUEPRINT_LIMITS.ProjectBill.slNo.maxLength),
+    description: clampString(raw.description || '', BLUEPRINT_LIMITS.ProjectBill.description.maxLength),
+    bookNo: clampString(raw.bookNo || '', BLUEPRINT_LIMITS.ProjectBill.bookNo.maxLength),
+    pageNo: clampString(raw.pageNo || '', BLUEPRINT_LIMITS.ProjectBill.pageNo.maxLength),
+    unit: clampString(raw.unit || '', BLUEPRINT_LIMITS.ProjectBill.unit.maxLength),
+    qty,
+    supplyUnitPrice,
+    supplyTotalAmount,
+    erectionUnitPrice,
+    erectionTotalAmount,
+    totalAmount,
+  };
+}
+
+export function computeProjectBillTotals(
+  items: { totalAmount: number }[],
+  cgstRateRaw: number | string = DEFAULT_BILL_PROFILE.defaultCgstRate,
+  sgstRateRaw: number | string = DEFAULT_BILL_PROFILE.defaultSgstRate,
+) {
+  const subTotal = round2(items.reduce((s, it) => s + (Number.isFinite(it.totalAmount) ? it.totalAmount : 0), 0));
+  const cgstRate = Math.min(100, toNonNegNumber(cgstRateRaw));
+  const sgstRate = Math.min(100, toNonNegNumber(sgstRateRaw));
+  const cgstAmount = round2((subTotal * cgstRate) / 100);
+  const sgstAmount = round2((subTotal * sgstRate) / 100);
+  const totalAmount = round2(subTotal + cgstAmount + sgstAmount);
+  const roundedOffTotal = Math.round(totalAmount);
+  return {
+    subTotal,
+    cgstRate,
+    cgstAmount,
+    sgstRate,
+    sgstAmount,
+    totalAmount,
     roundedOffTotal,
   };
 }

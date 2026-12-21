@@ -13,6 +13,7 @@ import type {
   LabourPayment,
   Loan,
   LoanExpense,
+  ProjectBill,
   ProjectExpense,
   PurchaseOrder,
   SecurityDeposit,
@@ -2334,6 +2335,315 @@ export async function exportGstReportPdf(
 
   addPageNumbers(doc);
   doc.save(`gst-summary-report-${todayIsoDate()}.pdf`);
+}
+
+function formatBillInr(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return new Intl.NumberFormat('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(safe);
+}
+
+function formatBillWords(amount: number, customWords?: string): string {
+  const raw = customWords?.trim() ?? '';
+  const source = raw || numberToIndianRupeesWords(amount);
+  if (/^\(Rupees\s+in\s+Word\s*:-/i.test(source)) {
+    return source.endsWith('.') ? source : `${source}.`;
+  }
+  if (/^\(Rupees\s+/i.test(source)) {
+    return source
+      .replace(/^\(Rupees\s+/i, '(Rupees in Word :- ')
+      .replace(/\)\s*Only\.?$/i, ') Only.');
+  }
+  return source;
+}
+
+export async function exportProjectBillPdf(bill: ProjectBill): Promise<void> {
+  // Landscape A4 with NO letterhead header and NO page footer
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth(); // 841.89
+  const pageHeight = doc.internal.pageSize.getHeight(); // 595.28
+  const margin = 24;
+  const contentW = pageWidth - margin * 2; // 793.89
+  const BORDER: [number, number, number] = [0, 0, 0];
+  const TEXT: [number, number, number] = [15, 23, 42];
+
+  // Top BILL header box (no letterhead above it)
+  const boxTop = 24;
+  let cy = boxTop + 14;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(...TEXT);
+  doc.text('BILL', pageWidth / 2, cy, { align: 'center' });
+  const titleW = doc.getTextWidth('BILL');
+  doc.setDrawColor(...BORDER);
+  doc.setLineWidth(0.75);
+  doc.line(pageWidth / 2 - titleW / 2, cy + 2, pageWidth / 2 + titleW / 2, cy + 2);
+  cy += 15;
+
+  const drawLabelValueLine = (label: string, value: string, maxWidth: number, startX = margin + 6) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    const labelW = doc.getTextWidth(label + ' ');
+    doc.text(label, startX, cy);
+    doc.line(startX, cy + 1.5, startX + doc.getTextWidth(label.replace(/\s*:\s*$/, '')), cy + 1.5);
+    doc.setFont('helvetica', 'bold');
+    const lines = doc.splitTextToSize(value || '-', Math.max(80, maxWidth - labelW - 8)) as string[];
+    doc.text(lines, startX + labelW, cy, { lineHeightFactor: 1.28 });
+    cy += Math.max(13, lines.length * 11 + 2);
+  };
+
+  drawLabelValueLine('Name of Work :', bill.nameOfWork || '-', contentW - 12);
+  drawLabelValueLine('Name of Contractor :', bill.contractorName || '-', contentW - 12);
+  drawLabelValueLine('Work Order No :', bill.workOrderNo || '-', contentW - 12);
+
+  // Split line: GST NO on left, BILL NO on right
+  const splitRowY = cy;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  const gstLabel = 'GST NO :';
+  doc.text(gstLabel, margin + 6, splitRowY);
+  doc.line(margin + 6, splitRowY + 1.5, margin + 6 + doc.getTextWidth('GST NO'), splitRowY + 1.5);
+  doc.text(bill.gstNo || '-', margin + 6 + doc.getTextWidth(gstLabel + ' '), splitRowY);
+
+  const billNoX = margin + contentW * 0.66;
+  const billNoLabel = 'BILL NO :';
+  doc.text(billNoLabel, billNoX, splitRowY);
+  doc.line(billNoX, splitRowY + 1.5, billNoX + doc.getTextWidth('BILL NO'), splitRowY + 1.5);
+  doc.text(bill.billNo || '-', billNoX + doc.getTextWidth(billNoLabel + ' '), splitRowY);
+  cy += 14;
+
+  drawLabelValueLine('P.O NO :', bill.poNo || '-', contentW - 12);
+
+  const boxH = cy - boxTop + 2;
+  doc.setDrawColor(...BORDER);
+  doc.setLineWidth(0.8);
+  doc.rect(margin, boxTop, contentW, boxH);
+
+  const useSharedMb = bill.items.every(
+    (it) =>
+      (!it.bookNo && !it.pageNo) ||
+      (it.bookNo === bill.bookNo && it.pageNo === bill.pageNo),
+  );
+
+  // Track vertical bounds of Measurement Book columns per page so we can render clean merged box + rotated text
+  const pageMbBounds = new Map<number, { top: number; bottom: number; xBook: number; wBook: number; xPage: number; wPage: number }>();
+
+  const tableStartY = boxTop + boxH + 8;
+  autoTable(doc, {
+    startY: tableStartY,
+    margin: { left: margin, right: margin, top: 24, bottom: 24 },
+    tableWidth: contentW,
+    theme: 'grid',
+    showHead: 'firstPage',
+    head: [
+      [
+        { content: 'Sl\nNo.', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Description of Work', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Measurement Book', colSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Unit', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Qty', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Supply of Materials', colSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Erection of Materials', colSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Total', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+      ],
+      [
+        { content: 'Book No', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Page No', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Unit Price', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Total Amt.', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Unit Price', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Total Amt.', styles: { halign: 'center', valign: 'middle' } },
+      ],
+      [
+        { content: 'I', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'II', styles: { halign: 'center', valign: 'middle' } },
+        { content: '', styles: { halign: 'center', valign: 'middle' } },
+        { content: '', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'III', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'IV', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'V', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'VI (IV x V)', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'VII', styles: { halign: 'center', valign: 'middle' } },
+        { content: 'VIII (IV x VII)', styles: { halign: 'center', valign: 'middle' } },
+        { content: '', styles: { halign: 'center', valign: 'middle' } },
+      ],
+    ],
+    body: bill.items.map((item) => [
+      item.slNo,
+      item.description,
+      useSharedMb ? '' : item.bookNo || bill.bookNo || '',
+      useSharedMb ? '' : item.pageNo || bill.pageNo || '',
+      item.unit || '-',
+      Number.isFinite(item.qty) ? String(item.qty) : '0',
+      formatBillInr(item.supplyUnitPrice),
+      formatBillInr(item.supplyTotalAmount),
+      formatBillInr(item.erectionUnitPrice),
+      formatBillInr(item.erectionTotalAmount),
+      formatBillInr(item.totalAmount),
+    ]),
+    styles: {
+      font: 'helvetica',
+      fontSize: 7.4,
+      textColor: [0, 0, 0],
+      lineColor: BORDER,
+      lineWidth: 0.7,
+      cellPadding: { top: 3.2, right: 4, bottom: 3.2, left: 4 },
+      valign: 'middle',
+      overflow: 'linebreak',
+    },
+    headStyles: {
+      fillColor: [255, 255, 255],
+      textColor: [0, 0, 0],
+      fontStyle: 'bold',
+      fontSize: 7.4,
+      lineColor: BORDER,
+      lineWidth: 0.7,
+    },
+    columnStyles: {
+      0: { cellWidth: 28, halign: 'center' },
+      1: { cellWidth: 246, halign: 'left' },
+      2: { cellWidth: 48, halign: 'center' },
+      3: { cellWidth: 48, halign: 'center' },
+      4: { cellWidth: 36, halign: 'center' },
+      5: { cellWidth: 38, halign: 'center' },
+      6: { cellWidth: 66, halign: 'right' },
+      7: { cellWidth: 70, halign: 'right' },
+      8: { cellWidth: 68, halign: 'right' },
+      9: { cellWidth: 70, halign: 'right' },
+      10: { cellWidth: 75.89, halign: 'right' },
+    },
+    didDrawCell: (data) => {
+      if (!useSharedMb || data.section !== 'body') return;
+      if (data.column.index !== 2 && data.column.index !== 3) return;
+      const pageNum = data.pageNumber;
+      const existing = pageMbBounds.get(pageNum) ?? {
+        top: data.cell.y,
+        bottom: data.cell.y + data.cell.height,
+        xBook: data.column.index === 2 ? data.cell.x : 0,
+        wBook: data.column.index === 2 ? data.cell.width : 0,
+        xPage: data.column.index === 3 ? data.cell.x : 0,
+        wPage: data.column.index === 3 ? data.cell.width : 0,
+      };
+      existing.top = Math.min(existing.top, data.cell.y);
+      existing.bottom = Math.max(existing.bottom, data.cell.y + data.cell.height);
+      if (data.column.index === 2) {
+        existing.xBook = data.cell.x;
+        existing.wBook = data.cell.width;
+      } else {
+        existing.xPage = data.cell.x;
+        existing.wPage = data.cell.width;
+      }
+      pageMbBounds.set(pageNum, existing);
+    },
+  });
+
+  // Render clean merged vertical Measurement Book cells (covering horizontal row lines inside cols 2 & 3)
+  if (useSharedMb) {
+    const currentPageCount = doc.getNumberOfPages();
+    for (let p = 1; p <= currentPageCount; p++) {
+      const b = pageMbBounds.get(p);
+      if (!b || b.wBook <= 0 || b.wPage <= 0) continue;
+      doc.setPage(p);
+      // Cover internal horizontal lines inside Book No & Page No without touching left/right/top/bottom outer borders
+      const colH = b.bottom - b.top;
+      if (colH > 4) {
+        doc.setFillColor(255, 255, 255);
+        doc.rect(b.xBook + 0.5, b.top + 0.5, b.wBook - 1, colH - 1, 'F');
+        doc.rect(b.xPage + 0.5, b.top + 0.5, b.wPage - 1, colH - 1, 'F');
+        // Keep vertical borders crisp
+        doc.setDrawColor(...BORDER);
+        doc.setLineWidth(0.7);
+        doc.rect(b.xBook, b.top, b.wBook, colH);
+        doc.rect(b.xPage, b.top, b.wPage, colH);
+        if (p === 1) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(8);
+          doc.setTextColor(...TEXT);
+          const midY = b.top + colH / 2;
+          if (bill.bookNo) {
+            const bw = doc.getTextWidth(bill.bookNo);
+            doc.text(bill.bookNo, b.xBook + b.wBook / 2 + 2.5, midY + bw / 2, { angle: 90 });
+          }
+          if (bill.pageNo) {
+            const pw = doc.getTextWidth(bill.pageNo);
+            doc.text(bill.pageNo, b.xPage + b.wPage / 2 + 2.5, midY + pw / 2, { angle: 90 });
+          }
+        }
+      }
+    }
+    doc.setPage(currentPageCount);
+  }
+
+  const afterTableY =
+    (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ??
+    tableStartY + 120;
+
+  // Bottom Summary Block (CGST / SGST / Total Amt / SAY / Words / Signature)
+  const sumRows: [string, string, boolean][] = [
+    ['Total', formatBillInr(bill.subTotal), true],
+    [`CGST ${bill.cgstRate}%`, formatBillInr(bill.cgstAmount), true],
+    [`SGST ${bill.sgstRate}%`, formatBillInr(bill.sgstAmount), true],
+    ['Total Amt.', formatBillInr(bill.totalAmount), true],
+    ['SAY', formatBillInr(bill.roundedOffTotal), true],
+  ];
+  const sumRowH = 15;
+  const sumBlockH = sumRows.length * sumRowH;
+  const footerSigH = 105;
+  const totalBottomH = sumBlockH + footerSigH;
+
+  let blockTopY = afterTableY;
+  if (blockTopY + totalBottomH > pageHeight - 24) {
+    doc.addPage('a4', 'landscape');
+    blockTopY = 24;
+  }
+
+  const summaryRightColW = 75.89;
+  const summaryLabelColW = 70;
+  const summaryX = margin + contentW - summaryLabelColW - summaryRightColW;
+
+  // Draw outer bottom box flush with table width
+  doc.setDrawColor(...BORDER);
+  doc.setLineWidth(0.75);
+  doc.rect(margin, blockTopY, contentW, totalBottomH);
+
+  // Summary grid at top-right of bottom box
+  sumRows.forEach(([label, val, isBold], idx) => {
+    const ry = blockTopY + idx * sumRowH;
+    doc.setDrawColor(...BORDER);
+    doc.setLineWidth(0.7);
+    doc.rect(summaryX, ry, summaryLabelColW, sumRowH);
+    doc.rect(summaryX + summaryLabelColW, ry, summaryRightColW, sumRowH);
+
+    doc.setFont('helvetica', isBold ? 'bold' : 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(...TEXT);
+    doc.text(label, summaryX + 5, ry + 10.2);
+    doc.text(val, margin + contentW - 5, ry + 10.2, { align: 'right' });
+  });
+
+  // Rupees in Words
+  const wordsY = blockTopY + sumBlockH + 14;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...TEXT);
+  const wordsLine = formatBillWords(bill.roundedOffTotal, bill.amountInWords);
+  doc.text(wordsLine, pageWidth / 2 - 40, wordsY, { align: 'center', maxWidth: contentW - 40 });
+
+  // Signature block at bottom right inside the box
+  const sigX = margin + contentW * 0.64;
+  let sigY = wordsY + 34;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text('For M/S SHIV ENTERPRISE', sigX, sigY);
+  sigY += 24;
+  doc.text('SIGNATURE:', sigX, sigY);
+  sigY += 24;
+  doc.text('SEAL', sigX, sigY);
+
+  const safeBillName = (bill.billNo || 'bill').replace(/[^a-zA-Z0-9_-]+/g, '-');
+  doc.save(`bill-${safeBillName}.pdf`);
 }
 
 

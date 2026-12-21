@@ -326,3 +326,40 @@ export interface Invoice {
   certificationNote: string;
   status: InvoiceStatus;
 }
+
+export interface ProjectBillItem {
+  slNo: string;
+  description: string;
+  bookNo: string;
+  pageNo: string;
+  unit: string;
+  qty: number;
+  supplyUnitPrice: number;
+  supplyTotalAmount: number;
+  erectionUnitPrice: number;
+  erectionTotalAmount: number;
+  totalAmount: number;
+}
+
+export interface ProjectBill {
+  id: string;
+  ownerId: string;
+  workOrderId: string;
+  nameOfWork: string;
+  contractorName: string;
+  workOrderNo: string;
+  gstNo: string;
+  billNo: string;
+  poNo: string;
+  bookNo: string;
+  pageNo: string;
+  items: ProjectBillItem[];
+  subTotal: number;
+  cgstRate: number;
+  cgstAmount: number;
+  sgstRate: number;
+  sgstAmount: number;
+  totalAmount: number;
+  roundedOffTotal: number;
+  amountInWords: string;
+}

@@ -28,6 +28,7 @@ import {
   createLabourPaymentMaria,
   createLoanExpenseMaria,
   createLoanMaria,
+  createProjectBillMaria,
   createProjectExpenseMaria,
   createPurchaseOrderMaria,
   createSecurityDepositMaria,
@@ -42,6 +43,7 @@ import {
   deleteLabourPaymentMaria,
   deleteLoanExpenseMaria,
   deleteLoanMaria,
+  deleteProjectBillMaria,
   deleteProjectExpenseMaria,
   deletePurchaseOrderMaria,
   deleteSecurityDepositMaria,
@@ -61,6 +63,7 @@ import {
   updateLabourPaymentMaria,
   updateLoanExpenseMaria,
   updateLoanMaria,
+  updateProjectBillMaria,
   updateProjectExpenseMaria,
   updatePurchaseOrderMaria,
   updatePurchaseOrderStatusMaria,
@@ -75,10 +78,13 @@ import {
 } from './mariadbService';
 import {
   BLUEPRINT_LIMITS,
+  DEFAULT_BILL_PROFILE,
   calculateSecurityAmount,
   clampString,
   computeInvoiceLineItem,
   computeInvoiceTotals,
+  computeProjectBillLineItem,
+  computeProjectBillTotals,
   computeVendorPurchaseGst,
   deriveVendorPurchaseBreakdown,
   isValidDateStr,
@@ -114,6 +120,8 @@ import type {
   LoanRepaymentEntry,
   LoanStatus,
   PaymentMode,
+  ProjectBill,
+  ProjectBillItem,
   ProjectExpense,
   ProjectExpensePaymentMode,
   ProjectExpenseStatus,
@@ -157,6 +165,7 @@ export interface OperationsState {
   loanExpenses: LoanExpense[];
   firmDocuments: FirmDocument[];
   invoices: Invoice[];
+  projectBills: ProjectBill[];
 }
 
 type FirebaseCollectionKey =
@@ -174,7 +183,8 @@ type FirebaseCollectionKey =
   | 'loans'
   | 'loanExpenses'
   | 'firmDocuments'
-  | 'invoices';
+  | 'invoices'
+  | 'projectBills';
 
 const firebaseRefreshListeners = new Set<(key?: FirebaseCollectionKey) => void>();
 
@@ -207,6 +217,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
   const [loanExpenses, setLoanExpenses] = useState<LoanExpense[]>([]);
   const [firmDocuments, setFirmDocuments] = useState<FirmDocument[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [projectBills, setProjectBills] = useState<ProjectBill[]>([]);
   const [loadedFlags, setLoadedFlags] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -226,6 +237,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       setLoanExpenses([]);
       setFirmDocuments([]);
       setInvoices([]);
+      setProjectBills([]);
       setLoadedFlags({});
       return;
     }
@@ -645,6 +657,48 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       };
     });
 
+    subscribeList<ProjectBill>('projectBills', setProjectBills, (id, d) => {
+      const rawItems = Array.isArray(d.items) ? d.items : [];
+      const items: ProjectBillItem[] = rawItems.map((it, idx) => {
+        const entry = (it && typeof it === 'object' ? it : {}) as Record<string, unknown>;
+        return {
+          slNo: String(entry.slNo ?? idx + 1),
+          description: String(entry.description ?? ''),
+          bookNo: String(entry.bookNo ?? ''),
+          pageNo: String(entry.pageNo ?? ''),
+          unit: String(entry.unit ?? ''),
+          qty: Number(entry.qty ?? 0),
+          supplyUnitPrice: Number(entry.supplyUnitPrice ?? 0),
+          supplyTotalAmount: Number(entry.supplyTotalAmount ?? 0),
+          erectionUnitPrice: Number(entry.erectionUnitPrice ?? 0),
+          erectionTotalAmount: Number(entry.erectionTotalAmount ?? 0),
+          totalAmount: Number(entry.totalAmount ?? 0),
+        };
+      });
+      return {
+        id,
+        ownerId: String(d.ownerId ?? ''),
+        workOrderId: String(d.workOrderId ?? ''),
+        nameOfWork: String(d.nameOfWork ?? ''),
+        contractorName: String(d.contractorName ?? DEFAULT_BILL_PROFILE.contractorName),
+        workOrderNo: String(d.workOrderNo ?? ''),
+        gstNo: String(d.gstNo ?? DEFAULT_BILL_PROFILE.gstNo),
+        billNo: String(d.billNo ?? ''),
+        poNo: String(d.poNo ?? ''),
+        bookNo: String(d.bookNo ?? ''),
+        pageNo: String(d.pageNo ?? ''),
+        items,
+        subTotal: Number(d.subTotal ?? 0),
+        cgstRate: Number(d.cgstRate ?? DEFAULT_BILL_PROFILE.defaultCgstRate),
+        cgstAmount: Number(d.cgstAmount ?? 0),
+        sgstRate: Number(d.sgstRate ?? DEFAULT_BILL_PROFILE.defaultSgstRate),
+        sgstAmount: Number(d.sgstAmount ?? 0),
+        totalAmount: Number(d.totalAmount ?? 0),
+        roundedOffTotal: Number(d.roundedOffTotal ?? 0),
+        amountInWords: String(d.amountInWords ?? ''),
+      };
+    });
+
     const refreshListener = (key?: FirebaseCollectionKey) => {
       if (key) {
         const loader = loaders.get(key);
@@ -678,6 +732,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     'loanExpenses',
     'firmDocuments',
     'invoices',
+    'projectBills',
   ];
   const loading = Boolean(authReady && uid && expectedKeys.some((k) => !loadedFlags[k]));
 
@@ -698,6 +753,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     loanExpenses,
     firmDocuments,
     invoices,
+    projectBills,
   };
 }
 
@@ -2937,6 +2993,161 @@ export async function deleteInvoice(id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'invoices', id));
     notifyFirebaseRefresh('invoices');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Project Bill Operations (Landscape Supply & Erection Bill)
+// -----------------------------------------------------------------------------
+export interface ProjectBillInput {
+  workOrderId: string;
+  nameOfWork: string;
+  contractorName?: string;
+  workOrderNo: string;
+  gstNo?: string;
+  billNo: string;
+  poNo: string;
+  bookNo: string;
+  pageNo: string;
+  items: {
+    slNo: string;
+    description: string;
+    bookNo?: string;
+    pageNo?: string;
+    unit: string;
+    qty: number | string;
+    supplyUnitPrice: number | string;
+    erectionUnitPrice: number | string;
+  }[];
+  cgstRate?: number | string;
+  sgstRate?: number | string;
+  amountInWords?: string;
+}
+
+function buildSanitizedProjectBillFields(input: ProjectBillInput) {
+  const nameOfWork = clampString(input.nameOfWork, BLUEPRINT_LIMITS.ProjectBill.nameOfWork.maxLength);
+  if (!nameOfWork) throw new Error('Name of Work is required.');
+  const billNo = clampString(input.billNo, BLUEPRINT_LIMITS.ProjectBill.billNo.maxLength);
+  if (!billNo) throw new Error('Bill No is required.');
+
+  const sanitizedItems = input.items
+    .slice(0, BLUEPRINT_LIMITS.ProjectBill.maxItems)
+    .map((raw, idx) =>
+      computeProjectBillLineItem({
+        ...raw,
+        slNo: raw.slNo && raw.slNo.trim() ? raw.slNo : String(idx + 1),
+      }),
+    )
+    .filter((item) => item.description.length > 0);
+
+  if (sanitizedItems.length === 0) {
+    throw new Error('At least one line item with Description of Work is required.');
+  }
+
+  const cgstRate =
+    input.cgstRate !== undefined && input.cgstRate !== ''
+      ? input.cgstRate
+      : DEFAULT_BILL_PROFILE.defaultCgstRate;
+  const sgstRate =
+    input.sgstRate !== undefined && input.sgstRate !== ''
+      ? input.sgstRate
+      : DEFAULT_BILL_PROFILE.defaultSgstRate;
+
+  const totals = computeProjectBillTotals(sanitizedItems, cgstRate, sgstRate);
+  const autoWords = numberToIndianRupeesWords(totals.roundedOffTotal);
+  const amountInWords = clampString(
+    input.amountInWords && input.amountInWords.trim().length > 0 ? input.amountInWords : autoWords,
+    BLUEPRINT_LIMITS.ProjectBill.amountInWords.maxLength,
+  );
+
+  const workOrderId = clampString(input.workOrderId || '', BLUEPRINT_LIMITS.id.maxLength);
+  const contractorName =
+    clampString(
+      input.contractorName || DEFAULT_BILL_PROFILE.contractorName,
+      BLUEPRINT_LIMITS.ProjectBill.contractorName.maxLength,
+    ) || DEFAULT_BILL_PROFILE.contractorName;
+  const gstNo =
+    clampString(
+      (input.gstNo || DEFAULT_BILL_PROFILE.gstNo).toUpperCase(),
+      BLUEPRINT_LIMITS.ProjectBill.gstNo.maxLength,
+    ) || DEFAULT_BILL_PROFILE.gstNo;
+
+  return {
+    workOrderId,
+    nameOfWork,
+    contractorName,
+    workOrderNo: clampString(input.workOrderNo || '', BLUEPRINT_LIMITS.ProjectBill.workOrderNo.maxLength),
+    gstNo,
+    billNo,
+    poNo: clampString(input.poNo || '', BLUEPRINT_LIMITS.ProjectBill.poNo.maxLength),
+    bookNo: clampString(input.bookNo || '', BLUEPRINT_LIMITS.ProjectBill.bookNo.maxLength),
+    pageNo: clampString(input.pageNo || '', BLUEPRINT_LIMITS.ProjectBill.pageNo.maxLength),
+    items: sanitizedItems,
+    subTotal: totals.subTotal,
+    cgstRate: totals.cgstRate,
+    cgstAmount: totals.cgstAmount,
+    sgstRate: totals.sgstRate,
+    sgstAmount: totals.sgstAmount,
+    totalAmount: totals.totalAmount,
+    roundedOffTotal: totals.roundedOffTotal,
+    amountInWords,
+  };
+}
+
+export async function createProjectBill(uid: string, input: ProjectBillInput): Promise<string> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return createProjectBillMaria(input);
+  }
+  const id = makeId('bill');
+  const path = `projectBills/${id}`;
+  const fields = buildSanitizedProjectBillFields(input);
+
+  try {
+    await setDoc(doc(db, 'projectBills', id), {
+      ownerId: uid,
+      ...fields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('projectBills');
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function updateProjectBill(id: string, input: ProjectBillInput): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return updateProjectBillMaria(id, input);
+  }
+  const path = `projectBills/${id}`;
+  const fields = buildSanitizedProjectBillFields(input);
+
+  try {
+    await updateDoc(doc(db, 'projectBills', id), {
+      ...fields,
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('projectBills');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteProjectBill(id: string): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return deleteProjectBillMaria(id);
+  }
+  const path = `projectBills/${id}`;
+  try {
+    await deleteDoc(doc(db, 'projectBills', id));
+    notifyFirebaseRefresh('projectBills');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

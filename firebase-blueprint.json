@@ -1566,6 +1566,126 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ProjectBill": {
+      "title": "ProjectBill",
+      "description": "Landscape Supply & Erection Bill with measurement book references, CGST/SGST totals, and SAY rounded amount.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "nameOfWork": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "contractorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "gstNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "billNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "poNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "bookNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "pageNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list (max 80) of supply & erection bill line items."
+        },
+        "subTotal": {
+          "type": "number"
+        },
+        "cgstRate": {
+          "type": "number"
+        },
+        "cgstAmount": {
+          "type": "number"
+        },
+        "sgstRate": {
+          "type": "number"
+        },
+        "sgstAmount": {
+          "type": "number"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "roundedOffTotal": {
+          "type": "number"
+        },
+        "amountInWords": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderId",
+        "nameOfWork",
+        "contractorName",
+        "workOrderNo",
+        "gstNo",
+        "billNo",
+        "poNo",
+        "bookNo",
+        "pageNo",
+        "items",
+        "subTotal",
+        "cgstRate",
+        "cgstAmount",
+        "sgstRate",
+        "sgstAmount",
+        "totalAmount",
+        "roundedOffTotal",
+        "amountInWords",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1640,6 +1760,10 @@
     "/invoices/{invoiceId}": {
       "schema": { "$ref": "#/entities/Invoice" },
       "description": "Project tax invoices owned by the authenticated user."
+    },
+    "/projectBills/{billId}": {
+      "schema": { "$ref": "#/entities/ProjectBill" },
+      "description": "Landscape project supply & erection bills owned by the authenticated user."
     }
   }
 }
