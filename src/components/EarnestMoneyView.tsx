@@ -392,7 +392,7 @@ export function EarnestMoneyView({
             >
               {workOrders.map((w) => (
                 <option key={w.id} value={w.id}>
-                  {w.workOrderNo} — {w.title}
+                  {w.workOrderNo}
                 </option>
               ))}
             </select>
