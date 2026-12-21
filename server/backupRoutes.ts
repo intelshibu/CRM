@@ -351,6 +351,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         paidTo: String(d.paid_to ?? ''),
         amount: Number(d.amount ?? 0),
         paymentMode: coercePaymentMode(d.payment_mode),
+        status: d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
         voucherNo: String(d.voucher_no ?? ''),
         remarks: String(d.remarks ?? ''),
       }));
@@ -980,8 +981,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         for (let i = 0; i < projectExpenses.length; i++) {
           const d = projectExpenses[i];
           await conn.query(
-            `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, voucher_no, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, status, voucher_no, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                work_order_id = VALUES(work_order_id),
                work_order_no = VALUES(work_order_no),
@@ -991,6 +992,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                paid_to = VALUES(paid_to),
                amount = VALUES(amount),
                payment_mode = VALUES(payment_mode),
+               status = VALUES(status),
                voucher_no = VALUES(voucher_no),
                remarks = VALUES(remarks)`,
             [
@@ -1004,6 +1006,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
               toNum(d.amount),
               coercePaymentMode(d.paymentMode),
+              d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
               clampString(String(d.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
             ],

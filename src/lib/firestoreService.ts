@@ -114,6 +114,7 @@ import type {
   LoanStatus,
   PaymentMode,
   ProjectExpense,
+  ProjectExpenseStatus,
   PurchaseOrder,
   PurchaseOrderStatus,
   SecurityDeposit,
@@ -478,6 +479,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       paidTo: String(d.paidTo ?? ''),
       amount: Number(d.amount ?? 0),
       paymentMode: (d.paymentMode as PaymentMode) ?? 'Bank Transfer',
+      status: (d.status === 'Unpaid' ? 'Unpaid' : 'Paid') as ProjectExpenseStatus,
       voucherNo: String(d.voucherNo ?? ''),
       remarks: String(d.remarks ?? ''),
     }));
@@ -1602,6 +1604,9 @@ export async function createProjectExpense(
   if (!isValidDateStr(input.expenseDate)) {
     throw new Error('Expense Date must use YYYY-MM-DD format.');
   }
+  if (input.status !== 'Paid' && input.status !== 'Unpaid') {
+    throw new Error('Expense status must be Paid or Unpaid.');
+  }
   const amount = Math.max(0.01, toNonNegNumber(input.amount));
   try {
     await setDoc(doc(db, 'projectExpenses', id), {
@@ -1614,6 +1619,7 @@ export async function createProjectExpense(
       paidTo: clampString(input.paidTo, BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
       amount,
       paymentMode: input.paymentMode,
+      status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
       createdAt: serverTimestamp(),
@@ -1637,6 +1643,9 @@ export async function updateProjectExpense(
   if (!isValidDateStr(input.expenseDate)) {
     throw new Error('Expense Date must use YYYY-MM-DD format.');
   }
+  if (input.status !== 'Paid' && input.status !== 'Unpaid') {
+    throw new Error('Expense status must be Paid or Unpaid.');
+  }
   const amount = Math.max(0.01, toNonNegNumber(input.amount));
   try {
     await updateDoc(doc(db, 'projectExpenses', id), {
@@ -1648,6 +1657,7 @@ export async function updateProjectExpense(
       paidTo: clampString(input.paidTo, BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
       amount,
       paymentMode: input.paymentMode,
+      status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
       updatedAt: serverTimestamp(),
@@ -3200,6 +3210,7 @@ export async function seedSampleOperationsData(uid: string, workspaceExists: boo
       paidTo: 'Sahyadri Earthmovers',
       amount: 42500,
       paymentMode: 'Bank Transfer',
+      status: 'Paid',
       voucherNo: 'EXP-2026-041',
       remarks: 'Foundation trench dewatering and backfilling.',
       createdAt: serverTimestamp(),
@@ -3216,6 +3227,7 @@ export async function seedSampleOperationsData(uid: string, workspaceExists: boo
       paidTo: 'Highway Fuel Station',
       amount: 18750,
       paymentMode: 'UPI',
+      status: 'Paid',
       voucherNo: 'EXP-2026-047',
       remarks: 'Site DG operation and pump flange delivery.',
       createdAt: serverTimestamp(),

@@ -8,6 +8,7 @@ export type CircleName = '' | 'GEC-I' | 'GEC-II';
 export type PaymentMode = 'Bank Transfer' | 'UPI' | 'Cash' | 'Cheque';
 export type LoanPaymentMode = PaymentMode;
 export type LoanStatus = 'Pending' | 'Partially Paid' | 'Paid';
+export type ProjectExpenseStatus = 'Paid' | 'Unpaid';
 export type VendorTxType = 'Purchase' | 'Payment';
 
 export interface WorkspaceProfile {
@@ -185,6 +186,7 @@ export interface ProjectExpense {
   paidTo: string;
   amount: number;
   paymentMode: PaymentMode;
+  status: ProjectExpenseStatus;
   voucherNo: string;
   remarks: string;
 }

@@ -576,13 +576,13 @@ async function main() {
 
     for (const { id, data: d } of projectExpenses) {
       await conn.query(
-        `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, voucher_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, status, voucher_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            expense_date = VALUES(expense_date), category = VALUES(category), title = VALUES(title),
            paid_to = VALUES(paid_to), amount = VALUES(amount), payment_mode = VALUES(payment_mode),
-           voucher_no = VALUES(voucher_no), remarks = VALUES(remarks)`,
+           status = VALUES(status), voucher_no = VALUES(voucher_no), remarks = VALUES(remarks)`,
         [
           id,
           uid,
@@ -594,6 +594,7 @@ async function main() {
           String(d.paidTo ?? ''),
           Number(d.amount ?? 0),
           coerceMode(d.paymentMode),
+          d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
           String(d.voucherNo ?? ''),
           String(d.remarks ?? ''),
         ],

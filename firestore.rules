@@ -305,12 +305,12 @@ service cloud.firestore {
     function isValidProjectExpense(data) {
       return data.keys().hasAll([
           'ownerId', 'workOrderId', 'workOrderNo', 'expenseDate', 'category',
-          'title', 'paidTo', 'amount', 'paymentMode', 'voucherNo', 'remarks',
+          'title', 'paidTo', 'amount', 'paymentMode', 'status', 'voucherNo', 'remarks',
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerId', 'workOrderId', 'workOrderNo', 'expenseDate', 'category',
-          'title', 'paidTo', 'amount', 'paymentMode', 'voucherNo', 'remarks',
+          'title', 'paidTo', 'amount', 'paymentMode', 'status', 'voucherNo', 'remarks',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -323,6 +323,7 @@ service cloud.firestore {
         && data.paidTo is string && data.paidTo.size() <= 120
         && isPosNumber(data.amount)
         && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque']
+        && data.status in ['Paid', 'Unpaid']
         && data.voucherNo is string && data.voucherNo.size() <= 64
         && data.remarks is string && data.remarks.size() <= 300;
     }
@@ -785,7 +786,7 @@ service cloud.firestore {
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'workOrderId', 'workOrderNo', 'expenseDate', 'category', 'title',
-          'paidTo', 'amount', 'paymentMode', 'voucherNo', 'remarks', 'updatedAt'
+          'paidTo', 'amount', 'paymentMode', 'status', 'voucherNo', 'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(expenseId) && isOwner(existing().ownerId);
     }

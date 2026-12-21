@@ -56,6 +56,7 @@ import type {
   LoanStatus,
   PaymentMode,
   ProjectExpense,
+  ProjectExpenseStatus,
   PurchaseOrder,
   PurchaseOrderStatus,
   SecurityDeposit,
@@ -91,6 +92,10 @@ function coercePaymentMode(val: unknown, fallback: PaymentMode = 'Bank Transfer'
   return BLUEPRINT_LIMITS.LabourPayment.paymentModes.includes(val as PaymentMode)
     ? (val as PaymentMode)
     : fallback;
+}
+
+function coerceProjectExpenseStatus(val: unknown): ProjectExpenseStatus {
+  return val === 'Unpaid' ? 'Unpaid' : 'Paid';
 }
 
 function sanitizeBalancePayments(
@@ -450,6 +455,14 @@ export function createApiRouter(): Router {
       if (cols.length === 0) {
         await pool.query(
           "ALTER TABLE security_deposits ADD COLUMN circle_name VARCHAR(16) NOT NULL DEFAULT '' AFTER po_number",
+        );
+      }
+      const [expStatusCols] = await pool.query<RowDataPacket[]>(
+        "SHOW COLUMNS FROM project_expenses LIKE 'status'",
+      );
+      if (expStatusCols.length === 0) {
+        await pool.query(
+          "ALTER TABLE project_expenses ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'Paid' AFTER payment_mode",
         );
       }
       await pool.query(`
@@ -1121,6 +1134,7 @@ export function createApiRouter(): Router {
         paidTo: String(d.paid_to ?? ''),
         amount: Number(d.amount ?? 0),
         paymentMode: coercePaymentMode(d.payment_mode),
+        status: coerceProjectExpenseStatus(d.status),
         voucherNo: String(d.voucher_no ?? ''),
         remarks: String(d.remarks ?? ''),
       }));
@@ -2122,11 +2136,15 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: 'Expense Date must use YYYY-MM-DD format.' });
         return;
       }
+      if (b.status !== 'Paid' && b.status !== 'Unpaid') {
+        res.status(400).json({ error: 'Expense status must be Paid or Unpaid.' });
+        return;
+      }
       const id = makeId('exp');
       await pool.query(
         `INSERT INTO project_expenses
-         (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, voucher_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, status, voucher_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -2138,6 +2156,7 @@ export function createApiRouter(): Router {
           clampString(String(b.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
           Math.max(0.01, toNonNegNumber(b.amount)),
           coercePaymentMode(b.paymentMode),
+          b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
         ],
@@ -2154,10 +2173,14 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: 'Expense Date must use YYYY-MM-DD format.' });
         return;
       }
+      if (b.status !== 'Paid' && b.status !== 'Unpaid') {
+        res.status(400).json({ error: 'Expense status must be Paid or Unpaid.' });
+        return;
+      }
       await pool.query(
         `UPDATE project_expenses SET
            work_order_id = ?, work_order_no = ?, expense_date = ?, category = ?, title = ?, paid_to = ?,
-           amount = ?, payment_mode = ?, voucher_no = ?, remarks = ?
+           amount = ?, payment_mode = ?, status = ?, voucher_no = ?, remarks = ?
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.workOrderId ?? ''),
@@ -2168,6 +2191,7 @@ export function createApiRouter(): Router {
           clampString(String(b.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
           Math.max(0.01, toNonNegNumber(b.amount)),
           coercePaymentMode(b.paymentMode),
+          b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
           req.params.id,
@@ -2967,10 +2991,10 @@ export function createApiRouter(): Router {
         );
 
         await conn.query(
-          `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, voucher_no, remarks)
+          `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, status, voucher_no, remarks)
            VALUES
-           (?, ?, ?, 'WO-2026-101', '2026-12-03', 'Equipment Rental', 'JCB Excavator & Dewatering Pump Hire (6 Days)', 'Sahyadri Earthmovers', 42500, 'Bank Transfer', 'EXP-2026-041', 'Foundation trench dewatering and backfilling.'),
-           (?, ?, ?, 'WO-2026-108', '2026-12-09', 'Site Fuel & Transport', 'Diesel Generator Fuel & Material Cartage', 'Highway Fuel Station', 18750, 'UPI', 'EXP-2026-047', 'Site DG operation and pump flange delivery.')`,
+           (?, ?, ?, 'WO-2026-101', '2026-12-03', 'Equipment Rental', 'JCB Excavator & Dewatering Pump Hire (6 Days)', 'Sahyadri Earthmovers', 42500, 'Bank Transfer', 'Paid', 'EXP-2026-041', 'Foundation trench dewatering and backfilling.'),
+           (?, ?, ?, 'WO-2026-108', '2026-12-09', 'Site Fuel & Transport', 'Diesel Generator Fuel & Material Cartage', 'Highway Fuel Station', 18750, 'UPI', 'Paid', 'EXP-2026-047', 'Site DG operation and pump flange delivery.')`,
           [makeId('exp'), uid, wo1Id, makeId('exp'), uid, wo2Id],
         );
 

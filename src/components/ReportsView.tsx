@@ -290,8 +290,8 @@ export function ReportsView({
         scoped.exps.reduce((s, e) => s + e.amount, 0),
         currency,
       )}`,
-      onExportPdf: () => exportProjectExpensesPdf(workspace, scoped.exps, filterSubtitle),
-      onExportExcel: () => exportProjectExpensesExcel(workspace, scoped.exps),
+      onExportPdf: () => exportProjectExpensesPdf(workspace, scoped.exps, filterSubtitle, workOrders),
+      onExportExcel: () => exportProjectExpensesExcel(workspace, scoped.exps, workOrders),
     },
     {
       id: 'loans',

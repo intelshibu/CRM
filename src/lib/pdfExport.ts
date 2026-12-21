@@ -828,10 +828,24 @@ export async function exportVendorLedgerPdf(
   doc.save(`vendor-ledger-${slug}-${todayIsoDate()}.pdf`);
 }
 
+function resolveExpenseClientName(expense: ProjectExpense, workOrders: WorkOrder[]): string {
+  if (expense.workOrderId) {
+    const byId = workOrders.find((w) => w.id === expense.workOrderId);
+    if (byId) return byId.clientName || byId.title || byId.workOrderNo;
+  }
+  if (expense.workOrderNo) {
+    const byNo = workOrders.find((w) => w.workOrderNo === expense.workOrderNo);
+    if (byNo) return byNo.clientName || byNo.title || byNo.workOrderNo;
+    return expense.workOrderNo;
+  }
+  return 'General';
+}
+
 export async function exportProjectExpensesPdf(
   workspace: WorkspaceProfile | null,
   expenses: ProjectExpense[],
   subtitle?: string,
+  workOrders: WorkOrder[] = [],
 ): Promise<void> {
   const { doc, currency, startY } = await createReportDoc({
     workspace,
@@ -840,27 +854,41 @@ export async function exportProjectExpensesPdf(
   });
 
   const totalAmount = expenses.reduce((s, e) => s + e.amount, 0);
+  const paidAmount = expenses.filter((e) => e.status !== 'Unpaid').reduce((s, e) => s + e.amount, 0);
+  const unpaidAmount = expenses.filter((e) => e.status === 'Unpaid').reduce((s, e) => s + e.amount, 0);
 
   reportTable(doc, {
     startY,
-    head: [['Date', 'Work Order', 'Category', 'Expense Title', 'Paid To', 'Mode', 'Voucher No', 'Amount']],
+    head: [['Date', 'Client Name', 'Category', 'Expense Title', 'Paid To', 'Mode', 'Status', 'Voucher No', 'Amount']],
     body: [
       ...expenses.map((e) => [
         e.expenseDate,
-        e.workOrderNo || 'General',
+        resolveExpenseClientName(e, workOrders),
         e.category,
         e.title,
         e.paidTo || '-',
         e.paymentMode,
+        e.status === 'Unpaid' ? 'Unpaid' : 'Paid',
         e.voucherNo || '-',
         formatPdfCurrency(e.amount, currency),
       ]),
-      ['TOTAL', '', '', `${expenses.length} Entries`, '', '', '', formatPdfCurrency(totalAmount, currency)],
+      [
+        'TOTAL',
+        '',
+        '',
+        `${expenses.length} Entries (Paid: ${formatPdfCurrency(paidAmount, currency)} | Unpaid: ${formatPdfCurrency(unpaidAmount, currency)})`,
+        '',
+        '',
+        '',
+        '',
+        formatPdfCurrency(totalAmount, currency),
+      ],
     ],
     columnStyles: {
       0: { halign: 'center' },
       5: { halign: 'center' },
-      7: { halign: 'right' },
+      6: { halign: 'center' },
+      8: { halign: 'right' },
     },
   });
 
@@ -1373,17 +1401,18 @@ export async function exportExecutiveFinancialPdf(params: {
     y = drawReportSectionHeading(doc, '6. Project Expenses', getLastY(doc, y + 60));
     reportTable(doc, {
       startY: y,
-      head: [['Date', 'WO No', 'Category', 'Title', 'Paid To', 'Mode', 'Amount']],
+      head: [['Date', 'Client Name', 'Category', 'Title', 'Paid To', 'Mode', 'Status', 'Amount']],
       body: projectExpenses.map((e) => [
         e.expenseDate,
-        e.workOrderNo || 'General',
+        resolveExpenseClientName(e, params.workOrders),
         e.category,
         e.title,
         e.paidTo || '-',
         e.paymentMode,
+        e.status === 'Unpaid' ? 'Unpaid' : 'Paid',
         formatPdfCurrency(e.amount, currency),
       ]),
-      columnStyles: { 0: { halign: 'center' }, 5: { halign: 'center' }, 6: { halign: 'right' } },
+      columnStyles: { 0: { halign: 'center' }, 5: { halign: 'center' }, 6: { halign: 'center' }, 7: { halign: 'right' } },
     });
   }
 

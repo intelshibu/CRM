@@ -92,6 +92,7 @@ export const BLUEPRINT_LIMITS = {
     title: { minLength: 1, maxLength: 160 },
     paidTo: { minLength: 0, maxLength: 120 },
     paymentModes: ['Bank Transfer', 'UPI', 'Cash', 'Cheque'] as const,
+    statuses: ['Paid', 'Unpaid'] as const,
     voucherNo: { minLength: 0, maxLength: 64 },
     remarks: { minLength: 0, maxLength: 300 },
   },

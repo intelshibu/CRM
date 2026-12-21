@@ -359,36 +359,52 @@ export function exportVendorLedgerExcel(
   );
 }
 
+function resolveExpenseClientName(expense: ProjectExpense, workOrders: WorkOrder[]): string {
+  if (expense.workOrderId) {
+    const byId = workOrders.find((w) => w.id === expense.workOrderId);
+    if (byId) return byId.clientName || byId.title || byId.workOrderNo;
+  }
+  if (expense.workOrderNo) {
+    const byNo = workOrders.find((w) => w.workOrderNo === expense.workOrderNo);
+    if (byNo) return byNo.clientName || byNo.title || byNo.workOrderNo;
+    return expense.workOrderNo;
+  }
+  return 'General';
+}
+
 export function exportProjectExpensesExcel(
   workspace: WorkspaceProfile | null,
   expenses: ProjectExpense[],
+  workOrders: WorkOrder[] = [],
 ): void {
   const currency = workspace?.currencyCode ?? 'INR';
   const total = expenses.reduce((s, e) => s + e.amount, 0);
   const rows: (string | number)[][] = [
     [
       'Expense Date',
-      'Work Order No',
+      'Client Name',
       'Category',
       'Title / Particulars',
       'Paid To',
       `Amount (${currency})`,
       'Payment Mode',
+      'Status',
       'Voucher No',
       'Remarks',
     ],
     ...expenses.map((e) => [
       e.expenseDate,
-      e.workOrderNo || 'General',
+      resolveExpenseClientName(e, workOrders),
       e.category,
       e.title,
       e.paidTo || '-',
       e.amount,
       e.paymentMode,
+      e.status === 'Unpaid' ? 'Unpaid' : 'Paid',
       e.voucherNo || '-',
       e.remarks || '',
     ]),
-    ['TOTAL', `${expenses.length} Entries`, '', '', '', total, '', '', ''],
+    ['TOTAL', `${expenses.length} Entries`, '', '', '', total, '', '', '', ''],
   ];
   saveWorkbook([{ name: 'Project Expenses', rows }], `project-expenses-${todayIsoDate()}.xlsx`);
 }
@@ -764,8 +780,8 @@ export function exportExecutiveFinancialExcel(params: {
       {
         name: 'Project Expenses',
         rows: [
-          ['Expense Date', 'Work Order No', 'Category', 'Title', 'Paid To', `Amount (${currency})`, 'Payment Mode', 'Voucher No', 'Remarks'],
-          ...projectExpenses.map((e) => [e.expenseDate, e.workOrderNo || 'General', e.category, e.title, e.paidTo || '-', e.amount, e.paymentMode, e.voucherNo || '-', e.remarks || '']),
+          ['Expense Date', 'Client Name', 'Category', 'Title', 'Paid To', `Amount (${currency})`, 'Payment Mode', 'Status', 'Voucher No', 'Remarks'],
+          ...projectExpenses.map((e) => [e.expenseDate, resolveExpenseClientName(e, params.workOrders), e.category, e.title, e.paidTo || '-', e.amount, e.paymentMode, e.status === 'Unpaid' ? 'Unpaid' : 'Paid', e.voucherNo || '-', e.remarks || '']),
         ],
       },
       {

@@ -13,6 +13,7 @@ import type {
   CurrencyCode,
   PaymentMode,
   ProjectExpense,
+  ProjectExpenseStatus,
   WorkOrder,
   WorkspaceProfile,
 } from '../types/domain';
@@ -35,6 +36,7 @@ export function ProjectExpensesView({
   const [search, setSearch] = useState('');
   const [woFilter, setWoFilter] = useState<string>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | ProjectExpenseStatus>('ALL');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<ProjectExpense | null>(null);
@@ -46,11 +48,40 @@ export function ProjectExpensesView({
     paidTo: '',
     amount: '',
     paymentMode: 'Bank Transfer' as PaymentMode,
+    status: '' as '' | ProjectExpenseStatus,
     voucherNo: '',
     remarks: '',
   });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const clientNameByWoId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const w of workOrders) {
+      map.set(w.id, w.clientName || w.title || w.workOrderNo);
+    }
+    return map;
+  }, [workOrders]);
+
+  const clientNameByWoNo = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const w of workOrders) {
+      if (w.workOrderNo) {
+        map.set(w.workOrderNo, w.clientName || w.title || w.workOrderNo);
+      }
+    }
+    return map;
+  }, [workOrders]);
+
+  const getClientName = (entry: ProjectExpense): string => {
+    if (entry.workOrderId && clientNameByWoId.has(entry.workOrderId)) {
+      return clientNameByWoId.get(entry.workOrderId)!;
+    }
+    if (entry.workOrderNo && clientNameByWoNo.has(entry.workOrderNo)) {
+      return clientNameByWoNo.get(entry.workOrderNo)!;
+    }
+    return entry.workOrderNo ? entry.workOrderNo : 'General';
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -59,27 +90,37 @@ export function ProjectExpensesView({
         if (woFilter === 'GENERAL' && e.workOrderNo !== '') return false;
         if (woFilter !== 'ALL' && woFilter !== 'GENERAL' && e.workOrderNo !== woFilter) return false;
         if (categoryFilter !== 'ALL' && e.category !== categoryFilter) return false;
+        const entryStatus: ProjectExpenseStatus = e.status === 'Unpaid' ? 'Unpaid' : 'Paid';
+        if (statusFilter !== 'ALL' && entryStatus !== statusFilter) return false;
         if (!q) return true;
+        const clientName =
+          (e.workOrderId && clientNameByWoId.get(e.workOrderId)) ||
+          (e.workOrderNo && clientNameByWoNo.get(e.workOrderNo)) ||
+          e.workOrderNo ||
+          'General';
         return (
           e.title.toLowerCase().includes(q) ||
           e.paidTo.toLowerCase().includes(q) ||
-          e.workOrderNo.toLowerCase().includes(q) ||
+          clientName.toLowerCase().includes(q) ||
           e.category.toLowerCase().includes(q) ||
-          e.voucherNo.toLowerCase().includes(q)
+          e.voucherNo.toLowerCase().includes(q) ||
+          entryStatus.toLowerCase().includes(q)
         );
       })
       .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
-  }, [projectExpenses, search, woFilter, categoryFilter]);
+  }, [projectExpenses, search, woFilter, categoryFilter, statusFilter, clientNameByWoId, clientNameByWoNo]);
 
   const totals = useMemo(() => {
     const totalAmount = filtered.reduce((s, e) => s + e.amount, 0);
-    const woLinkedAmount = filtered
-      .filter((e) => Boolean(e.workOrderNo))
-      .reduce((s, e) => s + e.amount, 0);
+    const paidEntries = filtered.filter((e) => e.status !== 'Unpaid');
+    const unpaidEntries = filtered.filter((e) => e.status === 'Unpaid');
     return {
       totalAmount,
       count: filtered.length,
-      woLinkedAmount,
+      paidAmount: paidEntries.reduce((s, e) => s + e.amount, 0),
+      paidCount: paidEntries.length,
+      unpaidAmount: unpaidEntries.reduce((s, e) => s + e.amount, 0),
+      unpaidCount: unpaidEntries.length,
     };
   }, [filtered]);
 
@@ -93,6 +134,7 @@ export function ProjectExpensesView({
       paidTo: '',
       amount: '',
       paymentMode: 'Bank Transfer',
+      status: '',
       voucherNo: `EXP-${new Date().getFullYear()}-${String(projectExpenses.length + 101)}`,
       remarks: '',
     });
@@ -110,6 +152,7 @@ export function ProjectExpensesView({
       paidTo: entry.paidTo,
       amount: String(entry.amount),
       paymentMode: entry.paymentMode,
+      status: entry.status === 'Unpaid' ? 'Unpaid' : 'Paid',
       voucherNo: entry.voucherNo,
       remarks: entry.remarks,
     });
@@ -136,6 +179,10 @@ export function ProjectExpensesView({
       setFormError('Client Name is required.');
       return;
     }
+    if (form.status !== 'Paid' && form.status !== 'Unpaid') {
+      setFormError('Status (Paid / Unpaid) is required.');
+      return;
+    }
     const payload = {
       workOrderId: wo.id,
       workOrderNo: wo.workOrderNo,
@@ -145,6 +192,7 @@ export function ProjectExpensesView({
       paidTo: form.paidTo,
       amount,
       paymentMode: form.paymentMode,
+      status: form.status,
       voucherNo: form.voucherNo,
       remarks: form.remarks,
     };
@@ -173,18 +221,21 @@ export function ProjectExpensesView({
           <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
             {formatCurrency(totals.totalAmount, currency)}
           </div>
+          <div className="text-xs text-slate-500 mt-1">{totals.count} entries</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs text-slate-500">Work-Order Linked Spend</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-blue-700 mt-1">
-            {formatCurrency(totals.woLinkedAmount, currency)}
+          <div className="text-xs text-slate-500">Paid Expenses</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
+            {formatCurrency(totals.paidAmount, currency)}
           </div>
+          <div className="text-xs text-slate-500 mt-1">{totals.paidCount} paid</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs text-slate-500">Expense Entries</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {totals.count}
+          <div className="text-xs text-slate-500">Unpaid Expenses</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-amber-700 mt-1">
+            {formatCurrency(totals.unpaidAmount, currency)}
           </div>
+          <div className="text-xs text-slate-500 mt-1">{totals.unpaidCount} unpaid</div>
         </div>
       </div>
 
@@ -197,7 +248,7 @@ export function ProjectExpensesView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search expense, payee, voucher..."
+              placeholder="Search client, expense, payee..."
               className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-60"
             />
           </div>
@@ -205,14 +256,14 @@ export function ProjectExpensesView({
           <select
             value={woFilter}
             onChange={(e) => setWoFilter(e.target.value)}
-            aria-label="Filter by Work Order"
+            aria-label="Filter by Client Name"
             className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
-            <option value="ALL">All Work Orders</option>
+            <option value="ALL">All Clients</option>
             <option value="GENERAL">General Overhead (Unlinked)</option>
             {workOrders.map((w) => (
               <option key={w.id} value={w.workOrderNo}>
-                {w.workOrderNo}
+                {w.clientName || w.title}
               </option>
             ))}
           </select>
@@ -230,12 +281,23 @@ export function ProjectExpensesView({
               </option>
             ))}
           </select>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | ProjectExpenseStatus)}
+            aria-label="Filter by Status"
+            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="Paid">Paid</option>
+            <option value="Unpaid">Unpaid</option>
+          </select>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={() => exportProjectExpensesExcel(workspace, filtered)}
+            onClick={() => exportProjectExpensesExcel(workspace, filtered, workOrders)}
             disabled={filtered.length === 0}
             className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
           >
@@ -244,7 +306,7 @@ export function ProjectExpensesView({
           </button>
           <button
             type="button"
-            onClick={() => exportProjectExpensesPdf(workspace, filtered)}
+            onClick={() => exportProjectExpensesPdf(workspace, filtered, undefined, workOrders)}
             disabled={filtered.length === 0}
             className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
           >
@@ -269,10 +331,11 @@ export function ProjectExpensesView({
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
                 <th className="py-3 px-4 whitespace-nowrap">Expense Date</th>
-                <th className="py-3 px-4 whitespace-nowrap">Work Order</th>
+                <th className="py-3 px-4 whitespace-nowrap">Client Name</th>
                 <th className="py-3 px-4">Expense Particulars & Payee</th>
                 <th className="py-3 px-4 whitespace-nowrap">Category</th>
                 <th className="py-3 px-4 whitespace-nowrap">Mode & Voucher</th>
+                <th className="py-3 px-4 whitespace-nowrap">Status</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Amount</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
               </tr>
@@ -280,18 +343,20 @@ export function ProjectExpensesView({
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 px-4 text-center text-slate-500">
+                  <td colSpan={8} className="py-12 px-4 text-center text-slate-500">
                     No project expenses recorded yet. Click "Record Expense" to add a project cost entry.
                   </td>
                 </tr>
               ) : (
-                filtered.map((entry) => (
+                filtered.map((entry) => {
+                  const status: ProjectExpenseStatus = entry.status === 'Unpaid' ? 'Unpaid' : 'Paid';
+                  return (
                   <tr key={entry.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
                       {entry.expenseDate}
                     </td>
-                    <td className="py-3 px-4 font-mono text-xs font-semibold text-blue-700 whitespace-nowrap">
-                      {entry.workOrderNo || 'General'}
+                    <td className="py-3 px-4 text-xs font-semibold text-blue-700 whitespace-nowrap">
+                      {getClientName(entry)}
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-medium text-slate-900">{entry.title}</div>
@@ -309,6 +374,17 @@ export function ProjectExpensesView({
                       <div className="font-mono text-xs text-slate-500">
                         {entry.voucherNo || '—'}
                       </div>
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <span
+                        className={`inline-block text-xs font-semibold px-2 py-0.5 rounded ${
+                          status === 'Paid'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+                        }`}
+                      >
+                        {status}
+                      </span>
                     </td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                       {formatCurrency(entry.amount, currency)}
@@ -334,7 +410,8 @@ export function ProjectExpensesView({
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -474,6 +551,27 @@ export function ProjectExpensesView({
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Status *
+            </label>
+            <select
+              required
+              value={form.status}
+              onChange={(e) =>
+                setForm({ ...form, status: e.target.value as '' | ProjectExpenseStatus })
+              }
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+            >
+              <option value="">Select Status</option>
+              {BLUEPRINT_LIMITS.ProjectExpense.statuses.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
