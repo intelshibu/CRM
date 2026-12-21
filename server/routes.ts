@@ -465,10 +465,7 @@ export function createApiRouter(): Router {
     }
   })();
 
-  const resolveSdReminderRecipient = (ownerEmail: string): string => {
-    const override = (process.env.SD_REMINDER_EMAIL || '').trim();
-    return override && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(override) ? override : ownerEmail;
-  };
+  const resolveSdReminderRecipient = (ownerEmail: string): string => ownerEmail;
 
   const mapInvoiceForReminder = (r: RowDataPacket): Invoice => ({
     id: String(r.id),

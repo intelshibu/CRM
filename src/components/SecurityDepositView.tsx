@@ -326,13 +326,21 @@ export function SecurityDepositView({
 
     const wo = workOrders.find((w) => w.id === form.workOrderId);
     const selectedPo = poOptions.find((o) => o.key === form.poKey);
+    const autoPoNumber = (
+      selectedPo?.poNumber ||
+      wo?.poNumber ||
+      formMatchedInvoice?.poNo ||
+      (editingEntry && editingEntry.workOrderId === form.workOrderId ? editingEntry.poNumber : '')
+    ).trim();
 
     if (!wo) {
       setFormError('Client Name is required.');
       return;
     }
-    if (!selectedPo) {
-      setFormError('P.O No is required.');
+    if (!autoPoNumber) {
+      setFormError(
+        'P.O No is required. Add a P.O No in Work Orders, Purchase Orders, or APDCL Invoices for this client.',
+      );
       return;
     }
     if (!form.circleName) {
@@ -376,14 +384,14 @@ export function SecurityDepositView({
       return;
     }
 
-    const fallbackPoNumber = selectedPo.poNumber;
+    const fallbackPoNumber = autoPoNumber;
 
     setSaving(true);
     try {
       const payload = {
         workOrderId: wo.id,
         workOrderNo: wo.workOrderNo,
-        poId: selectedPo.poId,
+        poId: selectedPo?.poId ?? '',
         poNumber: fallbackPoNumber,
         circleName: coerceCircleName(form.circleName),
         subDivisionName: form.subDivisionName,
@@ -915,34 +923,21 @@ export function SecurityDepositView({
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 P.O No *
               </label>
-              <select
+              <input
+                type="text"
                 required
-                value={form.poKey}
-                onChange={(e) => {
-                  const nextPoKey = e.target.value;
-                  const matchedInv = resolveMatchedInvoiceForForm(form.workOrderId, nextPoKey);
-                  const nextCircle = matchedInv
-                    ? inferCircleFromInvoice(matchedInv) || form.circleName
-                    : form.circleName;
-                  const nextCompletion = matchedInv?.dateOfCompletion || form.completionDate;
-                  const invAmount = getInvoiceBillAmount(matchedInv);
-                  setForm({
-                    ...form,
-                    poKey: nextPoKey,
-                    circleName: nextCircle,
-                    completionDate: nextCompletion,
-                    totalBillValue: invAmount > 0 ? String(invAmount) : form.totalBillValue,
-                  });
-                }}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
-              >
-                <option value="">Select P.O No</option>
-                {poOptions.map((p) => (
-                  <option key={p.key} value={p.key}>
-                    {p.poNumber}
-                  </option>
-                ))}
-              </select>
+                readOnly
+                value={
+                  poOptions.find((p) => p.key === form.poKey)?.poNumber ||
+                  workOrderById.get(form.workOrderId)?.poNumber ||
+                  formMatchedInvoice?.poNo ||
+                  (editingEntry && editingEntry.workOrderId === form.workOrderId
+                    ? editingEntry.poNumber
+                    : '')
+                }
+                placeholder="Auto-fetched from Client Name"
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-md text-slate-800 cursor-not-allowed"
+              />
             </div>
 
             <div>
