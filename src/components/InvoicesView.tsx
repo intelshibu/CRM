@@ -1105,6 +1105,7 @@ export function InvoicesView({
         uid={uid}
         workspace={workspace}
         workOrders={workOrders}
+        invoices={invoices}
         projectBills={projectBills}
         readOnly={readOnly}
       />

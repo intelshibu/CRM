@@ -29,6 +29,7 @@ import {
 } from '../lib/validation';
 import type {
   CurrencyCode,
+  Invoice,
   ProjectBill,
   WorkOrder,
   WorkspaceProfile,
@@ -39,6 +40,7 @@ interface ProjectBillsSectionProps {
   uid: string;
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
+  invoices: Invoice[];
   projectBills: ProjectBill[];
   readOnly?: boolean;
 }
@@ -55,6 +57,7 @@ interface BillLineItemDraft {
 }
 
 interface BillFormState {
+  invoiceId: string;
   workOrderId: string;
   nameOfWork: string;
   workOrderNo: string;
@@ -101,6 +104,7 @@ function suggestNextBillNo(existing: ProjectBill[]): string {
 
 function buildInitialBillForm(existing: ProjectBill[]): BillFormState {
   return {
+    invoiceId: '',
     workOrderId: '',
     nameOfWork: '',
     workOrderNo: '',
@@ -122,6 +126,7 @@ function formFromBill(
   existing: ProjectBill[],
 ): BillFormState {
   return {
+    invoiceId: '',
     workOrderId: bill.workOrderId,
     nameOfWork: bill.nameOfWork,
     workOrderNo: bill.workOrderNo,
@@ -513,6 +518,7 @@ export function ProjectBillsSection({
   uid,
   workspace,
   workOrders,
+  invoices,
   projectBills,
   readOnly = false,
 }: ProjectBillsSectionProps) {
@@ -596,6 +602,30 @@ export function ProjectBillsSection({
     setForm(formFromBill(bill, true, projectBills));
     setFormError(null);
     setModalOpen(true);
+  };
+
+  const handlePrefillInvoice = (invId: string) => {
+    if (!invId) {
+      setForm((prev) => ({
+        ...prev,
+        invoiceId: '',
+      }));
+      return;
+    }
+    const inv = invoices.find((i) => i.id === invId);
+    if (!inv) return;
+    const nameOfWorkText = inv.items[0]?.description || inv.workOrderNo || 'Project Bill';
+    setForm((prev) => ({
+      ...prev,
+      invoiceId: inv.id,
+      workOrderId: inv.workOrderId,
+      nameOfWork: nameOfWorkText,
+      workOrderNo: inv.workOrderNo,
+      poNo: inv.poNo,
+      billNo: inv.invoiceNo,
+      bookNo: inv.mbNo,
+      pageNo: inv.pageNo,
+    }));
   };
 
   const handlePrefillWorkOrder = (woId: string) => {
@@ -911,31 +941,30 @@ export function ProjectBillsSection({
             </div>
           )}
 
-          {/* Fixed Contractor & Optional Work Order Prefill */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3.5">
-            <div className="lg:col-span-2 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                  Name of Contractor &amp; GST No
-                </span>
-                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                  <Lock className="w-3 h-3" />
-                  Fixed
-                </span>
-              </div>
-              <div className="text-xs font-semibold text-slate-900">
-                {DEFAULT_BILL_PROFILE.contractorName}
-              </div>
-              <div className="text-xs font-mono text-slate-700">
-                GST NO : {DEFAULT_BILL_PROFILE.gstNo}
-              </div>
+          {/* Prefill from Tax Invoice (Optional) & Work Order */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3.5">
+            <div>
+              <label className={labelCls}>Prefill from Tax Invoice (Optional)</label>
+              <select
+                value={form.invoiceId}
+                onChange={(e) => handlePrefillInvoice(e.target.value)}
+                className={inputCls}
+              >
+                <option value="">Manual entry / Custom bill...</option>
+                {invoices.map((inv) => (
+                  <option key={inv.id} value={inv.id}>
+                    {inv.invoiceNo} — {inv.billedToName || inv.workOrderNo} ({formatCurrency(inv.roundedOffTotal, currency)})
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className={labelCls}>Prefill from Work Order (Optional)</label>
               <select
                 value={form.workOrderId}
                 onChange={(e) => handlePrefillWorkOrder(e.target.value)}
-                className={inputCls}
+                disabled={Boolean(form.invoiceId)}
+                className={`${inputCls} ${form.invoiceId ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : ''}`}
               >
                 <option value="">Manual entry / Custom work...</option>
                 {workOrders.map((wo) => (
@@ -947,79 +976,113 @@ export function ProjectBillsSection({
             </div>
           </div>
 
-          {/* Editable Header Fields */}
+          {/* Header Fields (Non-editable if prefilled from invoice) */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="md:col-span-4">
-              <label className={labelCls}>Name of Work *</label>
+              <label className={`${labelCls} flex items-center justify-between`}>
+                <span>Name of Work *</span>
+                {Boolean(form.invoiceId) && (
+                  <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 font-normal">
+                    <Lock className="w-2.5 h-2.5" /> Locked from Tax Invoice
+                  </span>
+                )}
+              </label>
               <textarea
                 rows={2}
                 required
+                readOnly={Boolean(form.invoiceId)}
+                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.nameOfWork.maxLength}
                 value={form.nameOfWork}
                 onChange={(e) => setForm((p) => ({ ...p, nameOfWork: e.target.value }))}
                 placeholder="e.g. Construction of 11KV line and 11/0.4KV, 1x200KVA Substation..."
-                className={inputCls}
+                className={Boolean(form.invoiceId) ? `${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : inputCls}
               />
             </div>
 
             <div className="md:col-span-2">
-              <label className={labelCls}>Work Order No</label>
+              <label className={`${labelCls} flex items-center justify-between`}>
+                <span>Work Order No</span>
+                {Boolean(form.invoiceId) && <Lock className="w-2.5 h-2.5 text-slate-400" />}
+              </label>
               <input
                 type="text"
+                readOnly={Boolean(form.invoiceId)}
+                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.workOrderNo.maxLength}
                 value={form.workOrderNo}
                 onChange={(e) => setForm((p) => ({ ...p, workOrderNo: e.target.value }))}
                 placeholder="CEO/GEC-1/Acctt-62/2025-26/2403 Dated - 07/07/2026"
-                className={`${inputCls} font-mono`}
+                className={Boolean(form.invoiceId) ? `${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : `${inputCls} font-mono`}
               />
             </div>
 
             <div>
-              <label className={labelCls}>P.O No</label>
+              <label className={`${labelCls} flex items-center justify-between`}>
+                <span>P.O No</span>
+                {Boolean(form.invoiceId) && <Lock className="w-2.5 h-2.5 text-slate-400" />}
+              </label>
               <input
                 type="text"
+                readOnly={Boolean(form.invoiceId)}
+                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.poNo.maxLength}
                 value={form.poNo}
                 onChange={(e) => setForm((p) => ({ ...p, poNo: e.target.value }))}
                 placeholder="5600022179"
-                className={`${inputCls} font-mono`}
+                className={Boolean(form.invoiceId) ? `${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : `${inputCls} font-mono`}
               />
             </div>
 
             <div>
-              <label className={labelCls}>Bill No *</label>
+              <label className={`${labelCls} flex items-center justify-between`}>
+                <span>Bill No *</span>
+                {Boolean(form.invoiceId) && <Lock className="w-2.5 h-2.5 text-slate-400" />}
+              </label>
               <input
                 type="text"
                 required
+                readOnly={Boolean(form.invoiceId)}
+                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.billNo.maxLength}
                 value={form.billNo}
                 onChange={(e) => setForm((p) => ({ ...p, billNo: e.target.value }))}
                 placeholder="SE/26-27/01"
-                className={`${inputCls} font-mono`}
+                className={Boolean(form.invoiceId) ? `${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : `${inputCls} font-mono`}
               />
             </div>
 
             <div className="md:col-span-2">
-              <label className={labelCls}>Book No (Shared Measurement Book)</label>
+              <label className={`${labelCls} flex items-center justify-between`}>
+                <span>Book No (Measurement Book)</span>
+                {Boolean(form.invoiceId) && <Lock className="w-2.5 h-2.5 text-slate-400" />}
+              </label>
               <input
                 type="text"
+                readOnly={Boolean(form.invoiceId)}
+                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.bookNo.maxLength}
                 value={form.bookNo}
                 onChange={(e) => setForm((p) => ({ ...p, bookNo: e.target.value }))}
                 placeholder="CESD - 455"
-                className={inputCls}
+                className={Boolean(form.invoiceId) ? `${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : inputCls}
               />
             </div>
 
             <div className="md:col-span-2">
-              <label className={labelCls}>Page No (Shared Measurement Book)</label>
+              <label className={`${labelCls} flex items-center justify-between`}>
+                <span>Page No (Measurement Book)</span>
+                {Boolean(form.invoiceId) && <Lock className="w-2.5 h-2.5 text-slate-400" />}
+              </label>
               <input
                 type="text"
+                readOnly={Boolean(form.invoiceId)}
+                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.pageNo.maxLength}
                 value={form.pageNo}
                 onChange={(e) => setForm((p) => ({ ...p, pageNo: e.target.value }))}
                 placeholder="Page No 74 - 81"
-                className={inputCls}
+                className={Boolean(form.invoiceId) ? `${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : inputCls}
               />
             </div>
           </div>
