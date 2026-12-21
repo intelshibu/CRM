@@ -26,6 +26,7 @@ import {
   toNonNegNumber,
 } from '../src/lib/validation.ts';
 import { numberToIndianRupeesWords, todayIsoDate } from '../src/lib/format.ts';
+import { coerceCircleName } from '../src/lib/sdReminder.ts';
 import type {
   BalancePaymentEntry,
   CurrencyCode,
@@ -429,6 +430,22 @@ export function createApiRouter(): Router {
   const router = Router();
   const pool = getMariaPool();
 
+  // Ensure newer optional columns exist on live MariaDB instances without manual SQL.
+  void (async () => {
+    try {
+      const [cols] = await pool.query<RowDataPacket[]>(
+        "SHOW COLUMNS FROM security_deposits LIKE 'circle_name'",
+      );
+      if (cols.length === 0) {
+        await pool.query(
+          "ALTER TABLE security_deposits ADD COLUMN circle_name VARCHAR(16) NOT NULL DEFAULT '' AFTER po_number",
+        );
+      }
+    } catch (err) {
+      console.warn('[MariaDB schema check] security_deposits.circle_name check skipped:', err);
+    }
+  })();
+
   // ---------------------------------------------------------------------------
   // Health & Authentication
   // ---------------------------------------------------------------------------
@@ -817,6 +834,7 @@ export function createApiRouter(): Router {
         workOrderNo: String(d.work_order_no ?? ''),
         poId: String(d.po_id ?? ''),
         poNumber: String(d.po_number ?? ''),
+        circleName: coerceCircleName(d.circle_name),
         subDivisionName: String(d.sub_division_name ?? ''),
         commencementDate: String(d.commencement_date ?? ''),
         completionDate: String(d.completion_date ?? ''),
@@ -1364,8 +1382,8 @@ export function createApiRouter(): Router {
       const id = makeId('sd');
       await pool.query(
         `INSERT INTO security_deposits
-         (id, owner_id, work_order_id, work_order_no, po_id, po_number, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, po_id, po_number, circle_name, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -1373,6 +1391,7 @@ export function createApiRouter(): Router {
           clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.workOrderNo.maxLength),
           String(b.poId ?? ''),
           clampString(String(b.poNumber ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.poNumber.maxLength),
+          coerceCircleName(b.circleName),
           clampString(String(b.subDivisionName ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.subDivisionName.maxLength),
           String(b.commencementDate ?? ''),
           String(b.completionDate ?? ''),
@@ -1421,7 +1440,7 @@ export function createApiRouter(): Router {
       const securityAmount = calculateSecurityAmount(totalBillValue);
       await pool.query(
         `UPDATE security_deposits SET
-           work_order_id = ?, work_order_no = ?, po_id = ?, po_number = ?, sub_division_name = ?,
+           work_order_id = ?, work_order_no = ?, po_id = ?, po_number = ?, circle_name = ?, sub_division_name = ?,
            commencement_date = ?, completion_date = ?, cb_no = ?, cb_date = ?, mb_page_no = ?,
            total_bill_value = ?, security_amount = ?, status = ?, remarks = ?
          WHERE id = ? AND owner_id = ?`,
@@ -1430,6 +1449,7 @@ export function createApiRouter(): Router {
           clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.workOrderNo.maxLength),
           String(b.poId ?? ''),
           clampString(String(b.poNumber ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.poNumber.maxLength),
+          coerceCircleName(b.circleName),
           clampString(String(b.subDivisionName ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.subDivisionName.maxLength),
           String(b.commencementDate ?? ''),
           String(b.completionDate ?? ''),
@@ -2566,10 +2586,10 @@ export function createApiRouter(): Router {
         );
 
         await conn.query(
-          `INSERT INTO security_deposits (id, owner_id, work_order_id, work_order_no, po_id, po_number, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
+          `INSERT INTO security_deposits (id, owner_id, work_order_id, work_order_no, po_id, po_number, circle_name, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
            VALUES
-           (?, ?, ?, 'WO-2026-101', ?, 'PO-2026-4412', '33/11 KV Central Sub-Division', '2026-09-10', '2026-12-05', 'CB-1104/26', '2026-12-08', 'MB-14 / Pg 42-48', 1450000, 145000, 'Held', '10% Security Money retained against final substation feeder bill.'),
-           (?, ?, ?, 'WO-2026-108', ?, 'PO-2026-4509', 'North Industrial Electrical Sub-Division', '2026-10-22', '2026-12-12', 'CB-1189/26', '2026-12-14', 'MB-19 / Pg 11-16', 920004, 92000, 'Held', '10% Security Money against HT line augmentation bill.')`,
+           (?, ?, ?, 'WO-2026-101', ?, 'PO-2026-4412', 'GEC-I', '33/11 KV Central Sub-Division', '2026-09-10', '2026-12-05', 'CB-1104/26', '2026-12-08', 'MB-14 / Pg 42-48', 1450000, 145000, 'Held', '10% Security Money retained against final substation feeder bill.'),
+           (?, ?, ?, 'WO-2026-108', ?, 'PO-2026-4509', 'GEC-II', 'North Industrial Electrical Sub-Division', '2026-10-22', '2026-12-12', 'CB-1189/26', '2026-12-14', 'MB-19 / Pg 11-16', 920004, 92000, 'Held', '10% Security Money against HT line augmentation bill.')`,
           [makeId('sd'), uid, wo1Id, po1Id, makeId('sd'), uid, wo2Id, po2Id],
         );
 

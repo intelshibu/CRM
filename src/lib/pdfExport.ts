@@ -2,6 +2,7 @@ import jsPDF, { GState } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { formatDisplayDate, formatPdfCurrency, formatNumber, numberToIndianRupeesWords, todayIsoDate } from './format';
 import { BLUEPRINT_LIMITS } from './validation';
+import { computeSdWithdrawalReminder } from './sdReminder';
 import type { GstSummaryData } from './gstSummary';
 import type {
   CurrencyCode,
@@ -229,6 +230,7 @@ export function exportSecurityDepositsPdf(
   workspace: WorkspaceProfile | null,
   entries: SecurityDeposit[],
   subtitle?: string,
+  invoices: Invoice[] = [],
 ): void {
   const { doc, currency, startY } = createReportDoc({
     workspace,
@@ -244,8 +246,9 @@ export function exportSecurityDepositsPdf(
     head: [
       [
         'Work Order / P.O.',
+        'Circle',
         'Name of Sub-Division',
-        'Commencement / Completion',
+        'Completion / Due Date',
         'C.B No & Date',
         'MB Page No',
         'Total Bill Value',
@@ -254,18 +257,23 @@ export function exportSecurityDepositsPdf(
       ],
     ],
     body: [
-      ...entries.map((e) => [
-        `${e.workOrderNo || '-'} / ${e.poNumber || '-'}`,
-        e.subDivisionName || '-',
-        `${e.commencementDate || '-'} to ${e.completionDate || '-'}`,
-        `${e.cbNo || '-'} (${e.cbDate || '-'})`,
-        e.mbPageNo || '-',
-        formatPdfCurrency(e.totalBillValue, currency),
-        formatPdfCurrency(e.securityAmount, currency),
-        e.status,
-      ]),
+      ...entries.map((e) => {
+        const rem = computeSdWithdrawalReminder(e, invoices);
+        return [
+          `${e.workOrderNo || '-'} / ${e.poNumber || '-'}`,
+          rem.circleName || '-',
+          e.subDivisionName || '-',
+          `${rem.completionDate || '-'}\nDue: ${rem.dueDate || '-'}`,
+          `${e.cbNo || '-'} (${e.cbDate || '-'})`,
+          e.mbPageNo || '-',
+          formatPdfCurrency(e.totalBillValue, currency),
+          formatPdfCurrency(e.securityAmount, currency),
+          e.status,
+        ];
+      }),
       [
         'TOTAL',
+        '',
         `${entries.length} Entries`,
         '',
         '',
@@ -816,9 +824,10 @@ export function exportExecutiveFinancialPdf(params: {
   doc.text('4. SD Money (Work Order & P.O. Linked)', 40, y);
   autoTable(doc, {
     startY: y + 8,
-    head: [['WO / P.O.', 'Sub-Division', 'Start / End', 'C.B No (Date) / MB', 'Bill Value', '10% Security', 'Status']],
+    head: [['WO / P.O.', 'Circle', 'Sub-Division', 'Start / End', 'C.B No (Date) / MB', 'Bill Value', '10% Security', 'Status']],
     body: securityDeposits.map((s) => [
       `${s.workOrderNo || '-'} / ${s.poNumber || '-'}`,
+      s.circleName || '-',
       s.subDivisionName || '-',
       `${s.commencementDate || '-'} / ${s.completionDate || '-'}`,
       `${s.cbNo || '-'} (${s.cbDate || '-'}) / ${s.mbPageNo || '-'}`,
@@ -828,7 +837,7 @@ export function exportExecutiveFinancialPdf(params: {
     ]),
     styles: { fontSize: 7.5, cellPadding: 4 },
     headStyles: { fillColor: [30, 41, 59], textColor: 255 },
-    columnStyles: { 4: { halign: 'right' }, 5: { halign: 'right' } },
+    columnStyles: { 5: { halign: 'right' }, 6: { halign: 'right' } },
   });
 
   y = getLastY(doc, y + 60);

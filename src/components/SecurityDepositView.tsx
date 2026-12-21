@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Bell,
   CheckCircle2,
   FileDown,
   FileSpreadsheet,
   Lock,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
 } from 'lucide-react';
@@ -15,12 +17,21 @@ import {
   updateSecurityDeposit,
   updateSecurityDepositStatus,
 } from '../lib/firestoreService';
-import { formatCurrency } from '../lib/format';
+import { formatCurrency, formatDisplayDate } from '../lib/format';
 import { exportSecurityDepositsExcel } from '../lib/excelExport';
 import { exportSecurityDepositsPdf } from '../lib/pdfExport';
+import {
+  coerceCircleName,
+  computeSdWithdrawalReminder,
+  findMatchingInvoiceForSd,
+  inferCircleFromInvoice,
+  type SdWithdrawalReminder,
+} from '../lib/sdReminder';
 import { BLUEPRINT_LIMITS, calculateSecurityAmount } from '../lib/validation';
 import type {
+  CircleName,
   CurrencyCode,
+  Invoice,
   PurchaseOrder,
   SecurityDeposit,
   SecurityDepositStatus,
@@ -35,6 +46,7 @@ interface SecurityDepositViewProps {
   workOrders: WorkOrder[];
   purchaseOrders: PurchaseOrder[];
   securityDeposits: SecurityDeposit[];
+  invoices: Invoice[];
 }
 
 export function SecurityDepositView({
@@ -43,17 +55,20 @@ export function SecurityDepositView({
   workOrders,
   purchaseOrders,
   securityDeposits,
+  invoices,
 }: SecurityDepositViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [woFilter, setWoFilter] = useState<string>('ALL');
+  const [circleFilter, setCircleFilter] = useState<string>('ALL');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<SecurityDeposit | null>(null);
   const [form, setForm] = useState({
     workOrderId: '',
     poKey: '',
+    circleName: '' as CircleName,
     subDivisionName: '',
     commencementDate: '',
     completionDate: '',
@@ -67,7 +82,15 @@ export function SecurityDepositView({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const poOptions = useMemo(() => {
+  const workOrderById = useMemo(() => {
+    const map = new Map<string, WorkOrder>();
+    for (const w of workOrders) {
+      map.set(w.id, w);
+    }
+    return map;
+  }, [workOrders]);
+
+  const allPoOptions = useMemo(() => {
     const opts: {
       key: string;
       poId: string;
@@ -105,51 +128,129 @@ export function SecurityDepositView({
       }
     }
 
-    if (!form.workOrderId) return opts;
-    const matching = opts.filter((o) => o.workOrderId === form.workOrderId);
-    return matching.length > 0 ? matching : opts;
-  }, [purchaseOrders, workOrders, form.workOrderId]);
+    return opts;
+  }, [purchaseOrders, workOrders]);
 
-  const workOrderById = useMemo(() => {
-    const map = new Map<string, WorkOrder>();
-    for (const w of workOrders) {
-      map.set(w.id, w);
-    }
-    return map;
-  }, [workOrders]);
+  const poOptions = useMemo(() => {
+    if (!form.workOrderId) return allPoOptions;
+    const matching = allPoOptions.filter((o) => o.workOrderId === form.workOrderId);
+    return matching.length > 0 ? matching : allPoOptions;
+  }, [allPoOptions, form.workOrderId]);
+
+  const resolveMatchedInvoiceForForm = (workOrderId: string, poKey: string): Invoice | null => {
+    const wo = workOrders.find((w) => w.id === workOrderId);
+    const po = allPoOptions.find((o) => o.key === poKey);
+    return findMatchingInvoiceForSd(
+      {
+        workOrderId: wo?.id ?? po?.workOrderId ?? '',
+        workOrderNo: wo?.workOrderNo ?? po?.workOrderNo ?? '',
+        poNumber: po?.poNumber ?? wo?.poNumber ?? '',
+      },
+      invoices,
+    );
+  };
+
+  const formMatchedInvoice = useMemo(
+    () => resolveMatchedInvoiceForForm(form.workOrderId, form.poKey),
+    [form.workOrderId, form.poKey, workOrders, allPoOptions, invoices],
+  );
+
+  const formReminderPreview = useMemo(() => {
+    const wo = workOrders.find((w) => w.id === form.workOrderId);
+    const po = allPoOptions.find((o) => o.key === form.poKey);
+    return computeSdWithdrawalReminder(
+      {
+        workOrderId: wo?.id ?? po?.workOrderId ?? '',
+        workOrderNo: wo?.workOrderNo ?? po?.workOrderNo ?? '',
+        poNumber: po?.poNumber ?? wo?.poNumber ?? '',
+        circleName: form.circleName,
+        completionDate: form.completionDate,
+        status: form.status,
+      },
+      invoices,
+    );
+  }, [
+    form.workOrderId,
+    form.poKey,
+    form.circleName,
+    form.completionDate,
+    form.status,
+    workOrders,
+    allPoOptions,
+    invoices,
+  ]);
+
+  const enrichedEntries = useMemo(() => {
+    return securityDeposits.map((entry) => ({
+      entry,
+      clientName: entry.workOrderId ? (workOrderById.get(entry.workOrderId)?.clientName ?? '') : '',
+      reminder: computeSdWithdrawalReminder(entry, invoices),
+    }));
+  }, [securityDeposits, workOrderById, invoices]);
+
+  const withdrawalAlerts = useMemo(() => {
+    return enrichedEntries
+      .filter(
+        ({ entry, reminder }) =>
+          entry.status === 'Held' && (reminder.state === 'due' || reminder.state === 'soon'),
+      )
+      .sort((a, b) => (a.reminder.daysRemaining ?? 0) - (b.reminder.daysRemaining ?? 0));
+  }, [enrichedEntries]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return securityDeposits
-      .filter((e) => {
-        if (statusFilter !== 'ALL' && e.status !== statusFilter) return false;
-        if (woFilter !== 'ALL' && e.workOrderNo !== woFilter) return false;
+    return enrichedEntries
+      .filter(({ entry, clientName, reminder }) => {
+        if (statusFilter !== 'ALL' && entry.status !== statusFilter) return false;
+        if (woFilter !== 'ALL' && entry.workOrderNo !== woFilter) return false;
+        if (circleFilter === 'UNSET' && reminder.circleName !== '') return false;
+        if (
+          circleFilter !== 'ALL' &&
+          circleFilter !== 'UNSET' &&
+          reminder.circleName !== circleFilter
+        ) {
+          return false;
+        }
         if (!q) return true;
-        const clientName = e.workOrderId ? (workOrderById.get(e.workOrderId)?.clientName ?? '') : '';
         return (
-          e.workOrderNo.toLowerCase().includes(q) ||
+          entry.workOrderNo.toLowerCase().includes(q) ||
           clientName.toLowerCase().includes(q) ||
-          e.poNumber.toLowerCase().includes(q) ||
-          e.subDivisionName.toLowerCase().includes(q) ||
-          e.cbNo.toLowerCase().includes(q) ||
-          e.mbPageNo.toLowerCase().includes(q) ||
-          e.remarks.toLowerCase().includes(q)
+          reminder.circleName.toLowerCase().includes(q) ||
+          entry.poNumber.toLowerCase().includes(q) ||
+          entry.subDivisionName.toLowerCase().includes(q) ||
+          entry.cbNo.toLowerCase().includes(q) ||
+          entry.mbPageNo.toLowerCase().includes(q) ||
+          entry.remarks.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) =>
-        (b.cbDate || b.commencementDate || b.completionDate).localeCompare(
-          a.cbDate || a.commencementDate || a.completionDate,
-        ),
-      );
-  }, [securityDeposits, workOrderById, search, statusFilter, woFilter]);
+      .sort((a, b) => {
+        const aDate = a.entry.cbDate || a.entry.commencementDate || a.reminder.completionDate;
+        const bDate = b.entry.cbDate || b.entry.commencementDate || b.reminder.completionDate;
+        return bDate.localeCompare(aDate);
+      });
+  }, [enrichedEntries, search, statusFilter, woFilter, circleFilter]);
+
+  const filteredEntriesOnly = useMemo(() => filtered.map((x) => x.entry), [filtered]);
 
   const totals = useMemo(() => {
-    const totalBill = filtered.reduce((s, e) => s + e.totalBillValue, 0);
-    const totalSecurity = filtered.reduce((s, e) => s + e.securityAmount, 0);
+    const totalBill = filtered.reduce((s, x) => s + x.entry.totalBillValue, 0);
+    const totalSecurity = filtered.reduce((s, x) => s + x.entry.securityAmount, 0);
     const heldSecurity = filtered
-      .filter((e) => e.status === 'Held')
-      .reduce((s, e) => s + e.securityAmount, 0);
-    return { totalBill, totalSecurity, heldSecurity };
+      .filter((x) => x.entry.status === 'Held')
+      .reduce((s, x) => s + x.entry.securityAmount, 0);
+    const alertEntries = filtered.filter(
+      (x) =>
+        x.entry.status === 'Held' &&
+        (x.reminder.state === 'due' || x.reminder.state === 'soon'),
+    );
+    const dueSecurity = alertEntries.reduce((s, x) => s + x.entry.securityAmount, 0);
+    return {
+      totalBill,
+      totalSecurity,
+      heldSecurity,
+      dueCount: alertEntries.length,
+      dueSecurity,
+    };
   }, [filtered]);
 
   const calculatedSecurityPreview = useMemo(
@@ -165,15 +266,19 @@ export function SecurityDepositView({
     const defaultPoKey = matchingLegacyPo
       ? `po:${matchingLegacyPo.id}`
       : defaultWo?.poNumber
-      ? `wo:${defaultWo.id}`
-      : '';
+        ? `wo:${defaultWo.id}`
+        : '';
+    const matchedInv = resolveMatchedInvoiceForForm(defaultWo?.id ?? '', defaultPoKey);
+    const inferredCircle = matchedInv ? inferCircleFromInvoice(matchedInv) : '';
+
     setEditingEntry(null);
     setForm({
       workOrderId: defaultWo?.id ?? '',
       poKey: defaultPoKey,
+      circleName: inferredCircle,
       subDivisionName: '',
       commencementDate: '',
-      completionDate: '',
+      completionDate: matchedInv?.dateOfCompletion ?? '',
       cbNo: '',
       cbDate: '',
       mbPageNo: '',
@@ -196,12 +301,19 @@ export function SecurityDepositView({
       );
       if (woMatch) resolvedKey = `wo:${woMatch.id}`;
     }
+    const matchedInv = findMatchingInvoiceForSd(entry, invoices);
+    const resolvedCircle =
+      coerceCircleName(entry.circleName) ||
+      (matchedInv ? inferCircleFromInvoice(matchedInv) : '');
+    const resolvedCompletion = entry.completionDate || matchedInv?.dateOfCompletion || '';
+
     setForm({
       workOrderId: entry.workOrderId,
       poKey: resolvedKey,
+      circleName: resolvedCircle,
       subDivisionName: entry.subDivisionName,
       commencementDate: entry.commencementDate,
-      completionDate: entry.completionDate,
+      completionDate: resolvedCompletion,
       cbNo: entry.cbNo,
       cbDate: entry.cbDate,
       mbPageNo: entry.mbPageNo,
@@ -223,7 +335,7 @@ export function SecurityDepositView({
       selectedPo?.poNumber ?? (editingEntry && !form.poKey ? '' : editingEntry?.poNumber ?? '');
     if (!wo && !selectedPo) {
       setFormError(
-        'Select at least one Work Order or Purchase Order (P.O.) to link this SD Money entry.',
+        'Select at least one Client / Work Order or Purchase Order (P.O.) to link this SD Money entry.',
       );
       return;
     }
@@ -234,6 +346,9 @@ export function SecurityDepositView({
       return;
     }
 
+    const resolvedCompletionDate =
+      form.completionDate.trim() || formMatchedInvoice?.dateOfCompletion?.trim() || '';
+
     setSaving(true);
     try {
       const payload = {
@@ -241,9 +356,10 @@ export function SecurityDepositView({
         workOrderNo: wo?.workOrderNo ?? selectedPo?.workOrderNo ?? '',
         poId: selectedPo?.poId ?? '',
         poNumber: fallbackPoNumber,
+        circleName: coerceCircleName(form.circleName),
         subDivisionName: form.subDivisionName,
         commencementDate: form.commencementDate,
-        completionDate: form.completionDate,
+        completionDate: resolvedCompletionDate,
         cbNo: form.cbNo,
         cbDate: form.cbDate,
         mbPageNo: form.mbPageNo,
@@ -266,10 +382,44 @@ export function SecurityDepositView({
     }
   };
 
+  const renderReminderBadge = (reminder: SdWithdrawalReminder) => {
+    if (reminder.state === 'released') {
+      return <span className="text-xs font-medium text-emerald-700">Released</span>;
+    }
+    if (reminder.state === 'forfeited') {
+      return <span className="text-xs font-medium text-red-700">Forfeited</span>;
+    }
+    if (reminder.state === 'missing-circle' || reminder.state === 'missing-completion') {
+      return (
+        <div className="text-xs text-slate-500">
+          {reminder.label}
+        </div>
+      );
+    }
+
+    const toneCls =
+      reminder.state === 'due'
+        ? 'text-red-700 font-semibold'
+        : reminder.state === 'soon'
+          ? 'text-amber-700 font-semibold'
+          : 'text-slate-600';
+
+    return (
+      <div className="space-y-0.5">
+        <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+          Due: {formatDisplayDate(reminder.dueDate)}
+        </div>
+        <div className={`text-[11px] ${toneCls}`}>
+          {reminder.label} ({reminder.retentionLabel})
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-5">
       {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
           <div className="text-xs text-slate-500">Total Bill Value of Work</div>
           <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
@@ -288,7 +438,89 @@ export function SecurityDepositView({
             {formatCurrency(totals.heldSecurity, currency)}
           </div>
         </div>
+        <div
+          className={`border rounded-lg p-4 ${
+            totals.dueCount > 0
+              ? 'bg-amber-50/80 border-amber-200'
+              : 'bg-white border-slate-200'
+          }`}
+        >
+          <div className="text-xs text-slate-600">Withdrawal Reminders (Due / ≤30d)</div>
+          <div
+            className={`text-xl font-bold font-mono tabular-nums mt-1 ${
+              totals.dueCount > 0 ? 'text-amber-800' : 'text-slate-900'
+            }`}
+          >
+            {formatCurrency(totals.dueSecurity, currency)}
+          </div>
+          <div className="text-[11px] text-slate-600 mt-0.5">
+            {totals.dueCount} {totals.dueCount === 1 ? 'deposit' : 'deposits'} ready or due soon
+          </div>
+        </div>
       </div>
+
+      {/* Withdrawal Reminder Banner */}
+      {withdrawalAlerts.length > 0 && (
+        <div className="bg-amber-50/90 border border-amber-200 rounded-lg p-4 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-950">
+            <Bell className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              Timely Withdrawal Reminder — {withdrawalAlerts.length}{' '}
+              {withdrawalAlerts.length === 1 ? 'SD Money entry' : 'SD Money entries'} eligible or
+              due within 30 days (GEC-I: 1 Yr · GEC-II: 1.5 Yr from Date of Completion)
+            </span>
+          </div>
+          <div className="divide-y divide-amber-200/70 bg-white/80 border border-amber-200/80 rounded-md">
+            {withdrawalAlerts.slice(0, 5).map(({ entry, clientName, reminder }) => (
+              <div
+                key={entry.id}
+                className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-slate-900">
+                    {clientName ? `${clientName} · ` : ''}
+                    <span className="font-mono text-blue-700">{entry.workOrderNo || entry.poNumber}</span>
+                    {reminder.circleName && (
+                      <span className="ml-2 font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-800">
+                        {reminder.circleName} ({reminder.retentionLabel})
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-slate-600 font-mono tabular-nums">
+                    Completed {formatDisplayDate(reminder.completionDate)}
+                    {reminder.matchedInvoiceNo ? ` (Invoice ${reminder.matchedInvoiceNo})` : ''} ·
+                    Due {formatDisplayDate(reminder.dueDate)} ·{' '}
+                    <span
+                      className={
+                        reminder.state === 'due'
+                          ? 'text-red-700 font-semibold'
+                          : 'text-amber-700 font-semibold'
+                      }
+                    >
+                      {reminder.label}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <span className="font-mono font-bold text-slate-900 tabular-nums">
+                    {formatCurrency(entry.securityAmount, currency)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSecurityDepositStatus(entry.id, 'Released', entry.remarks)
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Mark Released</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Toolbar */}
       <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
@@ -299,7 +531,7 @@ export function SecurityDepositView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search WO, P.O., Sub-Division, C.B, MB..."
+              placeholder="Search client, WO, Circle, P.O., C.B..."
               className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-64"
             />
           </div>
@@ -313,9 +545,21 @@ export function SecurityDepositView({
             <option value="ALL">All Work Orders</option>
             {workOrders.map((w) => (
               <option key={w.id} value={w.workOrderNo}>
-                {w.workOrderNo}
+                {w.clientName ? `${w.clientName} (${w.workOrderNo})` : w.workOrderNo}
               </option>
             ))}
+          </select>
+
+          <select
+            value={circleFilter}
+            onChange={(e) => setCircleFilter(e.target.value)}
+            aria-label="Filter by Circle Name"
+            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+          >
+            <option value="ALL">All Circles</option>
+            <option value="GEC-I">GEC-I (1 Yr)</option>
+            <option value="GEC-II">GEC-II (1.5 Yr)</option>
+            <option value="UNSET">Circle Not Set</option>
           </select>
 
           <select
@@ -336,7 +580,7 @@ export function SecurityDepositView({
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={() => exportSecurityDepositsExcel(workspace, filtered)}
+            onClick={() => exportSecurityDepositsExcel(workspace, filteredEntriesOnly, invoices)}
             disabled={filtered.length === 0}
             className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
           >
@@ -345,7 +589,9 @@ export function SecurityDepositView({
           </button>
           <button
             type="button"
-            onClick={() => exportSecurityDepositsPdf(workspace, filtered)}
+            onClick={() =>
+              exportSecurityDepositsPdf(workspace, filteredEntriesOnly, undefined, invoices)
+            }
             disabled={filtered.length === 0}
             className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
           >
@@ -370,13 +616,13 @@ export function SecurityDepositView({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
-                <th className="py-3 px-4 whitespace-nowrap">Work Order & P.O.</th>
+                <th className="py-3 px-4 whitespace-nowrap">Client / Work Order & P.O.</th>
+                <th className="py-3 px-4 whitespace-nowrap">Circle</th>
                 <th className="py-3 px-4">Name of Sub-Division</th>
                 <th className="py-3 px-4 whitespace-nowrap">Commencement / Completion</th>
-                <th className="py-3 px-4 whitespace-nowrap">C.B No & Date</th>
-                <th className="py-3 px-4 whitespace-nowrap">MB Page No</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Total Bill Value</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">10% Security Amt</th>
+                <th className="py-3 px-4 whitespace-nowrap">Withdrawal Reminder</th>
+                <th className="py-3 px-4 whitespace-nowrap">C.B No & MB Page</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Bill / 10% Security</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
               </tr>
@@ -391,17 +637,36 @@ export function SecurityDepositView({
                   </td>
                 </tr>
               ) : (
-                filtered.map((entry) => {
+                filtered.map(({ entry, clientName, reminder }) => {
                   const isTerminal = entry.status === 'Released' || entry.status === 'Forfeited';
                   return (
                     <tr key={entry.id} className="hover:bg-slate-50/70 transition-colors align-top">
                       <td className="py-3 px-4 whitespace-nowrap">
+                        {clientName && (
+                          <div className="text-xs font-semibold text-slate-900 mb-0.5">
+                            {clientName}
+                          </div>
+                        )}
                         <div className="font-mono text-xs font-semibold text-blue-700">
                           {entry.workOrderNo || '—'}
                         </div>
                         <div className="font-mono text-xs text-slate-600">
                           P.O.: {entry.poNumber || '—'}
                         </div>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {reminder.circleName ? (
+                          <div>
+                            <div className="font-mono text-xs font-semibold text-slate-900">
+                              {reminder.circleName}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {reminder.retentionLabel} hold
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         <div className="text-sm font-medium text-slate-900">
@@ -415,20 +680,30 @@ export function SecurityDepositView({
                       </td>
                       <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
                         <div>Start: {entry.commencementDate || '—'}</div>
-                        <div className="text-slate-500">End: {entry.completionDate || '—'}</div>
+                        <div className="text-slate-700">
+                          End: {reminder.completionDate || '—'}
+                        </div>
+                        {reminder.completionSource === 'invoice' && reminder.matchedInvoiceNo && (
+                          <div className="text-[11px] text-blue-700 font-sans">
+                            Inv: {reminder.matchedInvoiceNo}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {renderReminderBadge(reminder)}
                       </td>
                       <td className="py-3 px-4 font-mono text-xs whitespace-nowrap">
                         <div className="font-medium text-slate-900">{entry.cbNo || '—'}</div>
                         <div className="text-slate-500 tabular-nums">{entry.cbDate || '—'}</div>
+                        <div className="text-slate-600">{entry.mbPageNo || '—'}</div>
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
-                        {entry.mbPageNo || '—'}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                        {formatCurrency(entry.totalBillValue, currency)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-blue-700 whitespace-nowrap">
-                        {formatCurrency(entry.securityAmount, currency)}
+                      <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        <div className="text-xs text-slate-600">
+                          {formatCurrency(entry.totalBillValue, currency)}
+                        </div>
+                        <div className="text-sm font-semibold text-blue-700">
+                          {formatCurrency(entry.securityAmount, currency)}
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-xs whitespace-nowrap">
                         <span
@@ -436,8 +711,8 @@ export function SecurityDepositView({
                             entry.status === 'Released'
                               ? 'text-emerald-700'
                               : entry.status === 'Held'
-                              ? 'text-amber-700'
-                              : 'text-red-700'
+                                ? 'text-amber-700'
+                                : 'text-red-700'
                           }`}
                         >
                           {isTerminal && <Lock className="w-3 h-3" />}
@@ -497,7 +772,7 @@ export function SecurityDepositView({
             ? `Edit SD Money — ${editingEntry.workOrderNo || editingEntry.poNumber}`
             : 'Record SD Money'
         }
-        subtitle="Record bill value, auto-calculated 10% rounded security money, Sub-Division, C.B., and M.B. details."
+        subtitle="Select Circle (GEC-I / GEC-II) to calculate 1 Yr or 1.5 Yr withdrawal reminders from the Date of Completion."
       >
         <form onSubmit={handleSave} className="space-y-4">
           {formError && (
@@ -506,7 +781,7 @@ export function SecurityDepositView({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Client Name
@@ -520,12 +795,20 @@ export function SecurityDepositView({
                   const nextPoKey = matchingPo
                     ? `po:${matchingPo.id}`
                     : nextWo?.poNumber
-                    ? `wo:${nextWo.id}`
-                    : form.poKey;
+                      ? `wo:${nextWo.id}`
+                      : form.poKey;
+                  const matchedInv = resolveMatchedInvoiceForForm(nextWoId, nextPoKey);
+                  const nextCircle =
+                    (matchedInv ? inferCircleFromInvoice(matchedInv) : '') || form.circleName;
+                  const nextCompletion =
+                    matchedInv?.dateOfCompletion || (!editingEntry ? '' : form.completionDate);
+
                   setForm({
                     ...form,
                     workOrderId: nextWoId,
                     poKey: nextPoKey,
+                    circleName: nextCircle,
+                    completionDate: nextCompletion,
                   });
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
@@ -545,7 +828,20 @@ export function SecurityDepositView({
               </label>
               <select
                 value={form.poKey}
-                onChange={(e) => setForm({ ...form, poKey: e.target.value })}
+                onChange={(e) => {
+                  const nextPoKey = e.target.value;
+                  const matchedInv = resolveMatchedInvoiceForForm(form.workOrderId, nextPoKey);
+                  const nextCircle =
+                    (matchedInv ? inferCircleFromInvoice(matchedInv) : '') || form.circleName;
+                  const nextCompletion =
+                    matchedInv?.dateOfCompletion || form.completionDate;
+                  setForm({
+                    ...form,
+                    poKey: nextPoKey,
+                    circleName: nextCircle,
+                    completionDate: nextCompletion,
+                  });
+                }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
                 <option value="">None (Link by Work Order Only)</option>
@@ -555,6 +851,23 @@ export function SecurityDepositView({
                     {p.poDate ? ` (${p.poDate})` : ''} — {p.workOrderNo}
                   </option>
                 ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Circle Name
+              </label>
+              <select
+                value={form.circleName}
+                onChange={(e) =>
+                  setForm({ ...form, circleName: coerceCircleName(e.target.value) })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">Select Circle</option>
+                <option value="GEC-I">GEC-I (1 Yr Reminder)</option>
+                <option value="GEC-II">GEC-II (1.5 Yr Reminder)</option>
               </select>
             </div>
           </div>
@@ -587,9 +900,28 @@ export function SecurityDepositView({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Date of Completion
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  Date of Completion
+                </label>
+                {formMatchedInvoice?.dateOfCompletion && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const inferred = inferCircleFromInvoice(formMatchedInvoice);
+                      setForm({
+                        ...form,
+                        completionDate: formMatchedInvoice.dateOfCompletion,
+                        circleName: form.circleName || inferred,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Fetch from Invoice ({formMatchedInvoice.invoiceNo})</span>
+                  </button>
+                )}
+              </div>
               <input
                 type="date"
                 value={form.completionDate}
@@ -597,6 +929,27 @@ export function SecurityDepositView({
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
               />
             </div>
+          </div>
+
+          {/* Live Withdrawal Reminder Preview */}
+          <div className="bg-slate-50 border border-slate-200 rounded-md px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="font-medium text-slate-700">
+                Withdrawal Reminder Preview
+                {formReminderPreview.circleName
+                  ? ` (${formReminderPreview.circleName} · ${formReminderPreview.retentionLabel})`
+                  : ''}
+              </div>
+              <div className="text-slate-500">
+                {formReminderPreview.completionSource === 'manual'
+                  ? `Using inserted Date of Completion: ${formatDisplayDate(formReminderPreview.completionDate)}`
+                  : formReminderPreview.completionSource === 'invoice' &&
+                      formReminderPreview.matchedInvoiceNo
+                    ? `Fetched from Invoice ${formReminderPreview.matchedInvoiceNo}: ${formatDisplayDate(formReminderPreview.completionDate)}`
+                    : 'Insert Date of Completion above or fetch it from a linked Invoice.'}
+              </div>
+            </div>
+            <div className="text-right shrink-0">{renderReminderBadge(formReminderPreview)}</div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

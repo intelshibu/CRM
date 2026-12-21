@@ -278,7 +278,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'workOrderId', 'workOrderNo', 'poId', 'poNumber',
-          'subDivisionName', 'commencementDate', 'completionDate',
+          'circleName', 'subDivisionName', 'commencementDate', 'completionDate',
           'cbNo', 'cbDate', 'mbPageNo', 'totalBillValue', 'securityAmount',
           'status', 'remarks', 'createdAt', 'updatedAt'
         ])
@@ -289,6 +289,7 @@ service cloud.firestore {
         && isValidOptionalId(data.poId)
         && data.poNumber is string && data.poNumber.size() <= 64
         && (data.workOrderNo.size() >= 1 || data.poNumber.size() >= 1)
+        && (!('circleName' in data) || (data.circleName is string && data.circleName.size() <= 16 && data.circleName in ['', 'GEC-I', 'GEC-II']))
         && data.subDivisionName is string && data.subDivisionName.size() <= 160
         && isValidOptionalDateString(data.commencementDate)
         && isValidOptionalDateString(data.completionDate)
@@ -726,7 +727,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remarks', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly([
             'workOrderId', 'workOrderNo', 'poId', 'poNumber',
-            'subDivisionName', 'commencementDate', 'completionDate',
+            'circleName', 'subDivisionName', 'commencementDate', 'completionDate',
             'cbNo', 'cbDate', 'mbPageNo', 'totalBillValue', 'securityAmount',
             'status', 'remarks', 'updatedAt',
             'instrumentNo', 'depositType', 'depositedAmount', 'depositDate',

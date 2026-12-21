@@ -657,6 +657,10 @@
           "minLength": 0,
           "maxLength": 64
         },
+        "circleName": {
+          "type": "string",
+          "enum": ["", "GEC-I", "GEC-II"]
+        },
         "subDivisionName": {
           "type": "string",
           "minLength": 0,

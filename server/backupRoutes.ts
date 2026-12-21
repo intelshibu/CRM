@@ -8,6 +8,7 @@ import {
   deriveVendorPurchaseBreakdown,
   toNonNegNumber,
 } from '../src/lib/validation.ts';
+import { coerceCircleName } from '../src/lib/sdReminder.ts';
 
 function toNum(val: unknown): number {
   return toNonNegNumber(typeof val === 'string' || typeof val === 'number' ? val : 0);
@@ -239,6 +240,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         workOrderNo: String(d.work_order_no ?? ''),
         poId: String(d.po_id ?? ''),
         poNumber: String(d.po_number ?? ''),
+        circleName: coerceCircleName(d.circle_name),
         subDivisionName: String(d.sub_division_name ?? ''),
         commencementDate: String(d.commencement_date ?? ''),
         completionDate: String(d.completion_date ?? ''),
@@ -743,13 +745,14 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
             ? statusRaw
             : 'Held';
           await conn.query(
-            `INSERT INTO security_deposits (id, owner_id, work_order_id, work_order_no, po_id, po_number, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO security_deposits (id, owner_id, work_order_id, work_order_no, po_id, po_number, circle_name, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                work_order_id = VALUES(work_order_id),
                work_order_no = VALUES(work_order_no),
                po_id = VALUES(po_id),
                po_number = VALUES(po_number),
+               circle_name = VALUES(circle_name),
                sub_division_name = VALUES(sub_division_name),
                commencement_date = VALUES(commencement_date),
                completion_date = VALUES(completion_date),
@@ -767,6 +770,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.workOrderNo ?? ''), 64),
               clampString(String(d.poId ?? ''), 128),
               clampString(String(d.poNumber ?? ''), 64),
+              coerceCircleName(d.circleName),
               clampString(String(d.subDivisionName ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.subDivisionName.maxLength),
               clampString(String(d.commencementDate ?? ''), 10),
               clampString(String(d.completionDate ?? ''), 10),

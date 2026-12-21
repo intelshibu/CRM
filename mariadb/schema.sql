@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS security_deposits (
   work_order_no VARCHAR(64) NOT NULL DEFAULT '',
   po_id VARCHAR(128) NOT NULL DEFAULT '',
   po_number VARCHAR(64) NOT NULL DEFAULT '',
+  circle_name VARCHAR(16) NOT NULL DEFAULT '',
   sub_division_name VARCHAR(160) NOT NULL DEFAULT '',
   commencement_date VARCHAR(10) NOT NULL DEFAULT '',
   completion_date VARCHAR(10) NOT NULL DEFAULT '',

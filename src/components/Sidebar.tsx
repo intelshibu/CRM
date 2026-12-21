@@ -43,6 +43,7 @@ interface SidebarProps {
   user: AppUser;
   companyName: string;
   lowStockCount: number;
+  sdDueCount: number;
   onSignOut: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -72,6 +73,7 @@ export function Sidebar({
   user,
   companyName,
   lowStockCount,
+  sdDueCount,
   onSignOut,
   mobileOpen,
   onCloseMobile,
@@ -132,6 +134,11 @@ export function Sidebar({
               {item.id === 'inventory' && lowStockCount > 0 && (
                 <span className="font-mono tabular-nums text-xs font-semibold text-amber-400 shrink-0">
                   {lowStockCount} low
+                </span>
+              )}
+              {item.id === 'security-deposit' && sdDueCount > 0 && (
+                <span className="font-mono tabular-nums text-xs font-semibold text-amber-300 shrink-0">
+                  {sdDueCount} due
                 </span>
               )}
             </button>

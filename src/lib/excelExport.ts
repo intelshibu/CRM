@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { formatDisplayDate, todayIsoDate } from './format';
 import { BLUEPRINT_LIMITS } from './validation';
+import { computeSdWithdrawalReminder } from './sdReminder';
 import type { GstSummaryData } from './gstSummary';
 import type {
   EarnestMoney,
@@ -39,6 +40,7 @@ function saveWorkbook(sheets: { name: string; rows: (string | number)[][] }[], f
 export function exportSecurityDepositsExcel(
   workspace: WorkspaceProfile | null,
   entries: SecurityDeposit[],
+  invoices: Invoice[] = [],
 ): void {
   const currency = workspace?.currencyCode ?? 'INR';
   const totalBill = entries.reduce((s, e) => s + e.totalBillValue, 0);
@@ -48,9 +50,11 @@ export function exportSecurityDepositsExcel(
     [
       'Work Order No',
       'P.O. Number',
+      'Circle Name',
       'Name of Sub-Division',
       'Date of Commencement',
-      'Date of Completion',
+      'Date of Completion (Invoice/SD)',
+      'Withdrawal Due Date',
       'C.B No',
       'CB Date',
       'MB Page No',
@@ -59,21 +63,26 @@ export function exportSecurityDepositsExcel(
       'Status',
       'Remarks',
     ],
-    ...entries.map((e) => [
-      e.workOrderNo || '-',
-      e.poNumber || '-',
-      e.subDivisionName || '-',
-      e.commencementDate || '-',
-      e.completionDate || '-',
-      e.cbNo || '-',
-      e.cbDate || '-',
-      e.mbPageNo || '-',
-      e.totalBillValue,
-      e.securityAmount,
-      e.status,
-      e.remarks || '',
-    ]),
-    ['TOTAL', '', `${entries.length} Entries`, '', '', '', '', '', totalBill, totalSecurity, '', ''],
+    ...entries.map((e) => {
+      const rem = computeSdWithdrawalReminder(e, invoices);
+      return [
+        e.workOrderNo || '-',
+        e.poNumber || '-',
+        rem.circleName || '-',
+        e.subDivisionName || '-',
+        e.commencementDate || '-',
+        rem.completionDate || '-',
+        rem.dueDate || '-',
+        e.cbNo || '-',
+        e.cbDate || '-',
+        e.mbPageNo || '-',
+        e.totalBillValue,
+        e.securityAmount,
+        e.status,
+        e.remarks || '',
+      ];
+    }),
+    ['TOTAL', '', '', `${entries.length} Entries`, '', '', '', '', '', '', totalBill, totalSecurity, '', ''],
   ];
 
   saveWorkbook(
@@ -535,8 +544,8 @@ export function exportExecutiveFinancialExcel(params: {
       {
         name: 'SD Money',
         rows: [
-          ['Work Order No', 'P.O. Number', 'Name of Sub-Division', 'Date of Commencement', 'Date of Completion', 'C.B No', 'CB Date', 'MB Page No', 'Total Bill Value', '10% Security Amount', 'Status'],
-          ...params.securityDeposits.map((s) => [s.workOrderNo || '-', s.poNumber || '-', s.subDivisionName || '-', s.commencementDate || '-', s.completionDate || '-', s.cbNo || '-', s.cbDate || '-', s.mbPageNo || '-', s.totalBillValue, s.securityAmount, s.status]),
+          ['Work Order No', 'P.O. Number', 'Circle Name', 'Name of Sub-Division', 'Date of Commencement', 'Date of Completion', 'C.B No', 'CB Date', 'MB Page No', 'Total Bill Value', '10% Security Amount', 'Status'],
+          ...params.securityDeposits.map((s) => [s.workOrderNo || '-', s.poNumber || '-', s.circleName || '-', s.subDivisionName || '-', s.commencementDate || '-', s.completionDate || '-', s.cbNo || '-', s.cbDate || '-', s.mbPageNo || '-', s.totalBillValue, s.securityAmount, s.status]),
         ],
       },
       {

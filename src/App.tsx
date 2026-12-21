@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileDown, MailCheck, Menu } from 'lucide-react';
+import { Bell, FileDown, MailCheck, Menu, X } from 'lucide-react';
 import {
   reloadCurrentUser,
   sendVerificationForCurrentUser,
@@ -9,7 +9,9 @@ import {
 } from './lib/authSession';
 import { IS_MARIADB_MODE } from './lib/backendConfig';
 import { useOperationsData } from './lib/firestoreService';
+import { formatCurrency, formatDisplayDate } from './lib/format';
 import { exportExecutiveFinancialPdf } from './lib/pdfExport';
+import { computeSdWithdrawalReminder } from './lib/sdReminder';
 import {
   clearSessionActivity,
   getLastSessionActivity,
@@ -62,6 +64,7 @@ function DashboardShell() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [verificationStatus, setVerificationStatus] = useState<string | null>(null);
   const [sendingVerification, setSendingVerification] = useState(false);
+  const [sdBannerDismissed, setSdBannerDismissed] = useState(false);
   const [, setVerificationTick] = useState(0);
   const lastActivityRef = useRef<number>(Date.now());
 
@@ -174,6 +177,14 @@ function DashboardShell() {
     [ops.inventoryItems],
   );
 
+  const sdWithdrawalAlerts = useMemo(() => {
+    return ops.securityDeposits
+      .filter((sd) => sd.status === 'Held')
+      .map((sd) => ({ sd, reminder: computeSdWithdrawalReminder(sd, ops.invoices) }))
+      .filter((x) => x.reminder.state === 'due' || x.reminder.state === 'soon')
+      .sort((a, b) => (a.reminder.daysRemaining ?? 0) - (b.reminder.daysRemaining ?? 0));
+  }, [ops.securityDeposits, ops.invoices]);
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
@@ -215,6 +226,7 @@ function DashboardShell() {
           user={user}
           companyName={ops.workspace?.companyName || 'Shiv Enterprise ERP'}
           lowStockCount={lowStockCount}
+          sdDueCount={sdWithdrawalAlerts.length}
           onSignOut={() => {
             clearSessionActivity();
             void signOutAccount();
@@ -323,6 +335,56 @@ function DashboardShell() {
               </div>
             </div>
           )}
+          {!sdBannerDismissed &&
+            sdWithdrawalAlerts.length > 0 &&
+            activeSection !== 'overview' &&
+            activeSection !== 'security-deposit' && (
+              <div className="bg-amber-50/90 border border-amber-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 text-xs text-amber-950">
+                  <Bell className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-semibold">
+                      SD Money Withdrawal Reminder ({sdWithdrawalAlerts.length}{' '}
+                      {sdWithdrawalAlerts.length === 1 ? 'deposit' : 'deposits'} ·{' '}
+                      {formatCurrency(
+                        sdWithdrawalAlerts.reduce((s, x) => s + x.sd.securityAmount, 0),
+                        ops.workspace?.currencyCode ?? 'INR',
+                      )}
+                      ):{' '}
+                    </span>
+                    <span className="text-amber-900">
+                      {sdWithdrawalAlerts
+                        .slice(0, 2)
+                        .map(
+                          ({ sd, reminder }) =>
+                            `${sd.workOrderNo || sd.poNumber} (${reminder.circleName}, due ${formatDisplayDate(reminder.dueDate)})`,
+                        )
+                        .join(' · ')}
+                      {sdWithdrawalAlerts.length > 2
+                        ? ` · +${sdWithdrawalAlerts.length - 2} more`
+                        : ''}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('security-deposit')}
+                    className="px-3 py-1 bg-amber-700 hover:bg-amber-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+                  >
+                    Review & Withdraw
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSdBannerDismissed(true)}
+                    className="p-1 text-amber-800 hover:bg-amber-100 rounded cursor-pointer"
+                    aria-label="Dismiss reminder"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
           {activeSection === 'overview' && (
             <OverviewView
               uid={user.uid}
@@ -377,6 +439,7 @@ function DashboardShell() {
               workOrders={ops.workOrders}
               purchaseOrders={ops.purchaseOrders}
               securityDeposits={ops.securityDeposits}
+              invoices={ops.invoices}
             />
           )}
 
@@ -452,6 +515,7 @@ function DashboardShell() {
               purchaseOrders={ops.purchaseOrders}
               earnestMoney={ops.earnestMoney}
               securityDeposits={ops.securityDeposits}
+              invoices={ops.invoices}
               inventoryItems={ops.inventoryItems}
               labourPayments={ops.labourPayments}
               vendorSummaries={vendorSummaries}

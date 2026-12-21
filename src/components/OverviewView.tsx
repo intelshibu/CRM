@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Database, FileDown, FileSpreadsheet, ArrowUpRight } from 'lucide-react';
+import { Bell, Database, FileDown, FileSpreadsheet, ArrowUpRight } from 'lucide-react';
 import { formatCurrency, formatDisplayDate, formatNumber } from '../lib/format';
 import { seedSampleOperationsData } from '../lib/firestoreService';
 import { exportExecutiveFinancialExcel } from '../lib/excelExport';
 import { buildGstSummary } from '../lib/gstSummary';
 import { exportExecutiveFinancialPdf } from '../lib/pdfExport';
+import { computeSdWithdrawalReminder } from '../lib/sdReminder';
 import { CostAnalysisBarChart } from './CostAnalysisBarChart';
 import type {
   CurrencyCode,
@@ -198,6 +199,14 @@ export function OverviewView({
     [invoices],
   );
 
+  const sdWithdrawalAlerts = useMemo(() => {
+    return securityDeposits
+      .filter((sd) => sd.status === 'Held')
+      .map((sd) => ({ sd, reminder: computeSdWithdrawalReminder(sd, invoices) }))
+      .filter((x) => x.reminder.state === 'due' || x.reminder.state === 'soon')
+      .sort((a, b) => (a.reminder.daysRemaining ?? 0) - (b.reminder.daysRemaining ?? 0));
+  }, [securityDeposits, invoices]);
+
   const hasAnyData =
     workOrders.length > 0 ||
     securityDeposits.length > 0 ||
@@ -330,6 +339,43 @@ export function OverviewView({
           </div>
         </div>
       </section>
+
+      {sdWithdrawalAlerts.length > 0 && (
+        <section className="bg-amber-50/90 border border-amber-200 rounded-lg px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Bell className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="text-xs text-amber-950 space-y-0.5">
+              <div className="font-semibold">
+                SD Money Withdrawal Reminder ({sdWithdrawalAlerts.length}{' '}
+                {sdWithdrawalAlerts.length === 1 ? 'entry' : 'entries'} ·{' '}
+                {formatCurrency(
+                  sdWithdrawalAlerts.reduce((s, x) => s + x.sd.securityAmount, 0),
+                  currency,
+                )}
+                )
+              </div>
+              <div className="text-amber-900">
+                {sdWithdrawalAlerts
+                  .slice(0, 3)
+                  .map(
+                    ({ sd, reminder }) =>
+                      `${sd.workOrderNo || sd.poNumber} (${reminder.circleName}, due ${formatDisplayDate(reminder.dueDate)})`,
+                  )
+                  .join(' · ')}
+                {sdWithdrawalAlerts.length > 3 ? ` · +${sdWithdrawalAlerts.length - 3} more` : ''}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('security-deposit')}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-amber-900 hover:underline cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <span>Open SD Money</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </section>
+      )}
 
       {/* Project Expenses, Loans & Invoices Quick Summary */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">

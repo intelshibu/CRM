@@ -27,6 +27,7 @@ import type {
   CurrencyCode,
   EarnestMoney,
   InventoryItem,
+  Invoice,
   LabourPayment,
   Loan,
   ProjectExpense,
@@ -44,6 +45,7 @@ interface ReportsViewProps {
   purchaseOrders: PurchaseOrder[];
   earnestMoney: EarnestMoney[];
   securityDeposits: SecurityDeposit[];
+  invoices: Invoice[];
   inventoryItems: InventoryItem[];
   labourPayments: LabourPayment[];
   vendorSummaries: VendorBalanceSummary[];
@@ -58,6 +60,7 @@ export function ReportsView({
   purchaseOrders,
   earnestMoney,
   securityDeposits,
+  invoices,
   inventoryItems,
   labourPayments,
   vendorSummaries,
@@ -220,8 +223,9 @@ export function ReportsView({
           .reduce((s, e) => s + e.securityAmount, 0),
         currency,
       )}`,
-      onExportPdf: () => exportSecurityDepositsPdf(workspace, scoped.sds, filterSubtitle),
-      onExportExcel: () => exportSecurityDepositsExcel(workspace, scoped.sds),
+      onExportPdf: () =>
+        exportSecurityDepositsPdf(workspace, scoped.sds, filterSubtitle, invoices),
+      onExportExcel: () => exportSecurityDepositsExcel(workspace, scoped.sds, invoices),
     },
     {
       id: 'inventory',

@@ -26,6 +26,7 @@ import {
 import { hashPassword } from '../server/auth.ts';
 import { getMariaPool } from '../server/db.ts';
 import { calculateSecurityAmount, deriveVendorPurchaseBreakdown } from '../src/lib/validation.ts';
+import { coerceCircleName } from '../src/lib/sdReminder.ts';
 import type {
   BalancePaymentEntry,
   InvoiceItem,
@@ -339,11 +340,12 @@ async function main() {
             : 'Held';
 
       await conn.query(
-        `INSERT INTO security_deposits (id, owner_id, work_order_id, work_order_no, po_id, po_number, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO security_deposits (id, owner_id, work_order_id, work_order_no, po_id, po_number, circle_name, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
-           po_id = VALUES(po_id), po_number = VALUES(po_number), sub_division_name = VALUES(sub_division_name),
+           po_id = VALUES(po_id), po_number = VALUES(po_number), circle_name = VALUES(circle_name),
+           sub_division_name = VALUES(sub_division_name),
            commencement_date = VALUES(commencement_date), completion_date = VALUES(completion_date),
            cb_no = VALUES(cb_no), cb_date = VALUES(cb_date), mb_page_no = VALUES(mb_page_no),
            total_bill_value = VALUES(total_bill_value), security_amount = VALUES(security_amount),
@@ -355,6 +357,7 @@ async function main() {
           String(d.workOrderNo ?? ''),
           String(d.poId ?? ''),
           String(d.poNumber ?? ''),
+          coerceCircleName(d.circleName),
           String(d.subDivisionName ?? ''),
           String(d.commencementDate ?? d.depositDate ?? ''),
           String(d.completionDate ?? d.maturityDate ?? ''),

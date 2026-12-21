@@ -68,6 +68,8 @@ export const BLUEPRINT_LIMITS = {
   SecurityDeposit: {
     workOrderNo: { minLength: 0, maxLength: 64 },
     poNumber: { minLength: 0, maxLength: 64 },
+    circleName: { minLength: 0, maxLength: 16 },
+    circleNames: ['GEC-I', 'GEC-II'] as const,
     subDivisionName: { minLength: 0, maxLength: 160 },
     cbNo: { minLength: 0, maxLength: 64 },
     mbPageNo: { minLength: 0, maxLength: 64 },

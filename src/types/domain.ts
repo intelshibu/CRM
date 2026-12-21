@@ -4,6 +4,7 @@ export type WorkOrderStatus = 'Active' | 'On Hold' | 'Completed' | 'Cancelled';
 export type PurchaseOrderStatus = 'Issued' | 'In Progress' | 'Fulfilled' | 'Cancelled';
 export type EarnestMoneyStatus = 'Held' | 'Partially Withdrawn' | 'Withdrawn' | 'Forfeited';
 export type SecurityDepositStatus = 'Held' | 'Released' | 'Forfeited';
+export type CircleName = '' | 'GEC-I' | 'GEC-II';
 export type PaymentMode = 'Bank Transfer' | 'UPI' | 'Cash' | 'Cheque';
 export type LoanPaymentMode = PaymentMode;
 export type LoanStatus = 'Pending' | 'Partially Paid' | 'Paid';
@@ -67,6 +68,7 @@ export interface SecurityDeposit {
   workOrderNo: string;
   poId: string;
   poNumber: string;
+  circleName: CircleName;
   subDivisionName: string;
   commencementDate: string;
   completionDate: string;

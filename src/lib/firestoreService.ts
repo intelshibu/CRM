@@ -91,6 +91,7 @@ import {
   saveDocumentFile,
 } from './documentStorage';
 import { numberToIndianRupeesWords, todayIsoDate } from './format';
+import { coerceCircleName } from './sdReminder';
 import type {
   BalancePaymentEntry,
   CurrencyCode,
@@ -302,6 +303,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         workOrderNo: String(d.workOrderNo ?? ''),
         poId: String(d.poId ?? ''),
         poNumber: String(d.poNumber ?? ''),
+        circleName: coerceCircleName(d.circleName),
         subDivisionName: String(d.subDivisionName ?? ''),
         commencementDate: String(d.commencementDate ?? d.depositDate ?? ''),
         completionDate: String(d.completionDate ?? d.maturityDate ?? ''),
@@ -947,6 +949,7 @@ export async function createSecurityDeposit(
       workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.SecurityDeposit.workOrderNo.maxLength),
       poId: input.poId,
       poNumber: clampString(input.poNumber, BLUEPRINT_LIMITS.SecurityDeposit.poNumber.maxLength),
+      circleName: coerceCircleName(input.circleName),
       subDivisionName: clampString(
         input.subDivisionName,
         BLUEPRINT_LIMITS.SecurityDeposit.subDivisionName.maxLength,
@@ -1012,6 +1015,7 @@ export async function updateSecurityDeposit(
       workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.SecurityDeposit.workOrderNo.maxLength),
       poId: input.poId,
       poNumber: clampString(input.poNumber, BLUEPRINT_LIMITS.SecurityDeposit.poNumber.maxLength),
+      circleName: coerceCircleName(input.circleName),
       subDivisionName: clampString(
         input.subDivisionName,
         BLUEPRINT_LIMITS.SecurityDeposit.subDivisionName.maxLength,
@@ -3046,6 +3050,7 @@ export async function seedSampleOperationsData(uid: string, workspaceExists: boo
       workOrderNo: 'WO-2026-101',
       poId: po1Id,
       poNumber: 'PO-2026-4412',
+      circleName: 'GEC-I',
       subDivisionName: '33/11 KV Central Sub-Division',
       commencementDate: '2026-09-10',
       completionDate: '2026-12-05',
@@ -3066,6 +3071,7 @@ export async function seedSampleOperationsData(uid: string, workspaceExists: boo
       workOrderNo: 'WO-2026-108',
       poId: po2Id,
       poNumber: 'PO-2026-4509',
+      circleName: 'GEC-II',
       subDivisionName: 'North Industrial Electrical Sub-Division',
       commencementDate: '2026-10-22',
       completionDate: '2026-12-12',
