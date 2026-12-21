@@ -241,9 +241,8 @@ export function AuthGate() {
             ))}
           </div>
 
-          <div className="pt-1 font-mono text-[11px] text-slate-400 tracking-wide leading-relaxed">
-            Barthakur Mill Road, Ulubari, Guwahati - 781007 &middot; Email: hello@shiventerprise.org
-            &middot; Phone: 9864602637 &middot; GSTIN: 18ASKPM4238N1Z4
+          <div className="pt-1 text-[10px] lg:text-[8.5px] xl:text-[9.5px] 2xl:text-[10.5px] text-slate-400 tracking-tight lg:whitespace-nowrap leading-relaxed">
+            Barthakur Mill Road, Ulubari, Guwahati - 781007 &middot; Email: hello@shiventerprise.org &middot; Phone: 9864602637 &middot; GSTIN: 18ASKPM4238N1Z4
           </div>
         </footer>
       </aside>
