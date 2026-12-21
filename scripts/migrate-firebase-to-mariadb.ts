@@ -179,6 +179,7 @@ async function main() {
     projectExpenses,
     gstPayments,
     loans,
+    loanExpenses,
     firmDocuments,
     invoices,
   ] = await Promise.all([
@@ -193,6 +194,7 @@ async function main() {
     readCollection('projectExpenses'),
     readCollection('gstPayments'),
     readCollection('loans'),
+    readCollection('loanExpenses'),
     readCollection('firmDocuments'),
     readCollection('invoices'),
   ]);
@@ -675,6 +677,33 @@ async function main() {
       );
     }
 
+    for (const { id, data: d } of loanExpenses) {
+      await conn.query(
+        `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           loan_id = VALUES(loan_id), borrower_name = VALUES(borrower_name),
+           work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
+           client_name = VALUES(client_name), expense_date = VALUES(expense_date),
+           expense_type = VALUES(expense_type), amount = VALUES(amount),
+           payment_mode = VALUES(payment_mode), remarks = VALUES(remarks)`,
+        [
+          id,
+          uid,
+          String(d.loanId ?? ''),
+          String(d.borrowerName ?? ''),
+          String(d.workOrderId ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.clientName ?? ''),
+          String(d.expenseDate ?? ''),
+          String(d.expenseType ?? 'Misc Exp'),
+          Number(d.amount ?? 0),
+          String(d.paymentMode ?? 'Bank Transfer'),
+          String(d.remarks ?? ''),
+        ],
+      );
+    }
+
     for (const { id, data: d } of firmDocuments) {
       const fileEntry = docFiles.get(id);
       const hasCloudFile = Boolean(fileEntry || d.hasCloudFile);
@@ -832,6 +861,7 @@ async function main() {
   console.log(`  - Project Expenses  : ${projectExpenses.length}`);
   console.log(`  - GST Payments      : ${gstPayments.length}`);
   console.log(`  - Loans             : ${loans.length}`);
+  console.log(`  - Loan Expenses     : ${loanExpenses.length}`);
   console.log(
     `  - Firm Documents    : ${firmDocuments.length} (${docFiles.size} downloaded, ${skippedFileCount} skipped/unchanged)`,
   );

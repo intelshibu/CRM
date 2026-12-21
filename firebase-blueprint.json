@@ -910,6 +910,91 @@
         "updatedAt"
       ]
     },
+    "LoanExpense": {
+      "title": "LoanExpense",
+      "description": "Expense entries tracked against a Loan Amount, linked to a Client Name and expense type.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "loanId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "borrowerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "expenseDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "expenseType": {
+          "type": "string",
+          "enum": ["Transportation", "Material Purchase", "Vehicle Fare", "Hydra Fare", "Misc Exp"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque"]
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "loanId",
+        "borrowerName",
+        "workOrderId",
+        "workOrderNo",
+        "clientName",
+        "expenseDate",
+        "expenseType",
+        "amount",
+        "paymentMode",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "FirmDocument": {
       "title": "FirmDocument",
       "description": "Official firm certificates, licenses, and registration document metadata.",
@@ -1409,6 +1494,10 @@
     "/loans/{loanId}": {
       "schema": { "$ref": "#/entities/Loan" },
       "description": "Loan records with borrower details, custom fields, and loan repayment dates."
+    },
+    "/loanExpenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/LoanExpense" },
+      "description": "Expenses recorded against a Loan Amount linked to a Client Name and expense type."
     },
     "/firmDocuments/{docId}": {
       "schema": { "$ref": "#/entities/FirmDocument" },

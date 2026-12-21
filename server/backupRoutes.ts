@@ -32,6 +32,8 @@ import type {
   InvoiceStatus,
   LabourPayment,
   Loan,
+  LoanExpense,
+  LoanExpenseType,
   LoanRepaymentEntry,
   LoanStatus,
   PaymentMode,
@@ -109,6 +111,7 @@ const DATA_TABLES_WITH_ID = [
   'project_expenses',
   'gst_payments',
   'loans',
+  'loan_expenses',
   'firm_documents',
   'invoices',
 ] as const;
@@ -156,6 +159,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         [expRows],
         [gstRows],
         [loanRows],
+        [loanExpRows],
         [docRows],
         [invoiceRows],
         [docFileRows],
@@ -172,6 +176,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         pool.query<RowDataPacket[]>('SELECT * FROM project_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM gst_payments WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM loan_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM firm_documents WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM invoices WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>(
@@ -387,6 +392,25 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         };
       });
 
+      const loanExpenses: LoanExpense[] = loanExpRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        loanId: String(d.loan_id ?? ''),
+        borrowerName: String(d.borrower_name ?? ''),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        clientName: String(d.client_name ?? ''),
+        expenseDate: String(d.expense_date ?? ''),
+        expenseType: (BLUEPRINT_LIMITS.LoanExpense.expenseTypes as readonly string[]).includes(
+          String(d.expense_type ?? ''),
+        )
+          ? (d.expense_type as LoanExpenseType)
+          : 'Misc Exp',
+        amount: Number(d.amount ?? 0),
+        paymentMode: coerceLoanPaymentMode(d.payment_mode),
+        remarks: String(d.remarks ?? ''),
+      }));
+
       const firmDocuments: FirmDocument[] = docRows.map((d) => ({
         id: String(d.id),
         ownerId: String(d.owner_id),
@@ -488,6 +512,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         gstPayments,
         projectExpenses,
         loans,
+        loanExpenses,
         firmDocuments,
         invoices,
         firmDocumentFiles,
@@ -538,6 +563,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
       const projectExpenses = assertArray(rawBackup.projectExpenses, 'projectExpenses');
       const gstPayments = assertArray(rawBackup.gstPayments, 'gstPayments');
       const loans = assertArray(rawBackup.loans, 'loans');
+      const loanExpenses = Array.isArray(rawBackup.loanExpenses)
+        ? assertArray(rawBackup.loanExpenses, 'loanExpenses')
+        : [];
       const firmDocuments = assertArray(rawBackup.firmDocuments, 'firmDocuments');
       const invoices = assertArray(rawBackup.invoices, 'invoices');
       const firmDocumentFiles = assertArray(rawBackup.firmDocumentFiles, 'firmDocumentFiles');
@@ -565,6 +593,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
             project_expenses: projectExpenses.map((r, i) => sanitizeId(r.id, 'exp', i)),
             gst_payments: gstPayments.map((r, i) => sanitizeId(r.id, 'gst', i)),
             loans: loans.map((r, i) => sanitizeId(r.id, 'ln', i)),
+            loan_expenses: loanExpenses.map((r, i) => sanitizeId(r.id, 'lnx', i)),
             firm_documents: firmDocuments.map((r, i) => sanitizeId(r.id, 'doc', i)),
             invoices: invoices.map((r, i) => sanitizeId(r.id, 'invoice', i)),
           };
@@ -1057,6 +1086,44 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           );
         }
 
+        for (let i = 0; i < loanExpenses.length; i++) {
+          const d = loanExpenses[i];
+          const expType: LoanExpenseType = (
+            BLUEPRINT_LIMITS.LoanExpense.expenseTypes as readonly string[]
+          ).includes(String(d.expenseType ?? ''))
+            ? (d.expenseType as LoanExpenseType)
+            : 'Misc Exp';
+          await conn.query(
+            `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               loan_id = VALUES(loan_id),
+               borrower_name = VALUES(borrower_name),
+               work_order_id = VALUES(work_order_id),
+               work_order_no = VALUES(work_order_no),
+               client_name = VALUES(client_name),
+               expense_date = VALUES(expense_date),
+               expense_type = VALUES(expense_type),
+               amount = VALUES(amount),
+               payment_mode = VALUES(payment_mode),
+               remarks = VALUES(remarks)`,
+            [
+              sanitizeId(d.id, 'lnx', i),
+              uid,
+              clampString(String(d.loanId ?? ''), 128),
+              clampString(String(d.borrowerName ?? ''), BLUEPRINT_LIMITS.LoanExpense.borrowerName.maxLength),
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(String(d.workOrderNo ?? ''), BLUEPRINT_LIMITS.LoanExpense.workOrderNo.maxLength),
+              clampString(String(d.clientName ?? ''), BLUEPRINT_LIMITS.LoanExpense.clientName.maxLength),
+              clampString(String(d.expenseDate ?? ''), 10),
+              expType,
+              toNum(d.amount),
+              coerceLoanPaymentMode(d.paymentMode),
+              clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.LoanExpense.remarks.maxLength),
+            ],
+          );
+        }
+
         const fileDocIds = new Set(
           firmDocumentFiles.map((f) => clampString(String(f.docId ?? '').trim(), 128)).filter(Boolean),
         );
@@ -1273,6 +1340,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           gstPayments: gstPayments.length,
           projectExpenses: projectExpenses.length,
           loans: loans.length,
+          loanExpenses: loanExpenses.length,
           firmDocuments: firmDocuments.length,
           invoices: invoices.length,
           firmDocumentFiles: restoredFilesCount,

@@ -211,6 +211,28 @@ export interface Loan {
   status: LoanStatus;
 }
 
+export type LoanExpenseType =
+  | 'Transportation'
+  | 'Material Purchase'
+  | 'Vehicle Fare'
+  | 'Hydra Fare'
+  | 'Misc Exp';
+
+export interface LoanExpense {
+  id: string;
+  ownerId: string;
+  loanId: string;
+  borrowerName: string;
+  workOrderId: string;
+  workOrderNo: string;
+  clientName: string;
+  expenseDate: string;
+  expenseType: LoanExpenseType;
+  amount: number;
+  paymentMode: PaymentMode;
+  remarks: string;
+}
+
 export interface FirmDocument {
   id: string;
   ownerId: string;

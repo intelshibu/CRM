@@ -104,6 +104,20 @@ export const BLUEPRINT_LIMITS = {
     statuses: ['Pending', 'Partially Paid', 'Paid'] as const,
     maxRepayments: 12,
   },
+  LoanExpense: {
+    borrowerName: { minLength: 1, maxLength: 120 },
+    workOrderNo: { minLength: 0, maxLength: 64 },
+    clientName: { minLength: 1, maxLength: 120 },
+    expenseTypes: [
+      'Transportation',
+      'Material Purchase',
+      'Vehicle Fare',
+      'Hydra Fare',
+      'Misc Exp',
+    ] as const,
+    paymentModes: ['Bank Transfer', 'UPI', 'Cash', 'Cheque'] as const,
+    remarks: { minLength: 0, maxLength: 300 },
+  },
   FirmDocument: {
     documentType: { minLength: 1, maxLength: 80 },
     documentTitle: { minLength: 0, maxLength: 120 },

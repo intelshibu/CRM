@@ -49,6 +49,8 @@ import type {
   InvoiceStatus,
   LabourPayment,
   Loan,
+  LoanExpense,
+  LoanExpenseType,
   LoanPaymentMode,
   LoanRepaymentEntry,
   LoanStatus,
@@ -458,6 +460,26 @@ export function createApiRouter(): Router {
           sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
           PRIMARY KEY (sd_id, due_date),
           INDEX idx_sd_rem_sent (sent_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS loan_expenses (
+          id VARCHAR(128) NOT NULL PRIMARY KEY,
+          owner_id VARCHAR(128) NOT NULL,
+          loan_id VARCHAR(128) NOT NULL,
+          borrower_name VARCHAR(120) NOT NULL,
+          work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+          work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+          client_name VARCHAR(120) NOT NULL,
+          expense_date VARCHAR(10) NOT NULL DEFAULT '',
+          expense_type VARCHAR(48) NOT NULL DEFAULT 'Misc Exp',
+          amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+          payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+          remarks VARCHAR(300) NOT NULL DEFAULT '',
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_loan_expenses_owner (owner_id),
+          INDEX idx_loan_expenses_loan (loan_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
     } catch (err) {
@@ -912,6 +934,7 @@ export function createApiRouter(): Router {
         [expRows],
         [gstRows],
         [loanRows],
+        [loanExpRows],
         [docRows],
         [invoiceRows],
       ] = await Promise.all([
@@ -927,6 +950,7 @@ export function createApiRouter(): Router {
         pool.query<RowDataPacket[]>('SELECT * FROM project_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM gst_payments WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM loan_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM firm_documents WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM invoices WHERE owner_id = ?', [uid]),
       ]);
@@ -1136,6 +1160,25 @@ export function createApiRouter(): Router {
         };
       });
 
+      const loanExpenses: LoanExpense[] = loanExpRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        loanId: String(d.loan_id ?? ''),
+        borrowerName: String(d.borrower_name ?? ''),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        clientName: String(d.client_name ?? ''),
+        expenseDate: String(d.expense_date ?? ''),
+        expenseType: (BLUEPRINT_LIMITS.LoanExpense.expenseTypes as readonly string[]).includes(
+          String(d.expense_type ?? ''),
+        )
+          ? (d.expense_type as LoanExpenseType)
+          : 'Misc Exp',
+        amount: Number(d.amount ?? 0),
+        paymentMode: coerceLoanPaymentMode(d.payment_mode),
+        remarks: String(d.remarks ?? ''),
+      }));
+
       const firmDocuments: FirmDocument[] = docRows.map((d) => ({
         id: String(d.id),
         ownerId: String(d.owner_id),
@@ -1221,6 +1264,7 @@ export function createApiRouter(): Router {
         gstPayments,
         projectExpenses,
         loans,
+        loanExpenses,
         firmDocuments,
         invoices,
       });
@@ -2328,6 +2372,140 @@ export function createApiRouter(): Router {
     '/loans/:id',
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM loans WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.uid,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Loan Expenses
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/loan-expenses',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.expenseDate ?? ''))) {
+        res.status(400).json({ error: 'Expense Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const loanId = clampString(String(b.loanId ?? '').trim(), 128);
+      const clientName = clampString(
+        String(b.clientName ?? '').trim(),
+        BLUEPRINT_LIMITS.LoanExpense.clientName.maxLength,
+      );
+      const borrowerName = clampString(
+        String(b.borrowerName ?? '').trim(),
+        BLUEPRINT_LIMITS.LoanExpense.borrowerName.maxLength,
+      );
+      if (!loanId || !borrowerName || !clientName) {
+        res.status(400).json({ error: 'Loan, Borrower Name, and Client Name are required.' });
+        return;
+      }
+      const [loanCheck] = await pool.query<RowDataPacket[]>(
+        'SELECT id FROM loans WHERE id = ? AND owner_id = ? LIMIT 1',
+        [loanId, uid],
+      );
+      if (loanCheck.length === 0) {
+        res.status(404).json({ error: 'Selected loan record was not found.' });
+        return;
+      }
+      const amount = Math.max(0.01, toNonNegNumber(b.amount));
+      const expenseType: LoanExpenseType = (
+        BLUEPRINT_LIMITS.LoanExpense.expenseTypes as readonly string[]
+      ).includes(String(b.expenseType ?? ''))
+        ? (b.expenseType as LoanExpenseType)
+        : 'Misc Exp';
+      const id = makeId('lnx');
+      await pool.query(
+        `INSERT INTO loan_expenses
+         (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          loanId,
+          borrowerName,
+          clampString(String(b.workOrderId ?? ''), 128),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.LoanExpense.workOrderNo.maxLength),
+          clientName,
+          String(b.expenseDate),
+          expenseType,
+          amount,
+          coerceLoanPaymentMode(b.paymentMode),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.LoanExpense.remarks.maxLength),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/loan-expenses/:id',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.uid;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.expenseDate ?? ''))) {
+        res.status(400).json({ error: 'Expense Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const loanId = clampString(String(b.loanId ?? '').trim(), 128);
+      const clientName = clampString(
+        String(b.clientName ?? '').trim(),
+        BLUEPRINT_LIMITS.LoanExpense.clientName.maxLength,
+      );
+      const borrowerName = clampString(
+        String(b.borrowerName ?? '').trim(),
+        BLUEPRINT_LIMITS.LoanExpense.borrowerName.maxLength,
+      );
+      if (!loanId || !borrowerName || !clientName) {
+        res.status(400).json({ error: 'Loan, Borrower Name, and Client Name are required.' });
+        return;
+      }
+      const [loanCheck] = await pool.query<RowDataPacket[]>(
+        'SELECT id FROM loans WHERE id = ? AND owner_id = ? LIMIT 1',
+        [loanId, uid],
+      );
+      if (loanCheck.length === 0) {
+        res.status(404).json({ error: 'Selected loan record was not found.' });
+        return;
+      }
+      const amount = Math.max(0.01, toNonNegNumber(b.amount));
+      const expenseType: LoanExpenseType = (
+        BLUEPRINT_LIMITS.LoanExpense.expenseTypes as readonly string[]
+      ).includes(String(b.expenseType ?? ''))
+        ? (b.expenseType as LoanExpenseType)
+        : 'Misc Exp';
+      await pool.query(
+        `UPDATE loan_expenses SET
+           loan_id = ?, borrower_name = ?, work_order_id = ?, work_order_no = ?, client_name = ?,
+           expense_date = ?, expense_type = ?, amount = ?, payment_mode = ?, remarks = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          loanId,
+          borrowerName,
+          clampString(String(b.workOrderId ?? ''), 128),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.LoanExpense.workOrderNo.maxLength),
+          clientName,
+          String(b.expenseDate),
+          expenseType,
+          amount,
+          coerceLoanPaymentMode(b.paymentMode),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.LoanExpense.remarks.maxLength),
+          req.params.id,
+          uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/loan-expenses/:id',
+    asyncHandler(async (req, res) => {
+      await pool.query('DELETE FROM loan_expenses WHERE id = ? AND owner_id = ?', [
         req.params.id,
         req.authUser!.uid,
       ]);

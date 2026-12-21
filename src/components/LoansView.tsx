@@ -6,15 +6,19 @@ import {
   Lock,
   Pencil,
   Plus,
+  Receipt,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   createLoan,
+  createLoanExpense,
   deleteLoan,
+  deleteLoanExpense,
   recordLoanPayment,
   updateLoan,
+  updateLoanExpense,
 } from '../lib/firestoreService';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportLoansExcel } from '../lib/excelExport';
@@ -23,9 +27,12 @@ import { BLUEPRINT_LIMITS } from '../lib/validation';
 import type {
   CurrencyCode,
   Loan,
+  LoanExpense,
+  LoanExpenseType,
   LoanRepaymentEntry,
   LoanStatus,
   PaymentMode,
+  WorkOrder,
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
@@ -33,7 +40,9 @@ import { Modal } from './Modal';
 interface LoansViewProps {
   uid: string;
   workspace: WorkspaceProfile | null;
+  workOrders: WorkOrder[];
   loans: Loan[];
+  loanExpenses: LoanExpense[];
 }
 
 interface RepaymentDraft {
@@ -55,10 +64,15 @@ export function getLoanPaymentTypeLabel(loan: Pick<Loan, 'loanAmount' | 'paidAmo
   return 'Unpaid';
 }
 
-export function LoansView({ uid, workspace, loans }: LoansViewProps) {
+export function LoansView({ uid, workspace, workOrders, loans, loanExpenses }: LoansViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+
+  const [expSearch, setExpSearch] = useState('');
+  const [expLoanFilter, setExpLoanFilter] = useState<string>('ALL');
+  const [expClientFilter, setExpClientFilter] = useState<string>('ALL');
+  const [expTypeFilter, setExpTypeFilter] = useState<string>('ALL');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingLoan, setEditingLoan] = useState<Loan | null>(null);
@@ -81,6 +95,19 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
     paymentMode: 'Bank Transfer' as PaymentMode,
     paymentDetails: '',
   });
+
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<LoanExpense | null>(null);
+  const [expenseForm, setExpenseForm] = useState({
+    loanId: '',
+    workOrderId: '',
+    expenseDate: todayIsoDate(),
+    expenseType: BLUEPRINT_LIMITS.LoanExpense.expenseTypes[0] as LoanExpenseType,
+    amount: '',
+    paymentMode: 'Bank Transfer' as PaymentMode,
+    remarks: '',
+  });
+  const [expenseError, setExpenseError] = useState<string | null>(null);
 
   const { formPaidTotal, formRemaining } = useMemo(() => {
     const loanAmt = Number(form.loanAmount || 0);
@@ -121,6 +148,133 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
       remainingTotal: loanTotal - paidTotal,
     };
   }, [filtered]);
+
+  const loanById = useMemo(() => {
+    const map = new Map<string, Loan>();
+    for (const l of loans) map.set(l.id, l);
+    return map;
+  }, [loans]);
+
+  const expenseStatsByLoan = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        count: number;
+        totalSpent: number;
+        byType: Partial<Record<LoanExpenseType, number>>;
+      }
+    >();
+    for (const exp of loanExpenses) {
+      const prev = map.get(exp.loanId) ?? { count: 0, totalSpent: 0, byType: {} };
+      prev.count += 1;
+      prev.totalSpent = Math.round((prev.totalSpent + exp.amount) * 100) / 100;
+      prev.byType[exp.expenseType] =
+        Math.round(((prev.byType[exp.expenseType] ?? 0) + exp.amount) * 100) / 100;
+      map.set(exp.loanId, prev);
+    }
+    return map;
+  }, [loanExpenses]);
+
+  const runningBalanceByExpenseId = useMemo(() => {
+    const map = new Map<string, number>();
+    const grouped = new Map<string, LoanExpense[]>();
+    for (const exp of loanExpenses) {
+      const list = grouped.get(exp.loanId) ?? [];
+      list.push(exp);
+      grouped.set(exp.loanId, list);
+    }
+    for (const [loanId, list] of grouped.entries()) {
+      const loanAmt = loanById.get(loanId)?.loanAmount ?? 0;
+      const asc = [...list].sort((a, b) => {
+        const dCmp = a.expenseDate.localeCompare(b.expenseDate);
+        return dCmp !== 0 ? dCmp : a.id.localeCompare(b.id);
+      });
+      let spentSoFar = 0;
+      for (const exp of asc) {
+        spentSoFar = Math.round((spentSoFar + exp.amount) * 100) / 100;
+        map.set(exp.id, Math.round((loanAmt - spentSoFar) * 100) / 100);
+      }
+    }
+    return map;
+  }, [loanExpenses, loanById]);
+
+  const uniqueExpenseClients = useMemo(() => {
+    const set = new Set<string>();
+    for (const w of workOrders) {
+      const name = (w.clientName || w.title).trim();
+      if (name) set.add(name);
+    }
+    for (const e of loanExpenses) {
+      if (e.clientName.trim()) set.add(e.clientName.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [workOrders, loanExpenses]);
+
+  const filteredExpenses = useMemo(() => {
+    const q = expSearch.trim().toLowerCase();
+    return loanExpenses
+      .filter((exp) => {
+        if (expLoanFilter !== 'ALL' && exp.loanId !== expLoanFilter) return false;
+        if (expClientFilter !== 'ALL' && exp.clientName !== expClientFilter) return false;
+        if (expTypeFilter !== 'ALL' && exp.expenseType !== expTypeFilter) return false;
+        if (!q) return true;
+        return (
+          exp.borrowerName.toLowerCase().includes(q) ||
+          exp.clientName.toLowerCase().includes(q) ||
+          exp.expenseType.toLowerCase().includes(q) ||
+          exp.paymentMode.toLowerCase().includes(q) ||
+          exp.remarks.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const dCmp = b.expenseDate.localeCompare(a.expenseDate);
+        return dCmp !== 0 ? dCmp : b.id.localeCompare(a.id);
+      });
+  }, [loanExpenses, expSearch, expLoanFilter, expClientFilter, expTypeFilter]);
+
+  const expenseTotals = useMemo(() => {
+    const relevantLoans =
+      expLoanFilter === 'ALL' ? loans : loans.filter((l) => l.id === expLoanFilter);
+    const totalLoanPool = relevantLoans.reduce((s, l) => s + l.loanAmount, 0);
+    const spentOnPool = relevantLoans.reduce(
+      (s, l) => s + (expenseStatsByLoan.get(l.id)?.totalSpent ?? 0),
+      0,
+    );
+    const filteredSpent = filteredExpenses.reduce((s, e) => s + e.amount, 0);
+    return {
+      totalLoanPool: Math.round(totalLoanPool * 100) / 100,
+      spentOnPool: Math.round(spentOnPool * 100) / 100,
+      remainingPool: Math.round((totalLoanPool - spentOnPool) * 100) / 100,
+      filteredSpent: Math.round(filteredSpent * 100) / 100,
+    };
+  }, [loans, expLoanFilter, expenseStatsByLoan, filteredExpenses]);
+
+  const selectedExpenseLoan = loanById.get(expenseForm.loanId) ?? null;
+  const expenseLoanSpentExcludingEditing = useMemo(() => {
+    if (!expenseForm.loanId) return 0;
+    let sum = 0;
+    for (const exp of loanExpenses) {
+      if (exp.loanId !== expenseForm.loanId) continue;
+      if (editingExpense && exp.id === editingExpense.id) continue;
+      sum += exp.amount;
+    }
+    return Math.round(sum * 100) / 100;
+  }, [loanExpenses, expenseForm.loanId, editingExpense]);
+
+  const availableForSelectedLoan = selectedExpenseLoan
+    ? Math.max(
+        0,
+        Math.round((selectedExpenseLoan.loanAmount - expenseLoanSpentExcludingEditing) * 100) / 100,
+      )
+    : 0;
+  const previewRemainingAfterExpense = selectedExpenseLoan
+    ? Math.round(
+        (selectedExpenseLoan.loanAmount -
+          expenseLoanSpentExcludingEditing -
+          Number(expenseForm.amount || 0)) *
+          100,
+      ) / 100
+    : 0;
 
   const openCreateModal = () => {
     setEditingLoan(null);
@@ -421,6 +575,103 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
     }
   };
 
+  const openCreateExpenseModal = (presetLoanId?: string) => {
+    setEditingExpense(null);
+    setExpenseForm({
+      loanId: presetLoanId || (expLoanFilter !== 'ALL' ? expLoanFilter : loans[0]?.id ?? ''),
+      workOrderId: '',
+      expenseDate: todayIsoDate(),
+      expenseType: BLUEPRINT_LIMITS.LoanExpense.expenseTypes[0],
+      amount: '',
+      paymentMode: 'Bank Transfer',
+      remarks: '',
+    });
+    setExpenseError(null);
+    setExpenseModalOpen(true);
+  };
+
+  const openEditExpenseModal = (exp: LoanExpense) => {
+    setEditingExpense(exp);
+    const matchedWo =
+      workOrders.find((w) => w.id === exp.workOrderId) ||
+      workOrders.find((w) => (w.clientName || w.title) === exp.clientName);
+    setExpenseForm({
+      loanId: exp.loanId,
+      workOrderId: matchedWo?.id ?? exp.workOrderId,
+      expenseDate: exp.expenseDate,
+      expenseType: exp.expenseType,
+      amount: String(exp.amount),
+      paymentMode: exp.paymentMode,
+      remarks: exp.remarks,
+    });
+    setExpenseError(null);
+    setExpenseModalOpen(true);
+  };
+
+  const handleSaveExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setExpenseError(null);
+
+    const loan = loans.find((l) => l.id === expenseForm.loanId);
+    if (!loan) {
+      setExpenseError('Please select a Loan / Borrower.');
+      return;
+    }
+    const wo = workOrders.find((w) => w.id === expenseForm.workOrderId);
+    if (!wo) {
+      setExpenseError('Client Name is required.');
+      return;
+    }
+    if (!expenseForm.expenseDate) {
+      setExpenseError('Expense Date is required.');
+      return;
+    }
+    const amount = Math.round(Number(expenseForm.amount || 0) * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setExpenseError('Expense Amount must be greater than zero.');
+      return;
+    }
+    const otherSpent = Math.round(
+      loanExpenses
+        .filter((x) => x.loanId === loan.id && (!editingExpense || x.id !== editingExpense.id))
+        .reduce((s, x) => s + x.amount, 0) * 100,
+    ) / 100;
+    const remaining = Math.round((loan.loanAmount - otherSpent) * 100) / 100;
+    if (amount > remaining + 0.001) {
+      setExpenseError(
+        `Expense amount cannot exceed the remaining loan balance (${formatCurrency(Math.max(0, remaining), currency)}).`,
+      );
+      return;
+    }
+
+    const payload = {
+      loanId: loan.id,
+      borrowerName: loan.borrowerName,
+      workOrderId: wo.id,
+      workOrderNo: wo.workOrderNo,
+      clientName: wo.clientName || wo.title,
+      expenseDate: expenseForm.expenseDate,
+      expenseType: expenseForm.expenseType,
+      amount,
+      paymentMode: expenseForm.paymentMode,
+      remarks: expenseForm.remarks.trim(),
+    };
+
+    setSaving(true);
+    try {
+      if (editingExpense) {
+        await updateLoanExpense(editingExpense.id, payload);
+      } else {
+        await createLoanExpense(uid, payload);
+      }
+      setExpenseModalOpen(false);
+    } catch (err) {
+      setExpenseError(err instanceof Error ? err.message : 'Failed to save loan expense.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Summary Strip */}
@@ -533,114 +784,377 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
                   const balance = Math.max(0, Math.round((loan.loanAmount - loan.paidAmount) * 100) / 100);
                   const isPaid = loan.status === 'Paid';
                   const paymentTypeLabel = getLoanPaymentTypeLabel(loan);
+                  const loanExpStats = expenseStatsByLoan.get(loan.id);
+                  const loanExpRemaining = Math.round(
+                    (loan.loanAmount - (loanExpStats?.totalSpent ?? 0)) * 100,
+                  ) / 100;
                   return (
-                    <tr key={loan.id} className="hover:bg-slate-50/70 transition-colors align-top">
-                      <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
-                        {loan.loanDate}
-                      </td>
-                      <td className="py-3 px-4 font-medium text-slate-900">
-                        {loan.borrowerName}
-                      </td>
-                      <td className="py-3 px-4 text-xs whitespace-nowrap">
-                        <span
-                          className={`font-medium ${
-                            paymentTypeLabel === 'Full Payment'
-                              ? 'text-emerald-700'
-                              : paymentTypeLabel === 'Part Payment'
-                                ? 'text-blue-700'
-                                : 'text-slate-500'
-                          }`}
-                        >
-                          {paymentTypeLabel}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                        {formatCurrency(loan.loanAmount, currency)}
-                      </td>
-                      <td className="py-3 px-4">
-                        {loan.repayments.length > 0 ? (
-                          <div className="space-y-1.5">
-                            {loan.repayments.map((rep, idx) => (
-                              <div key={`${loan.id}-rep-${idx}`} className="whitespace-nowrap">
-                                <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
-                                  {formatCurrency(rep.amount, currency)}
-                                </span>
-                                <span className="font-mono text-xs text-slate-500 tabular-nums">
-                                  {' · '}
-                                  {rep.paidDate}
-                                  {' · '}
-                                  {rep.paymentMode}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="text-xs text-slate-400">Not paid yet</div>
-                        )}
-                        {loan.paymentDetails && (
-                          <div className="text-xs text-slate-500 mt-1 max-w-xs">
-                            {loan.paymentDetails}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-medium whitespace-nowrap">
-                        {formatCurrency(loan.paidAmount, currency)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                        {formatCurrency(balance, currency)}
-                      </td>
-                      <td className="py-3 px-4 text-xs whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1 font-medium ${
-                            loan.status === 'Paid'
-                              ? 'text-emerald-700'
-                              : loan.status === 'Partially Paid'
-                                ? 'text-blue-700'
-                                : 'text-amber-700'
-                          }`}
-                        >
-                          {isPaid && <Lock className="w-3 h-3" />}
-                          {loan.status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          {!isPaid && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => openPaymentModal(loan)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer whitespace-nowrap"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Add Repayment</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openEditModal(loan)}
-                                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
-                                title="Edit loan"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => deleteLoan(loan.id)}
-                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                            title="Delete loan"
+                    <React.Fragment key={loan.id}>
+                      <tr className="hover:bg-slate-50/70 transition-colors align-top">
+                        <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                          {loan.loanDate}
+                        </td>
+                        <td className="py-3 px-4 font-medium text-slate-900">
+                          {loan.borrowerName}
+                        </td>
+                        <td className="py-3 px-4 text-xs whitespace-nowrap">
+                          <span
+                            className={`font-medium ${
+                              paymentTypeLabel === 'Full Payment'
+                                ? 'text-emerald-700'
+                                : paymentTypeLabel === 'Part Payment'
+                                  ? 'text-blue-700'
+                                  : 'text-slate-500'
+                            }`}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                            {paymentTypeLabel}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                          {formatCurrency(loan.loanAmount, currency)}
+                        </td>
+                        <td className="py-3 px-4">
+                          {loan.repayments.length > 0 ? (
+                            <div className="space-y-1.5">
+                              {loan.repayments.map((rep, idx) => (
+                                <div key={`${loan.id}-rep-${idx}`} className="whitespace-nowrap">
+                                  <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
+                                    {formatCurrency(rep.amount, currency)}
+                                  </span>
+                                  <span className="font-mono text-xs text-slate-500 tabular-nums">
+                                    {' · '}
+                                    {rep.paidDate}
+                                    {' · '}
+                                    {rep.paymentMode}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="text-xs text-slate-400">Not paid yet</div>
+                          )}
+                          {loan.paymentDetails && (
+                            <div className="text-xs text-slate-500 mt-1 max-w-xs">
+                              {loan.paymentDetails}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-medium whitespace-nowrap">
+                          {formatCurrency(loan.paidAmount, currency)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                          {formatCurrency(balance, currency)}
+                        </td>
+                        <td className="py-3 px-4 text-xs whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1 font-medium ${
+                              loan.status === 'Paid'
+                                ? 'text-emerald-700'
+                                : loan.status === 'Partially Paid'
+                                  ? 'text-blue-700'
+                                  : 'text-amber-700'
+                            }`}
+                          >
+                            {isPaid && <Lock className="w-3 h-3" />}
+                            {loan.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openCreateExpenseModal(loan.id)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-50 rounded transition-colors cursor-pointer whitespace-nowrap"
+                              title="Record expense from this Loan Amount"
+                            >
+                              <Receipt className="w-3.5 h-3.5" />
+                              <span>Expense</span>
+                            </button>
+                            {!isPaid && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openPaymentModal(loan)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Add Repayment</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(loan)}
+                                  className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                                  title="Edit loan"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => deleteLoan(loan.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                              title="Delete loan"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      <tr className="bg-slate-50/60 border-b border-slate-200/80">
+                        <td colSpan={9} className="py-2 px-4 text-xs text-slate-600">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                              <span className="font-semibold text-slate-700 inline-flex items-center gap-1">
+                                <Receipt className="w-3.5 h-3.5 text-slate-500" />
+                                Loan Expenses ({loanExpStats?.count ?? 0}):
+                              </span>
+                              <span className="font-mono tabular-nums text-red-700 font-semibold">
+                                Spent {formatCurrency(loanExpStats?.totalSpent ?? 0, currency)}
+                              </span>
+                              <span className="text-slate-300">|</span>
+                              <span
+                                className={`font-mono tabular-nums font-semibold ${
+                                  loanExpRemaining < 0 ? 'text-red-700' : 'text-blue-700'
+                                }`}
+                              >
+                                Remaining Balance {formatCurrency(loanExpRemaining, currency)}
+                              </span>
+                              {loanExpStats &&
+                                Object.entries(loanExpStats.byType).map(([type, amt]) => (
+                                  <span
+                                    key={`${loan.id}-exp-type-${type}`}
+                                    className="font-mono tabular-nums text-[11px] text-slate-600"
+                                  >
+                                    · {type}: {formatCurrency(amt ?? 0, currency)}
+                                  </span>
+                                ))}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => openCreateExpenseModal(loan.id)}
+                              className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer whitespace-nowrap"
+                            >
+                              + Record Expense
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    </React.Fragment>
                   );
                 })
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Loan Amount Expense Tracker Section */}
+      <div className="space-y-4 pt-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Expenses from Loan Amount
+            </h2>
+            <p className="text-xs text-slate-500">
+              Track transportation, material purchase, vehicle fare, hydra fare, and misc expenses spent from each loan amount with live remaining balance.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => openCreateExpenseModal()}
+            disabled={loans.length === 0 || workOrders.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Record Loan Expense</span>
+          </button>
+        </div>
+
+        {/* Expense Summary Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white border border-slate-200 rounded-lg p-4">
+            <div className="text-xs text-slate-500">
+              {expLoanFilter === 'ALL' ? 'Total Loan Amount Pool' : 'Selected Loan Amount'}
+            </div>
+            <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+              {formatCurrency(expenseTotals.totalLoanPool, currency)}
+            </div>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-lg p-4">
+            <div className="text-xs text-slate-500">
+              Total Expenses Spent
+              {expenseTotals.filteredSpent !== expenseTotals.spentOnPool
+                ? ` (Filtered: ${formatCurrency(expenseTotals.filteredSpent, currency)})`
+                : ''}
+            </div>
+            <div className="text-xl font-bold font-mono tabular-nums text-red-700 mt-1">
+              {formatCurrency(expenseTotals.spentOnPool, currency)}
+            </div>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-lg p-4">
+            <div className="text-xs text-slate-500">Remaining Balance After Expenses</div>
+            <div
+              className={`text-xl font-bold font-mono tabular-nums mt-1 ${
+                expenseTotals.remainingPool < 0 ? 'text-red-700' : 'text-blue-700'
+              }`}
+            >
+              {formatCurrency(expenseTotals.remainingPool, currency)}
+            </div>
+          </div>
+        </div>
+
+        {/* Expense Filter Toolbar */}
+        <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-center gap-3">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={expSearch}
+              onChange={(e) => setExpSearch(e.target.value)}
+              placeholder="Search borrower, client, type..."
+              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-60"
+            />
+          </div>
+
+          <select
+            value={expLoanFilter}
+            onChange={(e) => setExpLoanFilter(e.target.value)}
+            aria-label="Filter expenses by Loan"
+            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+          >
+            <option value="ALL">All Loans</option>
+            {loans.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.borrowerName} ({formatCurrency(l.loanAmount, currency)})
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={expClientFilter}
+            onChange={(e) => setExpClientFilter(e.target.value)}
+            aria-label="Filter expenses by Client Name"
+            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+          >
+            <option value="ALL">All Clients</option>
+            {uniqueExpenseClients.map((client) => (
+              <option key={client} value={client}>
+                {client}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={expTypeFilter}
+            onChange={(e) => setExpTypeFilter(e.target.value)}
+            aria-label="Filter expenses by Payment Type"
+            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+          >
+            <option value="ALL">All Payment Types</option>
+            {BLUEPRINT_LIMITS.LoanExpense.expenseTypes.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Expense Table */}
+        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                  <th className="py-3 px-4 whitespace-nowrap">Date</th>
+                  <th className="py-3 px-4">Loan / Borrower</th>
+                  <th className="py-3 px-4">Client Name</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Payment Type</th>
+                  <th className="py-3 px-4">Mode & Details</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Amount Spent</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Remaining Balance</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {filteredExpenses.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-10 px-4 text-center text-slate-500">
+                      {loans.length === 0
+                        ? 'Record a loan above first to start tracking expenses from the Loan Amount.'
+                        : 'No loan expenses recorded yet. Click "Record Loan Expense" to log an expense.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredExpenses.map((exp) => {
+                    const remBalance = runningBalanceByExpenseId.get(exp.id) ?? 0;
+                    const linkedLoanAmt = loanById.get(exp.loanId)?.loanAmount ?? 0;
+                    return (
+                      <tr key={exp.id} className="hover:bg-slate-50/70 transition-colors align-top">
+                        <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                          {exp.expenseDate}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-slate-900">{exp.borrowerName}</div>
+                          {linkedLoanAmt > 0 && (
+                            <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                              Loan: {formatCurrency(linkedLoanAmt, currency)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-slate-800 font-medium">
+                          {exp.clientName}
+                        </td>
+                        <td className="py-3 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
+                          {exp.expenseType}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="text-xs font-medium text-slate-800">
+                            {exp.paymentMode}
+                          </div>
+                          {exp.remarks && (
+                            <div className="text-xs text-slate-500 max-w-xs truncate">
+                              {exp.remarks}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-red-700 whitespace-nowrap">
+                          {formatCurrency(exp.amount, currency)}
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
+                            remBalance < 0 ? 'text-red-700' : 'text-blue-700'
+                          }`}
+                        >
+                          {formatCurrency(remBalance, currency)}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditExpenseModal(exp)}
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                              title="Edit loan expense"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteLoanExpense(exp.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                              title="Delete loan expense"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -1044,6 +1558,208 @@ export function LoansView({ uid, workspace, loans }: LoansViewProps) {
               className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
             >
               {saving ? 'Updating...' : 'Confirm Repayment'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Record / Edit Loan Expense Modal */}
+      <Modal
+        open={expenseModalOpen}
+        onClose={() => setExpenseModalOpen(false)}
+        title={
+          editingExpense
+            ? `Edit Loan Expense — ${editingExpense.borrowerName}`
+            : 'Record Expense from Loan Amount'
+        }
+        subtitle="Track expenses paid out of a Loan Amount with client name, payment type, and remaining balance."
+      >
+        <form onSubmit={handleSaveExpense} className="space-y-4">
+          {expenseError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+              {expenseError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Loan / Borrower *
+              </label>
+              <select
+                required
+                value={expenseForm.loanId}
+                onChange={(e) => setExpenseForm({ ...expenseForm, loanId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">Select Loan</option>
+                {loans.map((l) => {
+                  const spent =
+                    expenseStatsByLoan.get(l.id)?.totalSpent ?? 0;
+                  const rem = Math.max(0, Math.round((l.loanAmount - spent) * 100) / 100);
+                  return (
+                    <option key={l.id} value={l.id}>
+                      {l.borrowerName} — {formatCurrency(rem, currency)} left
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Client Name *
+              </label>
+              <select
+                required
+                value={expenseForm.workOrderId}
+                onChange={(e) => setExpenseForm({ ...expenseForm, workOrderId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">Select Client Name</option>
+                {workOrders.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.clientName || w.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Expense Date *
+              </label>
+              <input
+                type="date"
+                required
+                value={expenseForm.expenseDate}
+                onChange={(e) => setExpenseForm({ ...expenseForm, expenseDate: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Type of Payment *
+              </label>
+              <select
+                required
+                value={expenseForm.expenseType}
+                onChange={(e) =>
+                  setExpenseForm({
+                    ...expenseForm,
+                    expenseType: e.target.value as LoanExpenseType,
+                  })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                {BLUEPRINT_LIMITS.LoanExpense.expenseTypes.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Expense Amount *
+              </label>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                value={expenseForm.amount}
+                onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
+                placeholder="0.00"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Payment Mode *
+              </label>
+              <select
+                required
+                value={expenseForm.paymentMode}
+                onChange={(e) =>
+                  setExpenseForm({
+                    ...expenseForm,
+                    paymentMode: e.target.value as PaymentMode,
+                  })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                {BLUEPRINT_LIMITS.LoanExpense.paymentModes.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {mode}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {selectedExpenseLoan && (
+            <div className="bg-slate-50 border border-slate-200 rounded-md px-3.5 py-2.5 text-xs grid grid-cols-3 gap-2">
+              <div>
+                <div className="text-slate-500">Loan Amount</div>
+                <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">
+                  {formatCurrency(selectedExpenseLoan.loanAmount, currency)}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Available Balance</div>
+                <div className="font-mono font-semibold text-emerald-700 tabular-nums mt-0.5">
+                  {formatCurrency(availableForSelectedLoan, currency)}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Remaining After</div>
+                <div
+                  className={`font-mono font-semibold tabular-nums mt-0.5 ${
+                    previewRemainingAfterExpense < 0 ? 'text-red-700' : 'text-blue-700'
+                  }`}
+                >
+                  {formatCurrency(previewRemainingAfterExpense, currency)}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Details / Remarks
+            </label>
+            <textarea
+              rows={2}
+              maxLength={BLUEPRINT_LIMITS.LoanExpense.remarks.maxLength}
+              value={expenseForm.remarks}
+              onChange={(e) => setExpenseForm({ ...expenseForm, remarks: e.target.value })}
+              placeholder="Optional bill no, material description, vehicle/hydra details..."
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setExpenseModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+            >
+              {saving ? 'Saving...' : editingExpense ? 'Save Changes' : 'Save Loan Expense'}
             </button>
           </div>
         </form>

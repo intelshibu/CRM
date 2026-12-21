@@ -385,6 +385,31 @@ service cloud.firestore {
         && data.status in ['Pending', 'Partially Paid', 'Paid'];
     }
 
+    function isValidLoanExpense(data) {
+      return data.keys().hasAll([
+          'ownerId', 'loanId', 'borrowerName', 'workOrderId', 'workOrderNo',
+          'clientName', 'expenseDate', 'expenseType', 'amount', 'paymentMode',
+          'remarks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'loanId', 'borrowerName', 'workOrderId', 'workOrderNo',
+          'clientName', 'expenseDate', 'expenseType', 'amount', 'paymentMode',
+          'remarks', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.loanId)
+        && data.borrowerName is string && data.borrowerName.size() >= 1 && data.borrowerName.size() <= 120
+        && isValidOptionalId(data.workOrderId)
+        && data.workOrderNo is string && data.workOrderNo.size() <= 64
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120
+        && isValidDateString(data.expenseDate)
+        && data.expenseType in ['Transportation', 'Material Purchase', 'Vehicle Fare', 'Hydra Fare', 'Misc Exp']
+        && isPosNumber(data.amount)
+        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque']
+        && data.remarks is string && data.remarks.size() <= 300;
+    }
+
     function isValidFirmDocument(data) {
       return data.keys().hasAll([
           'ownerId', 'documentType', 'documentTitle', 'documentNumber', 'issuingAuthority',
@@ -544,6 +569,11 @@ service cloud.firestore {
     function ownsFirmDocument(docId) {
       return exists(/databases/$(database)/documents/firmDocuments/$(docId))
         && get(/databases/$(database)/documents/firmDocuments/$(docId)).data.ownerId == request.auth.uid;
+    }
+
+    function ownsLoan(loanId) {
+      return exists(/databases/$(database)/documents/loans/$(loanId))
+        && get(/databases/$(database)/documents/loans/$(loanId)).data.ownerId == request.auth.uid;
     }
 
     // -------------------------------------------------------------------------
@@ -799,6 +829,28 @@ service cloud.firestore {
           ])
         );
       allow delete: if isVerifiedUser() && isValidId(loanId) && isOwner(existing().ownerId);
+    }
+
+    match /loanExpenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(expenseId)
+        && isValidLoanExpense(incoming())
+        && isValidCreateTimestamps(incoming())
+        && ownsLoan(incoming().loanId)
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
+      allow update: if isVerifiedUser() && isValidId(expenseId)
+        && isOwner(existing().ownerId)
+        && isValidLoanExpense(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && ownsLoan(incoming().loanId)
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'loanId', 'borrowerName', 'workOrderId', 'workOrderNo', 'clientName',
+          'expenseDate', 'expenseType', 'amount', 'paymentMode', 'remarks', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(expenseId) && isOwner(existing().ownerId);
     }
 
     match /firmDocuments/{docId} {

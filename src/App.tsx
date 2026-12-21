@@ -496,7 +496,9 @@ function DashboardShell() {
             <LoansView
               uid={user.uid}
               workspace={ops.workspace}
+              workOrders={ops.workOrders}
               loans={ops.loans}
+              loanExpenses={ops.loanExpenses}
             />
           )}
 

@@ -22,6 +22,7 @@ import type {
   InvoiceStatus,
   LabourPayment,
   Loan,
+  LoanExpense,
   LoanRepaymentEntry,
   ProjectExpense,
   PurchaseOrder,
@@ -67,6 +68,7 @@ export function useMariaOperationsData(
     gstPayments: [],
     projectExpenses: [],
     loans: [],
+    loanExpenses: [],
     firmDocuments: [],
     invoices: [],
   });
@@ -87,6 +89,7 @@ export function useMariaOperationsData(
         gstPayments: [],
         projectExpenses: [],
         loans: [],
+        loanExpenses: [],
         firmDocuments: [],
         invoices: [],
       });
@@ -517,6 +520,33 @@ export async function recordLoanPaymentMaria(
 
 export async function deleteLoanMaria(id: string): Promise<void> {
   await apiRequest(`/api/loans/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  notifyOperationsRefresh();
+}
+
+export async function createLoanExpenseMaria(
+  input: Omit<LoanExpense, 'id' | 'ownerId'>,
+): Promise<string> {
+  const res = await apiRequest<{ id: string }>('/api/loan-expenses', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+  return res.id;
+}
+
+export async function updateLoanExpenseMaria(
+  id: string,
+  input: Omit<LoanExpense, 'id' | 'ownerId'>,
+): Promise<void> {
+  await apiRequest(`/api/loan-expenses/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+}
+
+export async function deleteLoanExpenseMaria(id: string): Promise<void> {
+  await apiRequest(`/api/loan-expenses/${encodeURIComponent(id)}`, { method: 'DELETE' });
   notifyOperationsRefresh();
 }
 

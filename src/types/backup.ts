@@ -6,6 +6,7 @@ import type {
   Invoice,
   LabourPayment,
   Loan,
+  LoanExpense,
   ProjectExpense,
   PurchaseOrder,
   SecurityDeposit,
@@ -40,6 +41,7 @@ export interface ErpBackupPayload {
   gstPayments: GstPayment[];
   projectExpenses: ProjectExpense[];
   loans: Loan[];
+  loanExpenses?: LoanExpense[];
   firmDocuments: FirmDocument[];
   invoices: Invoice[];
   firmDocumentFiles: FirmDocumentBackupFile[];
@@ -59,6 +61,7 @@ export interface BackupSummaryCounts {
   gstPayments: number;
   projectExpenses: number;
   loans: number;
+  loanExpenses?: number;
   firmDocuments: number;
   invoices: number;
   firmDocumentFiles: number;

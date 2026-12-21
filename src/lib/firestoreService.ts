@@ -25,6 +25,7 @@ import {
   createInventoryItemMaria,
   createInvoiceMaria,
   createLabourPaymentMaria,
+  createLoanExpenseMaria,
   createLoanMaria,
   createProjectExpenseMaria,
   createPurchaseOrderMaria,
@@ -38,6 +39,7 @@ import {
   deleteInventoryItemMaria,
   deleteInvoiceMaria,
   deleteLabourPaymentMaria,
+  deleteLoanExpenseMaria,
   deleteLoanMaria,
   deleteProjectExpenseMaria,
   deletePurchaseOrderMaria,
@@ -56,6 +58,7 @@ import {
   updateInvoiceMaria,
   updateInvoiceStatusMaria,
   updateLabourPaymentMaria,
+  updateLoanExpenseMaria,
   updateLoanMaria,
   updateProjectExpenseMaria,
   updatePurchaseOrderMaria,
@@ -104,6 +107,8 @@ import type {
   InvoiceStatus,
   LabourPayment,
   Loan,
+  LoanExpense,
+  LoanExpenseType,
   LoanPaymentMode,
   LoanRepaymentEntry,
   LoanStatus,
@@ -140,6 +145,7 @@ export interface OperationsState {
   gstPayments: GstPayment[];
   projectExpenses: ProjectExpense[];
   loans: Loan[];
+  loanExpenses: LoanExpense[];
   firmDocuments: FirmDocument[];
   invoices: Invoice[];
 }
@@ -157,6 +163,7 @@ type FirebaseCollectionKey =
   | 'gstPayments'
   | 'projectExpenses'
   | 'loans'
+  | 'loanExpenses'
   | 'firmDocuments'
   | 'invoices';
 
@@ -188,6 +195,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
   const [gstPayments, setGstPayments] = useState<GstPayment[]>([]);
   const [projectExpenses, setProjectExpenses] = useState<ProjectExpense[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
+  const [loanExpenses, setLoanExpenses] = useState<LoanExpense[]>([]);
   const [firmDocuments, setFirmDocuments] = useState<FirmDocument[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loadedFlags, setLoadedFlags] = useState<Record<string, boolean>>({});
@@ -206,6 +214,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       setGstPayments([]);
       setProjectExpenses([]);
       setLoans([]);
+      setLoanExpenses([]);
       setFirmDocuments([]);
       setInvoices([]);
       setLoadedFlags({});
@@ -531,6 +540,25 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       };
     });
 
+    subscribeList<LoanExpense>('loanExpenses', setLoanExpenses, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      loanId: String(d.loanId ?? ''),
+      borrowerName: String(d.borrowerName ?? ''),
+      workOrderId: String(d.workOrderId ?? ''),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      clientName: String(d.clientName ?? ''),
+      expenseDate: String(d.expenseDate ?? ''),
+      expenseType: (BLUEPRINT_LIMITS.LoanExpense.expenseTypes as readonly string[]).includes(
+        String(d.expenseType ?? ''),
+      )
+        ? (d.expenseType as LoanExpenseType)
+        : 'Misc Exp',
+      amount: Number(d.amount ?? 0),
+      paymentMode: coerceLoanPaymentMode(d.paymentMode),
+      remarks: String(d.remarks ?? ''),
+    }));
+
     subscribeList<FirmDocument>('firmDocuments', setFirmDocuments, (id, d) => ({
       id,
       ownerId: String(d.ownerId ?? ''),
@@ -637,6 +665,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     'gstPayments',
     'projectExpenses',
     'loans',
+    'loanExpenses',
     'firmDocuments',
     'invoices',
   ];
@@ -656,6 +685,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     gstPayments,
     projectExpenses,
     loans,
+    loanExpenses,
     firmDocuments,
     invoices,
   };
@@ -1896,6 +1926,100 @@ export async function deleteLoan(id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'loans', id));
     notifyFirebaseRefresh('loans');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Loan Expense Operations
+// -----------------------------------------------------------------------------
+export async function createLoanExpense(
+  uid: string,
+  input: Omit<LoanExpense, 'id' | 'ownerId'>,
+): Promise<string> {
+  if (IS_MARIADB_MODE) {
+    return createLoanExpenseMaria(input);
+  }
+  const id = makeId('lnx');
+  const path = `loanExpenses/${id}`;
+  if (!isValidDateStr(input.expenseDate)) {
+    throw new Error('Expense Date must use YYYY-MM-DD format.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const expenseType: LoanExpenseType = (
+    BLUEPRINT_LIMITS.LoanExpense.expenseTypes as readonly string[]
+  ).includes(input.expenseType)
+    ? input.expenseType
+    : 'Misc Exp';
+  try {
+    await setDoc(doc(db, 'loanExpenses', id), {
+      ownerId: uid,
+      loanId: input.loanId,
+      borrowerName: clampString(input.borrowerName, BLUEPRINT_LIMITS.LoanExpense.borrowerName.maxLength),
+      workOrderId: input.workOrderId,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.LoanExpense.workOrderNo.maxLength),
+      clientName: clampString(input.clientName, BLUEPRINT_LIMITS.LoanExpense.clientName.maxLength),
+      expenseDate: input.expenseDate,
+      expenseType,
+      amount,
+      paymentMode: coerceLoanPaymentMode(input.paymentMode),
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.LoanExpense.remarks.maxLength),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('loanExpenses');
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateLoanExpense(
+  id: string,
+  input: Omit<LoanExpense, 'id' | 'ownerId'>,
+): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return updateLoanExpenseMaria(id, input);
+  }
+  const path = `loanExpenses/${id}`;
+  if (!isValidDateStr(input.expenseDate)) {
+    throw new Error('Expense Date must use YYYY-MM-DD format.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const expenseType: LoanExpenseType = (
+    BLUEPRINT_LIMITS.LoanExpense.expenseTypes as readonly string[]
+  ).includes(input.expenseType)
+    ? input.expenseType
+    : 'Misc Exp';
+  try {
+    await updateDoc(doc(db, 'loanExpenses', id), {
+      loanId: input.loanId,
+      borrowerName: clampString(input.borrowerName, BLUEPRINT_LIMITS.LoanExpense.borrowerName.maxLength),
+      workOrderId: input.workOrderId,
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.LoanExpense.workOrderNo.maxLength),
+      clientName: clampString(input.clientName, BLUEPRINT_LIMITS.LoanExpense.clientName.maxLength),
+      expenseDate: input.expenseDate,
+      expenseType,
+      amount,
+      paymentMode: coerceLoanPaymentMode(input.paymentMode),
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.LoanExpense.remarks.maxLength),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('loanExpenses');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLoanExpense(id: string): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    return deleteLoanExpenseMaria(id);
+  }
+  const path = `loanExpenses/${id}`;
+  try {
+    await deleteDoc(doc(db, 'loanExpenses', id));
+    notifyFirebaseRefresh('loanExpenses');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
