@@ -624,7 +624,7 @@ export function LabourPaymentsView({
               >
                 {workOrders.map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.clientName ? `${w.clientName} (${w.workOrderNo})` : `${w.workOrderNo} — ${w.title}`}
+                    {w.clientName || w.title}
                   </option>
                 ))}
               </select>
