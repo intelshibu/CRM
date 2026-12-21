@@ -3,7 +3,11 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { getMariaPool, parseJsonArray } from './db.ts';
 import { registerBackupRoutes } from './backupRoutes.ts';
-import { isSmtpConfigured, sendPasswordResetEmail } from './mailer.ts';
+import {
+  isSmtpConfigured,
+  sendPasswordResetEmail,
+  sendSdWithdrawalReminderEmail,
+} from './mailer.ts';
 import {
   clearSessionCookie,
   hashPassword,
@@ -25,8 +29,13 @@ import {
   isValidOptionalDateStr,
   toNonNegNumber,
 } from '../src/lib/validation.ts';
-import { numberToIndianRupeesWords, todayIsoDate } from '../src/lib/format.ts';
-import { coerceCircleName } from '../src/lib/sdReminder.ts';
+import {
+  formatCurrency,
+  formatDisplayDate,
+  numberToIndianRupeesWords,
+  todayIsoDate,
+} from '../src/lib/format.ts';
+import { coerceCircleName, computeSdWithdrawalReminder } from '../src/lib/sdReminder.ts';
 import type {
   BalancePaymentEntry,
   CurrencyCode,
@@ -430,7 +439,7 @@ export function createApiRouter(): Router {
   const router = Router();
   const pool = getMariaPool();
 
-  // Ensure newer optional columns exist on live MariaDB instances without manual SQL.
+  // Ensure newer optional columns and tables exist on live MariaDB instances without manual SQL.
   void (async () => {
     try {
       const [cols] = await pool.query<RowDataPacket[]>(
@@ -441,10 +450,161 @@ export function createApiRouter(): Router {
           "ALTER TABLE security_deposits ADD COLUMN circle_name VARCHAR(16) NOT NULL DEFAULT '' AFTER po_number",
         );
       }
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS sd_reminder_emails (
+          sd_id VARCHAR(128) NOT NULL,
+          due_date VARCHAR(10) NOT NULL,
+          recipient_email VARCHAR(255) NOT NULL,
+          sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (sd_id, due_date),
+          INDEX idx_sd_rem_sent (sent_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
     } catch (err) {
-      console.warn('[MariaDB schema check] security_deposits.circle_name check skipped:', err);
+      console.warn('[MariaDB schema check] startup check skipped:', err);
     }
   })();
+
+  const resolveSdReminderRecipient = (ownerEmail: string): string => {
+    const override = (process.env.SD_REMINDER_EMAIL || '').trim();
+    return override && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(override) ? override : ownerEmail;
+  };
+
+  const mapInvoiceForReminder = (r: RowDataPacket): Invoice => ({
+    id: String(r.id),
+    ownerId: String(r.owner_id),
+    workOrderId: String(r.work_order_id ?? ''),
+    workOrderNo: String(r.work_order_no ?? ''),
+    invoiceNo: String(r.invoice_no ?? ''),
+    invoiceDate: String(r.invoice_date ?? ''),
+    supplierName: String(r.supplier_name ?? ''),
+    supplierAddress: String(r.supplier_address ?? ''),
+    supplierGstin: String(r.supplier_gstin ?? ''),
+    supplierPan: String(r.supplier_pan ?? ''),
+    supplierState: String(r.supplier_state ?? ''),
+    supplierStateCode: String(r.supplier_state_code ?? ''),
+    supplierContact: String(r.supplier_contact ?? ''),
+    billedToName: String(r.billed_to_name ?? ''),
+    billedToAddress: String(r.billed_to_address ?? ''),
+    billedToGstin: String(r.billed_to_gstin ?? ''),
+    billedToPan: String(r.billed_to_pan ?? ''),
+    buyersOrderNo: String(r.buyers_order_no ?? ''),
+    buyersOrderDate: String(r.buyers_order_date ?? ''),
+    mbNo: String(r.mb_no ?? ''),
+    pageNo: String(r.page_no ?? ''),
+    receiptVoucherNo: String(r.receipt_voucher_no ?? ''),
+    receiptVoucherDate: String(r.receipt_voucher_date ?? ''),
+    dateOfCompletion: String(r.date_of_completion ?? ''),
+    poNo: String(r.po_no ?? ''),
+    poDate: String(r.po_date ?? ''),
+    items: [],
+    totalTaxableAmount: Number(r.total_taxable_amount ?? 0),
+    totalCgstAmount: Number(r.total_cgst_amount ?? 0),
+    totalSgstAmount: Number(r.total_sgst_amount ?? 0),
+    totalInvoiceValue: Number(r.total_invoice_value ?? 0),
+    roundedOffTotal: Number(r.rounded_off_total ?? 0),
+    amountInWords: String(r.amount_in_words ?? ''),
+    bankName: String(r.bank_name ?? ''),
+    bankAccountNo: String(r.bank_account_no ?? ''),
+    bankIfsc: String(r.bank_ifsc ?? ''),
+    jurisdictionNote: String(r.jurisdiction_note ?? ''),
+    certificationNote: String(r.certification_note ?? ''),
+    status: (String(r.status ?? 'Draft') as InvoiceStatus),
+  });
+
+  const runSdReminderEmailSweep = async (): Promise<void> => {
+    if (!isSmtpConfigured()) return;
+    try {
+      const todayIso = todayIsoDate();
+      const [sdRows] = await pool.query<RowDataPacket[]>(
+        `SELECT sd.*, u.email AS owner_email, w.client_name AS wo_client_name, ws.currency_code
+         FROM security_deposits sd
+         INNER JOIN users u ON u.id = sd.owner_id
+         LEFT JOIN work_orders w ON w.id = sd.work_order_id AND w.owner_id = sd.owner_id
+         LEFT JOIN workspaces ws ON ws.owner_id = sd.owner_id
+         WHERE sd.status = 'Held'`,
+      );
+      if (sdRows.length === 0) return;
+
+      const ownerIds = Array.from(new Set(sdRows.map((r) => String(r.owner_id))));
+      const invoicesByOwner = new Map<string, Invoice[]>();
+      for (const ownerId of ownerIds) {
+        const [invRows] = await pool.query<RowDataPacket[]>(
+          'SELECT * FROM invoices WHERE owner_id = ?',
+          [ownerId],
+        );
+        invoicesByOwner.set(ownerId, invRows.map(mapInvoiceForReminder));
+      }
+
+      for (const row of sdRows) {
+        const ownerId = String(row.owner_id);
+        const ownerInvoices = invoicesByOwner.get(ownerId) ?? [];
+        const reminder = computeSdWithdrawalReminder(
+          {
+            workOrderId: String(row.work_order_id ?? ''),
+            workOrderNo: String(row.work_order_no ?? ''),
+            poNumber: String(row.po_number ?? ''),
+            circleName: coerceCircleName(row.circle_name),
+            completionDate: String(row.completion_date ?? ''),
+            status: 'Held',
+          },
+          ownerInvoices,
+          todayIso,
+        );
+
+        // Send automatically the day before due date (1 day left) or on due day if missed while offline
+        if (
+          !reminder.dueDate ||
+          (reminder.daysRemaining !== 1 && reminder.daysRemaining !== 0)
+        ) {
+          continue;
+        }
+
+        const sdId = String(row.id);
+        const [sentRows] = await pool.query<RowDataPacket[]>(
+          'SELECT 1 FROM sd_reminder_emails WHERE sd_id = ? AND due_date = ? LIMIT 1',
+          [sdId, reminder.dueDate],
+        );
+        if (sentRows.length > 0) continue;
+
+        const recipient = resolveSdReminderRecipient(String(row.owner_email ?? ''));
+        if (!recipient) continue;
+
+        const currency = (String(row.currency_code || 'INR') as CurrencyCode);
+        await sendSdWithdrawalReminderEmail({
+          toEmail: recipient,
+          clientName: String(row.wo_client_name || row.work_order_no || ''),
+          poNumber: String(row.po_number ?? ''),
+          circleName: reminder.circleName,
+          retentionLabel: reminder.retentionLabel,
+          subDivisionName: String(row.sub_division_name ?? ''),
+          completionDateFormatted: formatDisplayDate(reminder.completionDate),
+          dueDateFormatted: formatDisplayDate(reminder.dueDate),
+          totalBillValueFormatted: formatCurrency(Number(row.total_bill_value ?? 0), currency),
+          securityAmountFormatted: formatCurrency(Number(row.security_amount ?? 0), currency),
+          daysRemaining: reminder.daysRemaining,
+        });
+
+        await pool.query(
+          'INSERT IGNORE INTO sd_reminder_emails (sd_id, due_date, recipient_email) VALUES (?, ?, ?)',
+          [sdId, reminder.dueDate, recipient],
+        );
+      }
+    } catch (err) {
+      console.warn('[SD Reminder Email Sweep] failed:', err);
+    }
+  };
+
+  if (process.env.VITE_DB_BACKEND === 'mariadb' && isSmtpConfigured()) {
+    const startupTimer = setTimeout(() => {
+      void runSdReminderEmailSweep();
+    }, 30_000);
+    startupTimer.unref();
+    const intervalTimer = setInterval(() => {
+      void runSdReminderEmailSweep();
+    }, 6 * 60 * 60 * 1000);
+    intervalTimer.unref();
+  }
 
   // ---------------------------------------------------------------------------
   // Health & Authentication
@@ -1465,6 +1625,77 @@ export function createApiRouter(): Router {
         ],
       );
       res.json({ ok: true });
+    }),
+  );
+
+  router.post(
+    '/security-deposits/:id/send-reminder',
+    asyncHandler(async (req, res) => {
+      if (!isSmtpConfigured()) {
+        res.status(400).json({
+          error:
+            'SMTP email is not configured on this VPS. Set SMTP_USER and SMTP_PASS in .env to send SD Money reminder emails.',
+        });
+        return;
+      }
+      const uid = req.authUser!.uid;
+      const [sdRows] = await pool.query<RowDataPacket[]>(
+        `SELECT sd.*, w.client_name AS wo_client_name, ws.currency_code
+         FROM security_deposits sd
+         LEFT JOIN work_orders w ON w.id = sd.work_order_id AND w.owner_id = sd.owner_id
+         LEFT JOIN workspaces ws ON ws.owner_id = sd.owner_id
+         WHERE sd.id = ? AND sd.owner_id = ?
+         LIMIT 1`,
+        [req.params.id, uid],
+      );
+      if (sdRows.length === 0) {
+        res.status(404).json({ error: 'SD Money record not found.' });
+        return;
+      }
+      const row = sdRows[0];
+      const [invRows] = await pool.query<RowDataPacket[]>(
+        'SELECT * FROM invoices WHERE owner_id = ?',
+        [uid],
+      );
+      const reminder = computeSdWithdrawalReminder(
+        {
+          workOrderId: String(row.work_order_id ?? ''),
+          workOrderNo: String(row.work_order_no ?? ''),
+          poNumber: String(row.po_number ?? ''),
+          circleName: coerceCircleName(row.circle_name),
+          completionDate: String(row.completion_date ?? ''),
+          status: String(row.status ?? 'Held') as SecurityDepositStatus,
+        },
+        invRows.map(mapInvoiceForReminder),
+        todayIsoDate(),
+      );
+      if (!reminder.dueDate) {
+        res.status(400).json({
+          error:
+            'Circle Name (GEC-I / GEC-II) and Date of Completion are required before sending a reminder email.',
+        });
+        return;
+      }
+      const recipient = resolveSdReminderRecipient(req.authUser!.email);
+      const currency = (String(row.currency_code || 'INR') as CurrencyCode);
+      await sendSdWithdrawalReminderEmail({
+        toEmail: recipient,
+        clientName: String(row.wo_client_name || row.work_order_no || ''),
+        poNumber: String(row.po_number ?? ''),
+        circleName: reminder.circleName,
+        retentionLabel: reminder.retentionLabel,
+        subDivisionName: String(row.sub_division_name ?? ''),
+        completionDateFormatted: formatDisplayDate(reminder.completionDate),
+        dueDateFormatted: formatDisplayDate(reminder.dueDate),
+        totalBillValueFormatted: formatCurrency(Number(row.total_bill_value ?? 0), currency),
+        securityAmountFormatted: formatCurrency(Number(row.security_amount ?? 0), currency),
+        daysRemaining: reminder.daysRemaining,
+      });
+      await pool.query(
+        'INSERT IGNORE INTO sd_reminder_emails (sd_id, due_date, recipient_email) VALUES (?, ?, ?)',
+        [String(row.id), reminder.dueDate, recipient],
+      );
+      res.json({ ok: true, recipient, dueDate: reminder.dueDate });
     }),
   );
 

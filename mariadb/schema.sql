@@ -317,3 +317,12 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
   INDEX idx_prt_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS sd_reminder_emails (
+  sd_id VARCHAR(128) NOT NULL,
+  due_date VARCHAR(10) NOT NULL,
+  recipient_email VARCHAR(255) NOT NULL,
+  sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (sd_id, due_date),
+  INDEX idx_sd_rem_sent (sent_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+

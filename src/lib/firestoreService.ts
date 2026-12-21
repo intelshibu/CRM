@@ -5,7 +5,6 @@ import {
   doc,
   getDoc,
   getDocs,
-  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -145,6 +144,28 @@ export interface OperationsState {
   invoices: Invoice[];
 }
 
+type FirebaseCollectionKey =
+  | 'workspace'
+  | 'workOrders'
+  | 'purchaseOrders'
+  | 'earnestMoney'
+  | 'securityDeposits'
+  | 'inventoryItems'
+  | 'labourPayments'
+  | 'vendors'
+  | 'vendorTransactions'
+  | 'gstPayments'
+  | 'projectExpenses'
+  | 'loans'
+  | 'firmDocuments'
+  | 'invoices';
+
+const firebaseRefreshListeners = new Set<(key?: FirebaseCollectionKey) => void>();
+
+function notifyFirebaseRefresh(key?: FirebaseCollectionKey): void {
+  firebaseRefreshListeners.forEach((listener) => listener(key));
+}
+
 export function useOperationsData(authReady: boolean, uid: string | undefined): OperationsState {
   const mariaState = useMariaOperationsData(IS_MARIADB_MODE, authReady, uid);
   const firebaseState = useFirebaseOperationsData(
@@ -191,54 +212,70 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       return;
     }
 
+    let cancelled = false;
+    const loaders = new Map<FirebaseCollectionKey, () => Promise<void>>();
+
     const markLoaded = (key: string) => {
-      setLoadedFlags((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+      if (!cancelled) {
+        setLoadedFlags((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+      }
     };
 
-    const unsubs: (() => void)[] = [];
+    const runSafe = async (fn: () => Promise<void>) => {
+      try {
+        await fn();
+      } catch (err) {
+        if (!cancelled) {
+          console.error(err);
+        }
+      }
+    };
 
-    // 1. Workspace profile
-    const wsRef = doc(db, 'workspaces', uid);
-    unsubs.push(
-      onSnapshot(
-        wsRef,
-        (snap) => {
-          if (snap.exists()) {
-            const d = snap.data();
-            setWorkspace({
-              id: snap.id,
-              ownerId: String(d.ownerId ?? uid),
-              companyName: String(d.companyName ?? 'Shiv Enterprise ERP'),
-              companyAddress: String(d.companyAddress ?? ''),
-              currencyCode: (d.currencyCode as CurrencyCode) ?? 'INR',
-              seeded: Boolean(d.seeded),
-            });
-          } else {
-            setWorkspace(null);
-          }
-          markLoaded('workspace');
-        },
-        (err) => handleFirestoreError(err, OperationType.GET, `workspaces/${uid}`),
-      ),
-    );
+    // 1. Workspace profile (one-time getDoc instead of persistent listener)
+    const loadWorkspace = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'workspaces', uid));
+        if (cancelled) return;
+        if (snap.exists()) {
+          const d = snap.data();
+          setWorkspace({
+            id: snap.id,
+            ownerId: String(d.ownerId ?? uid),
+            companyName: String(d.companyName ?? 'Shiv Enterprise ERP'),
+            companyAddress: String(d.companyAddress ?? ''),
+            currencyCode: (d.currencyCode as CurrencyCode) ?? 'INR',
+            seeded: Boolean(d.seeded),
+          });
+        } else {
+          setWorkspace(null);
+        }
+        markLoaded('workspace');
+      } catch (err) {
+        markLoaded('workspace');
+        handleFirestoreError(err, OperationType.GET, `workspaces/${uid}`);
+      }
+    };
+    loaders.set('workspace', () => runSafe(loadWorkspace));
 
     const subscribeList = <T>(
-      colName: string,
+      colName: FirebaseCollectionKey,
       setter: (items: T[]) => void,
       mapper: (id: string, data: Record<string, unknown>) => T,
     ) => {
-      const q = query(collection(db, colName), where('ownerId', '==', uid), limit(150));
-      unsubs.push(
-        onSnapshot(
-          q,
-          (snap) => {
-            const items = snap.docs.map((d) => mapper(d.id, d.data() as Record<string, unknown>));
-            setter(items);
-            markLoaded(colName);
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, colName),
-        ),
-      );
+      const loadCollection = async () => {
+        try {
+          const q = query(collection(db, colName), where('ownerId', '==', uid), limit(150));
+          const snap = await getDocs(q);
+          if (cancelled) return;
+          const items = snap.docs.map((d) => mapper(d.id, d.data() as Record<string, unknown>));
+          setter(items);
+          markLoaded(colName);
+        } catch (err) {
+          markLoaded(colName);
+          handleFirestoreError(err, OperationType.LIST, colName);
+        }
+      };
+      loaders.set(colName, () => runSafe(loadCollection));
     };
 
     subscribeList<WorkOrder>('workOrders', setWorkOrders, (id, d) => ({
@@ -570,8 +607,20 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       };
     });
 
+    const refreshListener = (key?: FirebaseCollectionKey) => {
+      if (key) {
+        const loader = loaders.get(key);
+        if (loader) void loader();
+      } else {
+        loaders.forEach((loader) => void loader());
+      }
+    };
+    firebaseRefreshListeners.add(refreshListener);
+    loaders.forEach((loader) => void loader());
+
     return () => {
-      unsubs.forEach((u) => u());
+      cancelled = true;
+      firebaseRefreshListeners.delete(refreshListener);
     };
   }, [authReady, uid]);
 
@@ -647,6 +696,7 @@ export async function upsertWorkspaceProfile(
         updatedAt: serverTimestamp(),
       });
     }
+    notifyFirebaseRefresh('workspace');
   } catch (error) {
     handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path);
   }
@@ -687,6 +737,7 @@ export async function createWorkOrder(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('workOrders');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -733,6 +784,7 @@ export async function updateWorkOrder(
       notes: clampString(input.notes, BLUEPRINT_LIMITS.WorkOrder.notes.maxLength),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('workOrders');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -748,6 +800,7 @@ export async function updateWorkOrderStatus(id: string, status: WorkOrderStatus)
       status,
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('workOrders');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -760,6 +813,7 @@ export async function deleteWorkOrder(id: string): Promise<void> {
   const path = `workOrders/${id}`;
   try {
     await deleteDoc(doc(db, 'workOrders', id));
+    notifyFirebaseRefresh('workOrders');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -790,6 +844,7 @@ export async function createPurchaseOrder(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('purchaseOrders');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -813,6 +868,7 @@ export async function updatePurchaseOrder(
       status: input.status,
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('purchaseOrders');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -828,6 +884,7 @@ export async function updatePurchaseOrderStatus(id: string, status: PurchaseOrde
       status,
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('purchaseOrders');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -840,6 +897,7 @@ export async function deletePurchaseOrder(id: string): Promise<void> {
   const path = `purchaseOrders/${id}`;
   try {
     await deleteDoc(doc(db, 'purchaseOrders', id));
+    notifyFirebaseRefresh('purchaseOrders');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -877,6 +935,7 @@ export async function createEarnestMoney(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('earnestMoney');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -904,6 +963,7 @@ export async function recordEarnestWithdrawal(
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.EarnestMoney.remarks.maxLength),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('earnestMoney');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -916,6 +976,7 @@ export async function deleteEarnestMoney(id: string): Promise<void> {
   const path = `earnestMoney/${id}`;
   try {
     await deleteDoc(doc(db, 'earnestMoney', id));
+    notifyFirebaseRefresh('earnestMoney');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -966,6 +1027,7 @@ export async function createSecurityDeposit(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('securityDeposits');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -987,6 +1049,7 @@ export async function updateSecurityDepositStatus(
       remarks: clampString(remarks, BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('securityDeposits');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1038,6 +1101,7 @@ export async function updateSecurityDeposit(
       maturityDate: deleteField(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('securityDeposits');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1050,6 +1114,7 @@ export async function deleteSecurityDeposit(id: string): Promise<void> {
   const path = `securityDeposits/${id}`;
   try {
     await deleteDoc(doc(db, 'securityDeposits', id));
+    notifyFirebaseRefresh('securityDeposits');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1082,6 +1147,7 @@ export async function createInventoryItem(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('inventoryItems');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1109,6 +1175,7 @@ export async function updateInventoryItem(
       lastUpdatedDate: input.lastUpdatedDate,
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('inventoryItems');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1125,6 +1192,7 @@ export async function adjustInventoryQuantity(id: string, nextQuantity: number):
       lastUpdatedDate: todayIsoDate(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('inventoryItems');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1137,6 +1205,7 @@ export async function deleteInventoryItem(id: string): Promise<void> {
   const path = `inventoryItems/${id}`;
   try {
     await deleteDoc(doc(db, 'inventoryItems', id));
+    notifyFirebaseRefresh('inventoryItems');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1251,6 +1320,7 @@ export async function createLabourPayment(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('labourPayments');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1302,6 +1372,7 @@ export async function updateLabourPayment(
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('labourPayments');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1314,6 +1385,7 @@ export async function deleteLabourPayment(id: string): Promise<void> {
   const path = `labourPayments/${id}`;
   try {
     await deleteDoc(doc(db, 'labourPayments', id));
+    notifyFirebaseRefresh('labourPayments');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1343,6 +1415,7 @@ export async function createVendor(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('vendors');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1367,6 +1440,7 @@ export async function updateVendor(
       openingBalance: toNonNegNumber(input.openingBalance),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('vendors');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1379,6 +1453,7 @@ export async function deleteVendor(id: string): Promise<void> {
   const path = `vendors/${id}`;
   try {
     await deleteDoc(doc(db, 'vendors', id));
+    notifyFirebaseRefresh('vendors');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1417,6 +1492,7 @@ export async function createVendorTransaction(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('vendorTransactions');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1462,6 +1538,7 @@ export async function updateVendorTransaction(
       description: clampString(input.description, BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('vendorTransactions');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1474,6 +1551,7 @@ export async function deleteVendorTransaction(id: string): Promise<void> {
   const path = `vendorTransactions/${id}`;
   try {
     await deleteDoc(doc(db, 'vendorTransactions', id));
+    notifyFirebaseRefresh('vendorTransactions');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1511,6 +1589,7 @@ export async function createProjectExpense(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('projectExpenses');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1543,6 +1622,7 @@ export async function updateProjectExpense(
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('projectExpenses');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1555,6 +1635,7 @@ export async function deleteProjectExpense(id: string): Promise<void> {
   const path = `projectExpenses/${id}`;
   try {
     await deleteDoc(doc(db, 'projectExpenses', id));
+    notifyFirebaseRefresh('projectExpenses');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1589,6 +1670,7 @@ export async function createGstPayment(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('gstPayments');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1618,6 +1700,7 @@ export async function updateGstPayment(
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('gstPayments');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1630,6 +1713,7 @@ export async function deleteGstPayment(id: string): Promise<void> {
   const path = `gstPayments/${id}`;
   try {
     await deleteDoc(doc(db, 'gstPayments', id));
+    notifyFirebaseRefresh('gstPayments');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1724,6 +1808,7 @@ export async function createLoan(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('loans');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1764,6 +1849,7 @@ export async function updateLoan(
       status,
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('loans');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1796,6 +1882,7 @@ export async function recordLoanPayment(
       status,
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('loans');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1808,6 +1895,7 @@ export async function deleteLoan(id: string): Promise<void> {
   const path = `loans/${id}`;
   try {
     await deleteDoc(doc(db, 'loans', id));
+    notifyFirebaseRefresh('loans');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1969,6 +2057,7 @@ export async function syncLocalDocumentToCloud(
     if (previousChunkIds.length > 0) {
       await deleteChunkDocs(docId, uid, previousChunkIds);
     }
+    notifyFirebaseRefresh('firmDocuments');
     return chunkCount;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2040,6 +2129,7 @@ export async function createFirmDocument(
         updatedAt: serverTimestamp(),
       });
     }
+    notifyFirebaseRefresh('firmDocuments');
     return id;
   } catch (error) {
     if (createdParent) {
@@ -2130,6 +2220,7 @@ export async function updateFirmDocument(
     if (previousChunkIds.length > 0) {
       await deleteChunkDocs(id, uid, previousChunkIds);
     }
+    notifyFirebaseRefresh('firmDocuments');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2144,6 +2235,7 @@ export async function deleteFirmDocument(uid: string, id: string): Promise<void>
     await deleteChunkDocs(id, uid);
     await deleteDoc(doc(db, 'firmDocuments', id));
     await deleteDocumentFile(id);
+    notifyFirebaseRefresh('firmDocuments');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -2291,6 +2383,7 @@ export async function createInvoice(uid: string, input: InvoiceInput): Promise<s
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('invoices');
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -2585,6 +2678,7 @@ export async function updateInvoice(id: string, input: InvoiceInput): Promise<vo
       ...(needsCreatedAt ? { createdAt: serverTimestamp() } : {}),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('invoices');
   } catch (error) {
     const errorCode =
       error && typeof error === 'object' && 'code' in error
@@ -2637,6 +2731,7 @@ export async function updateInvoiceStatus(id: string, status: InvoiceStatus): Pr
       ...(needsCreatedAt ? { createdAt: serverTimestamp() } : {}),
       updatedAt: serverTimestamp(),
     });
+    notifyFirebaseRefresh('invoices');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2649,6 +2744,7 @@ export async function deleteInvoice(id: string): Promise<void> {
   const path = `invoices/${id}`;
   try {
     await deleteDoc(doc(db, 'invoices', id));
+    notifyFirebaseRefresh('invoices');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -3087,6 +3183,7 @@ export async function seedSampleOperationsData(uid: string, workspaceExists: boo
     });
 
     await batch3.commit();
+    notifyFirebaseRefresh();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'seedSampleOperationsData');
   }

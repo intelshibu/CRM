@@ -46,7 +46,9 @@ So the migration script can run automatically in the background without promptin
 
 ---
 
-## Part 2: Schedule Automatic Database Sync (Every 5 Minutes)
+## Part 2: Schedule Automatic Database Sync (Every 6 Hours — Quota-Safe)
+
+> **Important Firestore Read Quota Note:** Running the sync every 5 minutes (288 times/day) re-reads every collection and can exhaust the **50,000 free daily Firestore read units**. Use **`6h`** (4 times/day) or run manually when needed. The sync script automatically skips binary document files already stored in MariaDB (pass `--full` to force re-downloading files, or `--skip-files` for data only).
 
 Use a **systemd timer** (recommended on Ubuntu 26) so it runs reliably in the background and logs cleanly.
 
@@ -73,18 +75,18 @@ Use a **systemd timer** (recommended on Ubuntu 26) so it runs reliably in the ba
    ExecStart=/usr/bin/npm run migrate:mariadb
    ```
 
-3. Create the timer file to run every **5 minutes**:
+3. Create the timer file to run every **6 hours**:
    ```bash
    nano /etc/systemd/system/shiv-erp-sync.timer
    ```
    Paste:
    ```ini
    [Unit]
-   Description=Run Shiv Enterprise ERP Firebase -> MariaDB sync every 5 minutes
+   Description=Run Shiv Enterprise ERP Firebase -> MariaDB sync every 6 hours
 
    [Timer]
-   OnBootSec=1min
-   OnUnitActiveSec=5min
+   OnBootSec=2min
+   OnUnitActiveSec=6h
    Persistent=true
 
    [Install]
@@ -103,7 +105,7 @@ Use a **systemd timer** (recommended on Ubuntu 26) so it runs reliably in the ba
    journalctl -u shiv-erp-sync.service -n 30 --no-pager
    ```
 
-Now, whenever you add or edit records in **Google AI Studio**, your VPS MariaDB database will automatically sync within 5 minutes (refresh your browser on the VPS to see the new records).
+Now, whenever you add or edit records in **Google AI Studio**, your VPS MariaDB database will automatically sync every 6 hours — or run `cd /var/www/shiv-erp && npm run migrate:mariadb` anytime for an instant sync. To pause auto-sync completely: `systemctl disable --now shiv-erp-sync.timer`.
 
 ---
 

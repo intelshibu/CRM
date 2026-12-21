@@ -108,7 +108,18 @@ function coerceMode(val: unknown): PaymentMode {
 }
 
 async function main() {
+  const args = new Set(process.argv.slice(2));
+  const forceFullFiles = args.has('--full');
+  const skipFiles = args.has('--skip-files');
+
   console.log('=== Shiv Enterprise ERP: Firebase Cloud -> MariaDB Migration (Read-Only) ===\n');
+  if (forceFullFiles) {
+    console.log('Mode: FULL sync (re-downloading all binary document files).');
+  } else if (skipFiles) {
+    console.log('Mode: DATA ONLY (--skip-files: skipping binary document file downloads).');
+  } else {
+    console.log('Mode: QUOTA-SAFE sync (skipping already-synced binary document files).');
+  }
 
   const configPath = path.resolve(__dirname, '../firebase-applet-config.json');
   if (!fs.existsSync(configPath)) {
@@ -186,11 +197,48 @@ async function main() {
     readCollection('invoices'),
   ]);
 
-  // Read binary file chunks for firmDocuments that have cloud chunks
+  // Read existing MariaDB document file metadata so we never re-download unchanged binary chunks
+  const existingDocFiles = new Map<string, { fileName: string; fileSize: number }>();
+  if (!forceFullFiles && !skipFiles) {
+    try {
+      const [fileMetaRows] = await pool.query(
+        'SELECT doc_id, file_name, file_size FROM firm_document_files WHERE owner_id = ?',
+        [uid],
+      );
+      if (Array.isArray(fileMetaRows)) {
+        for (const row of fileMetaRows as { doc_id: string; file_name: string; file_size: number }[]) {
+          existingDocFiles.set(String(row.doc_id), {
+            fileName: String(row.file_name ?? ''),
+            fileSize: Number(row.file_size ?? 0),
+          });
+        }
+      }
+    } catch {
+      // Ignore if firm_document_files is empty or not readable yet
+    }
+  }
+
+  // Read binary file chunks ONLY for firmDocuments that are missing or changed in MariaDB
   const docFiles = new Map<string, { fileName: string; fileType: string; buffer: Buffer }>();
+  let skippedFileCount = 0;
   for (const item of firmDocuments) {
     const hasCloud = Boolean(item.data.hasCloudFile) || Number(item.data.chunkCount ?? 0) > 0;
-    if (!hasCloud) continue;
+    if (!hasCloud || skipFiles) continue;
+
+    const remoteFileName = String(item.data.fileName ?? 'document.bin');
+    const remoteFileSize = Number(item.data.fileSize ?? 0);
+    const localMeta = existingDocFiles.get(item.id);
+    if (
+      !forceFullFiles &&
+      localMeta &&
+      localMeta.fileSize > 0 &&
+      (remoteFileSize === 0 || localMeta.fileSize === remoteFileSize) &&
+      localMeta.fileName === remoteFileName
+    ) {
+      skippedFileCount += 1;
+      continue;
+    }
+
     const chunkSnap = await getDocs(
       query(collection(db, 'firmDocuments', item.id, 'fileChunks'), where('ownerId', '==', uid)),
     );
@@ -208,11 +256,14 @@ async function main() {
     if (sorted.length > 0) {
       const buffers = sorted.map((c) => Buffer.from(c.data, 'base64'));
       docFiles.set(item.id, {
-        fileName: String(item.data.fileName ?? 'document.bin'),
+        fileName: remoteFileName,
         fileType: String(item.data.fileType ?? 'application/octet-stream'),
         buffer: Buffer.concat(buffers),
       });
     }
+  }
+  if (skippedFileCount > 0) {
+    console.log(`   Skipped ${skippedFileCount} already-synced binary file(s) to save Firestore reads.`);
   }
 
   console.log('4) Writing records into MariaDB...');
@@ -781,7 +832,9 @@ async function main() {
   console.log(`  - Project Expenses  : ${projectExpenses.length}`);
   console.log(`  - GST Payments      : ${gstPayments.length}`);
   console.log(`  - Loans             : ${loans.length}`);
-  console.log(`  - Firm Documents    : ${firmDocuments.length} (${docFiles.size} binary files synced)`);
+  console.log(
+    `  - Firm Documents    : ${firmDocuments.length} (${docFiles.size} downloaded, ${skippedFileCount} skipped/unchanged)`,
+  );
   console.log(`  - Tax Invoices      : ${invoices.length}`);
 
   await pool.end();

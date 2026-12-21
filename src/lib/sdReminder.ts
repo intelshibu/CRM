@@ -109,6 +109,13 @@ export function findMatchingInvoiceForSd(
   return scored[0].inv;
 }
 
+export function getInvoiceBillAmount(inv: Invoice | null | undefined): number {
+  if (!inv) return 0;
+  if (inv.roundedOffTotal > 0) return inv.roundedOffTotal;
+  if (inv.totalInvoiceValue > 0) return inv.totalInvoiceValue;
+  return inv.totalTaxableAmount > 0 ? inv.totalTaxableAmount : 0;
+}
+
 export type SdReminderState =
   | 'released'
   | 'forfeited'

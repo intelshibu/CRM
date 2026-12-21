@@ -100,3 +100,113 @@ export async function sendPasswordResetEmail({
     html,
   });
 }
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export interface SdReminderEmailParams {
+  toEmail: string;
+  clientName: string;
+  poNumber: string;
+  circleName: string;
+  retentionLabel: string;
+  subDivisionName: string;
+  completionDateFormatted: string;
+  dueDateFormatted: string;
+  totalBillValueFormatted: string;
+  securityAmountFormatted: string;
+  daysRemaining: number | null;
+}
+
+export async function sendSdWithdrawalReminderEmail(
+  params: SdReminderEmailParams,
+): Promise<void> {
+  const cfg = getSmtpConfig();
+  if (!cfg) {
+    throw new Error(
+      'SMTP email is not configured on this server. Set SMTP_USER and SMTP_PASS in .env.',
+    );
+  }
+
+  const transporter = nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    auth: {
+      user: cfg.user,
+      pass: cfg.pass,
+    },
+  });
+
+  const timingLabel =
+    params.daysRemaining === 1
+      ? 'due for release tomorrow'
+      : params.daysRemaining === 0
+        ? 'due for release today'
+        : params.daysRemaining !== null && params.daysRemaining < 0
+          ? `overdue for release (${Math.abs(params.daysRemaining)} days past due)`
+          : params.daysRemaining !== null
+            ? `due for release in ${params.daysRemaining} days`
+            : 'scheduled for release';
+
+  const subject = `SD Money Release Reminder — ${params.clientName || params.poNumber} (${params.dueDateFormatted})`;
+
+  const text = [
+    'Hello,',
+    '',
+    `This is a reminder that the following Security Deposit (SD Money) is ${timingLabel}:`,
+    '',
+    `Client Name          : ${params.clientName || '—'}`,
+    `P.O No               : ${params.poNumber || '—'}`,
+    `Circle Name          : ${params.circleName}${params.retentionLabel ? ` (${params.retentionLabel})` : ''}`,
+    `Sub-Division         : ${params.subDivisionName || '—'}`,
+    `Date of Completion   : ${params.completionDateFormatted}`,
+    `Withdrawal Due Date  : ${params.dueDateFormatted}`,
+    `Total Bill Value     : ${params.totalBillValueFormatted}`,
+    `10% Security Amount  : ${params.securityAmountFormatted}`,
+    '',
+    'Please initiate the withdrawal / release of this SD Money timely and mark it as Released in Shiv Enterprise ERP.',
+  ].join('\n');
+
+  const row = (label: string, value: string, emphasize = false) => `
+    <tr>
+      <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-size: 13px; white-space: nowrap;">${escapeHtml(label)}</td>
+      <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0; color: ${emphasize ? '#1d4ed8' : '#0f172a'}; font-size: 13px; font-weight: ${emphasize ? '700' : '500'};">${escapeHtml(value)}</td>
+    </tr>`;
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; color: #0f172a; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px;">
+      <h2 style="margin: 0 0 8px; font-size: 18px; color: #0f172a;">SD Money Release Reminder</h2>
+      <p style="margin: 0 0 18px; font-size: 14px; line-height: 1.5; color: #334155;">
+        The following Security Deposit (SD Money) is <strong>${escapeHtml(timingLabel)}</strong>.
+      </p>
+      <table style="width: 100%; border-collapse: collapse; border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden;">
+        ${row('Client Name', params.clientName || '—')}
+        ${row('P.O No', params.poNumber || '—')}
+        ${row('Circle Name', `${params.circleName}${params.retentionLabel ? ` (${params.retentionLabel})` : ''}`)}
+        ${row('Sub-Division', params.subDivisionName || '—')}
+        ${row('Date of Completion', params.completionDateFormatted)}
+        ${row('Withdrawal Due Date', params.dueDateFormatted, true)}
+        ${row('Total Bill Value', params.totalBillValueFormatted)}
+        ${row('10% Security Amount', params.securityAmountFormatted, true)}
+      </table>
+      <p style="margin: 18px 0 0; font-size: 12px; color: #64748b; line-height: 1.5;">
+        Please initiate the withdrawal / release timely and update its status to <strong>Released</strong> in Shiv Enterprise ERP.
+      </p>
+    </div>
+  `;
+
+  await transporter.sendMail({
+    from: cfg.from,
+    to: params.toEmail,
+    subject,
+    text,
+    html,
+  });
+}

@@ -5,12 +5,13 @@ import {
   FileDown,
   FileSpreadsheet,
   Lock,
+  Mail,
   Pencil,
   Plus,
-  RefreshCw,
   Search,
   Trash2,
 } from 'lucide-react';
+import { IS_MARIADB_MODE } from '../lib/backendConfig';
 import {
   createSecurityDeposit,
   deleteSecurityDeposit,
@@ -19,11 +20,13 @@ import {
 } from '../lib/firestoreService';
 import { formatCurrency, formatDisplayDate } from '../lib/format';
 import { exportSecurityDepositsExcel } from '../lib/excelExport';
+import { apiRequest } from '../lib/mariadbClient';
 import { exportSecurityDepositsPdf } from '../lib/pdfExport';
 import {
   coerceCircleName,
   computeSdWithdrawalReminder,
   findMatchingInvoiceForSd,
+  getInvoiceBillAmount,
   inferCircleFromInvoice,
   type SdWithdrawalReminder,
 } from '../lib/sdReminder';
@@ -76,11 +79,13 @@ export function SecurityDepositView({
     cbDate: '',
     mbPageNo: '',
     totalBillValue: '',
-    status: 'Held' as SecurityDepositStatus,
+    status: 'Held' as SecurityDepositStatus | '',
     remarks: '',
   });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [emailNotice, setEmailNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [sendingEmailId, setSendingEmailId] = useState<string | null>(null);
 
   const workOrderById = useMemo(() => {
     const map = new Map<string, WorkOrder>();
@@ -165,7 +170,7 @@ export function SecurityDepositView({
         poNumber: po?.poNumber ?? wo?.poNumber ?? '',
         circleName: form.circleName,
         completionDate: form.completionDate,
-        status: form.status,
+        status: (form.status || 'Held') as SecurityDepositStatus,
       },
       invoices,
     );
@@ -259,26 +264,14 @@ export function SecurityDepositView({
   );
 
   const openCreateModal = () => {
-    const defaultWo = workOrders[0];
-    const matchingLegacyPo = defaultWo
-      ? purchaseOrders.find((p) => p.workOrderId === defaultWo.id)
-      : purchaseOrders[0];
-    const defaultPoKey = matchingLegacyPo
-      ? `po:${matchingLegacyPo.id}`
-      : defaultWo?.poNumber
-        ? `wo:${defaultWo.id}`
-        : '';
-    const matchedInv = resolveMatchedInvoiceForForm(defaultWo?.id ?? '', defaultPoKey);
-    const inferredCircle = matchedInv ? inferCircleFromInvoice(matchedInv) : '';
-
     setEditingEntry(null);
     setForm({
-      workOrderId: defaultWo?.id ?? '',
-      poKey: defaultPoKey,
-      circleName: inferredCircle,
+      workOrderId: '',
+      poKey: '',
+      circleName: '',
       subDivisionName: '',
       commencementDate: '',
-      completionDate: matchedInv?.dateOfCompletion ?? '',
+      completionDate: '',
       cbNo: '',
       cbDate: '',
       mbPageNo: '',
@@ -306,6 +299,8 @@ export function SecurityDepositView({
       coerceCircleName(entry.circleName) ||
       (matchedInv ? inferCircleFromInvoice(matchedInv) : '');
     const resolvedCompletion = entry.completionDate || matchedInv?.dateOfCompletion || '';
+    const invAmount = getInvoiceBillAmount(matchedInv);
+    const resolvedBillValue = invAmount > 0 ? String(invAmount) : String(entry.totalBillValue);
 
     setForm({
       workOrderId: entry.workOrderId,
@@ -317,7 +312,7 @@ export function SecurityDepositView({
       cbNo: entry.cbNo,
       cbDate: entry.cbDate,
       mbPageNo: entry.mbPageNo,
-      totalBillValue: String(entry.totalBillValue),
+      totalBillValue: resolvedBillValue,
       status: entry.status,
       remarks: entry.remarks,
     });
@@ -331,30 +326,64 @@ export function SecurityDepositView({
 
     const wo = workOrders.find((w) => w.id === form.workOrderId);
     const selectedPo = poOptions.find((o) => o.key === form.poKey);
-    const fallbackPoNumber =
-      selectedPo?.poNumber ?? (editingEntry && !form.poKey ? '' : editingEntry?.poNumber ?? '');
-    if (!wo && !selectedPo) {
+
+    if (!wo) {
+      setFormError('Client Name is required.');
+      return;
+    }
+    if (!selectedPo) {
+      setFormError('P.O No is required.');
+      return;
+    }
+    if (!form.circleName) {
+      setFormError('Circle Name is required.');
+      return;
+    }
+    if (!form.subDivisionName.trim()) {
+      setFormError('Name of Sub-Division is required.');
+      return;
+    }
+    const resolvedCompletionDate =
+      form.completionDate.trim() || formMatchedInvoice?.dateOfCompletion?.trim() || '';
+    if (!resolvedCompletionDate) {
       setFormError(
-        'Select at least one Client / Work Order or Purchase Order (P.O.) to link this SD Money entry.',
+        'Date of Completion is required. Ensure the selected client has a Date of Completion in APDCL Invoices or select a date.',
       );
+      return;
+    }
+    if (!form.cbNo.trim()) {
+      setFormError('C.B No is required.');
+      return;
+    }
+    if (!form.cbDate.trim()) {
+      setFormError('CB Date is required.');
+      return;
+    }
+    if (!form.mbPageNo.trim()) {
+      setFormError('MB Page No is required.');
+      return;
+    }
+    if (!form.status) {
+      setFormError('Status is required.');
       return;
     }
 
     const totalBillValue = Number(form.totalBillValue || 0);
     if (!Number.isFinite(totalBillValue) || totalBillValue <= 0) {
-      setFormError('Enter a valid Total Bill Value of Work greater than 0.');
+      setFormError(
+        'No APDCL Invoice amount found for the selected Client Name. Create an APDCL Invoice for this client first so Total Bill Value of Work fetches automatically.',
+      );
       return;
     }
 
-    const resolvedCompletionDate =
-      form.completionDate.trim() || formMatchedInvoice?.dateOfCompletion?.trim() || '';
+    const fallbackPoNumber = selectedPo.poNumber;
 
     setSaving(true);
     try {
       const payload = {
-        workOrderId: wo?.id ?? selectedPo?.workOrderId ?? '',
-        workOrderNo: wo?.workOrderNo ?? selectedPo?.workOrderNo ?? '',
-        poId: selectedPo?.poId ?? '',
+        workOrderId: wo.id,
+        workOrderNo: wo.workOrderNo,
+        poId: selectedPo.poId,
         poNumber: fallbackPoNumber,
         circleName: coerceCircleName(form.circleName),
         subDivisionName: form.subDivisionName,
@@ -364,7 +393,7 @@ export function SecurityDepositView({
         cbDate: form.cbDate,
         mbPageNo: form.mbPageNo,
         totalBillValue,
-        status: form.status,
+        status: form.status as SecurityDepositStatus,
         remarks: form.remarks,
       };
       if (editingEntry) {
@@ -379,6 +408,28 @@ export function SecurityDepositView({
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSendReminderEmail = async (entryId: string) => {
+    setEmailNotice(null);
+    setSendingEmailId(entryId);
+    try {
+      const res = await apiRequest<{ ok: boolean; recipient: string; dueDate: string }>(
+        `/api/security-deposits/${encodeURIComponent(entryId)}/send-reminder`,
+        { method: 'POST' },
+      );
+      setEmailNotice({
+        tone: 'ok',
+        text: `Withdrawal reminder email sent to ${res.recipient} (Due: ${formatDisplayDate(res.dueDate)}).`,
+      });
+    } catch (err) {
+      setEmailNotice({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Unable to send reminder email.',
+      });
+    } finally {
+      setSendingEmailId(null);
     }
   };
 
@@ -459,6 +510,26 @@ export function SecurityDepositView({
         </div>
       </div>
 
+      {/* Email Notice */}
+      {emailNotice && (
+        <div
+          className={`rounded-lg border px-4 py-2.5 text-xs flex items-center justify-between gap-3 ${
+            emailNotice.tone === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <span>{emailNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setEmailNotice(null)}
+            className="text-xs font-medium underline cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Withdrawal Reminder Banner */}
       {withdrawalAlerts.length > 0 && (
         <div className="bg-amber-50/90 border border-amber-200 rounded-lg p-4 space-y-2.5">
@@ -467,7 +538,7 @@ export function SecurityDepositView({
             <span>
               Timely Withdrawal Reminder — {withdrawalAlerts.length}{' '}
               {withdrawalAlerts.length === 1 ? 'SD Money entry' : 'SD Money entries'} eligible or
-              due within 30 days (GEC-I: 1 Yr · GEC-II: 1.5 Yr from Date of Completion)
+              due within 30 days (GEC-I(1Yr) · GEC-II(1.5Yr) from Date of Completion)
             </span>
           </div>
           <div className="divide-y divide-amber-200/70 bg-white/80 border border-amber-200/80 rounded-md">
@@ -723,6 +794,17 @@ export function SecurityDepositView({
                         <div className="inline-flex items-center gap-1">
                           {!isTerminal && (
                             <>
+                              {IS_MARIADB_MODE && reminder.dueDate && (
+                                <button
+                                  type="button"
+                                  disabled={sendingEmailId === entry.id}
+                                  onClick={() => void handleSendReminderEmail(entry.id)}
+                                  className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 disabled:opacity-50 rounded transition-colors cursor-pointer"
+                                  title="Send Withdrawal Reminder Email"
+                                >
+                                  <Mail className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -784,24 +866,30 @@ export function SecurityDepositView({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Client Name
+                Client Name *
               </label>
               <select
+                required
                 value={form.workOrderId}
                 onChange={(e) => {
                   const nextWoId = e.target.value;
                   const nextWo = workOrders.find((w) => w.id === nextWoId);
-                  const matchingPo = purchaseOrders.find((p) => p.workOrderId === nextWoId);
+                  const matchingPo = nextWo
+                    ? allPoOptions.find((p) => p.workOrderId === nextWo.id)
+                    : undefined;
                   const nextPoKey = matchingPo
-                    ? `po:${matchingPo.id}`
+                    ? matchingPo.key
                     : nextWo?.poNumber
                       ? `wo:${nextWo.id}`
-                      : form.poKey;
-                  const matchedInv = resolveMatchedInvoiceForForm(nextWoId, nextPoKey);
-                  const nextCircle =
-                    (matchedInv ? inferCircleFromInvoice(matchedInv) : '') || form.circleName;
-                  const nextCompletion =
-                    matchedInv?.dateOfCompletion || (!editingEntry ? '' : form.completionDate);
+                      : '';
+                  const matchedInv = nextWo
+                    ? resolveMatchedInvoiceForForm(nextWoId, nextPoKey)
+                    : null;
+                  const nextCircle = matchedInv
+                    ? inferCircleFromInvoice(matchedInv) || form.circleName
+                    : '';
+                  const nextCompletion = matchedInv?.dateOfCompletion ?? '';
+                  const invAmount = getInvoiceBillAmount(matchedInv);
 
                   setForm({
                     ...form,
@@ -809,14 +897,15 @@ export function SecurityDepositView({
                     poKey: nextPoKey,
                     circleName: nextCircle,
                     completionDate: nextCompletion,
+                    totalBillValue: invAmount > 0 ? String(invAmount) : '',
                   });
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                <option value="">None (Link by P.O. Only)</option>
+                <option value="">Select Client Name</option>
                 {workOrders.map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.clientName ? `${w.clientName} (${w.workOrderNo})` : `${w.workOrderNo} — ${w.title}`}
+                    {w.clientName || w.title}
                   </option>
                 ))}
               </select>
@@ -824,31 +913,33 @@ export function SecurityDepositView({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                P.O. Number Option
+                P.O No *
               </label>
               <select
+                required
                 value={form.poKey}
                 onChange={(e) => {
                   const nextPoKey = e.target.value;
                   const matchedInv = resolveMatchedInvoiceForForm(form.workOrderId, nextPoKey);
-                  const nextCircle =
-                    (matchedInv ? inferCircleFromInvoice(matchedInv) : '') || form.circleName;
-                  const nextCompletion =
-                    matchedInv?.dateOfCompletion || form.completionDate;
+                  const nextCircle = matchedInv
+                    ? inferCircleFromInvoice(matchedInv) || form.circleName
+                    : form.circleName;
+                  const nextCompletion = matchedInv?.dateOfCompletion || form.completionDate;
+                  const invAmount = getInvoiceBillAmount(matchedInv);
                   setForm({
                     ...form,
                     poKey: nextPoKey,
                     circleName: nextCircle,
                     completionDate: nextCompletion,
+                    totalBillValue: invAmount > 0 ? String(invAmount) : form.totalBillValue,
                   });
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                <option value="">None (Link by Work Order Only)</option>
+                <option value="">Select P.O No</option>
                 {poOptions.map((p) => (
                   <option key={p.key} value={p.key}>
                     {p.poNumber}
-                    {p.poDate ? ` (${p.poDate})` : ''} — {p.workOrderNo}
                   </option>
                 ))}
               </select>
@@ -856,9 +947,10 @@ export function SecurityDepositView({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Circle Name
+                Circle Name *
               </label>
               <select
+                required
                 value={form.circleName}
                 onChange={(e) =>
                   setForm({ ...form, circleName: coerceCircleName(e.target.value) })
@@ -866,8 +958,8 @@ export function SecurityDepositView({
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
                 <option value="">Select Circle</option>
-                <option value="GEC-I">GEC-I (1 Yr Reminder)</option>
-                <option value="GEC-II">GEC-II (1.5 Yr Reminder)</option>
+                <option value="GEC-I">GEC-I(1Yr)</option>
+                <option value="GEC-II">GEC-II(1.5Yr)</option>
               </select>
             </div>
           </div>
@@ -900,30 +992,12 @@ export function SecurityDepositView({
               />
             </div>
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-medium text-slate-700">
-                  Date of Completion
-                </label>
-                {formMatchedInvoice?.dateOfCompletion && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const inferred = inferCircleFromInvoice(formMatchedInvoice);
-                      setForm({
-                        ...form,
-                        completionDate: formMatchedInvoice.dateOfCompletion,
-                        circleName: form.circleName || inferred,
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>Fetch from Invoice ({formMatchedInvoice.invoiceNo})</span>
-                  </button>
-                )}
-              </div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Date of Completion *
+              </label>
               <input
                 type="date"
+                required
                 value={form.completionDate}
                 onChange={(e) => setForm({ ...form, completionDate: e.target.value })}
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
@@ -940,23 +1014,23 @@ export function SecurityDepositView({
                   ? ` (${formReminderPreview.circleName} · ${formReminderPreview.retentionLabel})`
                   : ''}
               </div>
-              <div className="text-slate-500">
-                {formReminderPreview.completionSource === 'manual'
-                  ? `Using inserted Date of Completion: ${formatDisplayDate(formReminderPreview.completionDate)}`
-                  : formReminderPreview.completionSource === 'invoice' &&
-                      formReminderPreview.matchedInvoiceNo
-                    ? `Fetched from Invoice ${formReminderPreview.matchedInvoiceNo}: ${formatDisplayDate(formReminderPreview.completionDate)}`
-                    : 'Insert Date of Completion above or fetch it from a linked Invoice.'}
-              </div>
+              {formReminderPreview.completionSource === 'invoice' &&
+                formReminderPreview.matchedInvoiceNo && (
+                  <div className="text-slate-500">
+                    Fetched from Invoice {formReminderPreview.matchedInvoiceNo}:{' '}
+                    {formatDisplayDate(formReminderPreview.completionDate)}
+                  </div>
+                )}
             </div>
             <div className="text-right shrink-0">{renderReminderBadge(formReminderPreview)}</div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">C.B No</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">C.B No *</label>
               <input
                 type="text"
+                required
                 maxLength={BLUEPRINT_LIMITS.SecurityDeposit.cbNo.maxLength}
                 value={form.cbNo}
                 onChange={(e) => setForm({ ...form, cbNo: e.target.value })}
@@ -965,18 +1039,20 @@ export function SecurityDepositView({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">CB Date</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">CB Date *</label>
               <input
                 type="date"
+                required
                 value={form.cbDate}
                 onChange={(e) => setForm({ ...form, cbDate: e.target.value })}
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">MB Page No</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">MB Page No *</label>
               <input
                 type="text"
+                required
                 maxLength={BLUEPRINT_LIMITS.SecurityDeposit.mbPageNo.maxLength}
                 value={form.mbPageNo}
                 onChange={(e) => setForm({ ...form, mbPageNo: e.target.value })}
@@ -996,11 +1072,16 @@ export function SecurityDepositView({
                 min="0"
                 step="0.01"
                 required
+                readOnly
                 value={form.totalBillValue}
-                onChange={(e) => setForm({ ...form, totalBillValue: e.target.value })}
-                placeholder="Enter total bill value"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                placeholder="Auto-fetched from APDCL Invoice"
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-md text-slate-800 cursor-not-allowed"
               />
+              {form.workOrderId && !form.totalBillValue && (
+                <p className="text-[11px] text-amber-700 mt-1">
+                  No APDCL Invoice found for this client yet. Create one to auto-fill this amount.
+                </p>
+              )}
             </div>
 
             <div>
@@ -1018,14 +1099,16 @@ export function SecurityDepositView({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Status *</label>
               <select
+                required
                 value={form.status}
                 onChange={(e) =>
-                  setForm({ ...form, status: e.target.value as SecurityDepositStatus })
+                  setForm({ ...form, status: e.target.value as SecurityDepositStatus | '' })
                 }
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
+                <option value="">Select Status</option>
                 {BLUEPRINT_LIMITS.SecurityDeposit.statuses.map((s) => (
                   <option key={s} value={s}>
                     {s}
