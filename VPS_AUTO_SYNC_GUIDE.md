@@ -11,7 +11,7 @@ This guide shows how to automatically sync **data** (and optionally **code updat
 - **Direction:** The sync runs **one-way (`Firebase Cloud → MariaDB`)**.
 - **Safe & Non-Destructive:** It only reads from Firebase (`getDoc`/`getDocs`) and upserts (`INSERT ... ON DUPLICATE KEY UPDATE`) into MariaDB.
 - **Conflict Rule:**
-  - Records you create in Google AI Studio are automatically copied into MariaDB on every sync run.
+  - Records you create in Google AI Studio are copied into MariaDB each time you run the manual sync command.
   - Avoid editing the **exact same record** in both Google AI Studio and the VPS simultaneously, because the next sync from Firebase overwrites matching record IDs in MariaDB.
   - Deletions made in Firebase are not automatically deleted in MariaDB.
 
@@ -46,66 +46,50 @@ So the migration script can run automatically in the background without promptin
 
 ---
 
-## Part 2: Schedule Automatic Database Sync (Every 6 Hours — Quota-Safe)
+## Part 2: Stop Automatic Database Sync & Use Manual Sync
 
-> **Important Firestore Read Quota Note:** Running the sync every 5 minutes (288 times/day) re-reads every collection and can exhaust the **50,000 free daily Firestore read units**. Use **`6h`** (4 times/day) or run manually when needed. The sync script automatically skips binary document files already stored in MariaDB (pass `--full` to force re-downloading files, or `--skip-files` for data only).
+> **Note:** Stopping `shiv-erp-sync.timer` only stops the automatic **Firebase → MariaDB data sync** (preventing background Firestore read quota usage). It does **not** affect `shiv-erp-autodeploy.timer`, which handles code/UI updates from GitHub.
 
-Use a **systemd timer** (recommended on Ubuntu 26) so it runs reliably in the background and logs cleanly.
+### 1. Stop and disable the automatic sync timer (Ubuntu VPS)
 
-1. Find your exact `npm` path:
-   ```bash
-   which npm
-   ```
-   *(Usually `/usr/bin/npm` or `/usr/local/bin/npm`.)*
+```bash
+systemctl stop shiv-erp-sync.timer shiv-erp-sync.service
+systemctl disable shiv-erp-sync.timer
+systemctl daemon-reload
+```
 
-2. Create the sync service file:
-   ```bash
-   nano /etc/systemd/system/shiv-erp-sync.service
-   ```
-   Paste *(replace `/usr/bin/npm` if `which npm` printed a different path)*:
-   ```ini
-   [Unit]
-   Description=Sync Shiv Enterprise ERP from Firebase Cloud to MariaDB
-   After=network-online.target mariadb.service
-   Wants=network-online.target
+### 2. Optional: Permanently remove the sync timer and service files
 
-   [Service]
-   Type=oneshot
-   WorkingDirectory=/var/www/shiv-erp
-   ExecStart=/usr/bin/npm run migrate:mariadb
-   ```
+```bash
+rm -f /etc/systemd/system/shiv-erp-sync.timer /etc/systemd/system/shiv-erp-sync.service
+systemctl daemon-reload
+systemctl reset-failed
+```
 
-3. Create the timer file to run every **6 hours**:
-   ```bash
-   nano /etc/systemd/system/shiv-erp-sync.timer
-   ```
-   Paste:
-   ```ini
-   [Unit]
-   Description=Run Shiv Enterprise ERP Firebase -> MariaDB sync every 6 hours
+### 3. Verify automatic sync is stopped
 
-   [Timer]
-   OnBootSec=2min
-   OnUnitActiveSec=6h
-   Persistent=true
+```bash
+systemctl list-timers 'shiv-erp*'
+```
 
-   [Install]
-   WantedBy=timers.target
-   ```
+*(You should **not** see `shiv-erp-sync.timer` in the list. If you enabled GitHub code auto-deploy, `shiv-erp-autodeploy.timer` will still appear.)*
 
-4. Enable and start the timer:
-   ```bash
-   systemctl daemon-reload
-   systemctl enable --now shiv-erp-sync.timer
-   ```
+### 4. Manual sync commands (run anytime from your VPS)
 
-5. Verify it is scheduled and check logs anytime:
-   ```bash
-   systemctl list-timers shiv-erp-sync.timer
-   journalctl -u shiv-erp-sync.service -n 30 --no-pager
-   ```
+- **Normal sync (recommended — data + only new or changed document files):**
+  ```bash
+  cd /var/www/shiv-erp && npm run migrate:mariadb
+  ```
+- **Data only (fastest — fewest Firestore reads, skips document files):**
+  ```bash
+  cd /var/www/shiv-erp && npm run migrate:mariadb -- --skip-files
+  ```
+- **Full sync (re-downloads all document files from Firebase):**
+  ```bash
+  cd /var/www/shiv-erp && npm run migrate:mariadb -- --full
+  ```
 
-Now, whenever you add or edit records in **Google AI Studio**, your VPS MariaDB database will automatically sync every 6 hours — or run `cd /var/www/shiv-erp && npm run migrate:mariadb` anytime for an instant sync. To pause auto-sync completely: `systemctl disable --now shiv-erp-sync.timer`.
+*(You can also check any older automatic sync logs with `journalctl -u shiv-erp-sync.service -n 30 --no-pager`.)*
 
 ---
 
@@ -121,4 +105,4 @@ cd /var/www/shiv-erp && git pull && npm install --legacy-peer-deps && npm run bu
 
 ## Alternative: Real-Time Instant Sync (Single Shared Database)
 
-If you want **0-second real-time sync** between AI Studio and your VPS without waiting 5 minutes, you can configure your VPS `.env` with `VITE_DB_BACKEND=firebase` and rebuild (`npm run build && pm2 restart shiv-erp`). Both sites will then read and write directly to the same Firebase Cloud database (though data stays in Firebase rather than MariaDB).
+If you want **0-second real-time sync** between AI Studio and your VPS without running the manual sync command, you can configure your VPS `.env` with `VITE_DB_BACKEND=firebase` and rebuild (`npm run build && pm2 restart shiv-erp`). Both sites will then read and write directly to the same Firebase Cloud database (though data stays in Firebase rather than MariaDB).

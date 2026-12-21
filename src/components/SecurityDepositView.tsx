@@ -295,10 +295,10 @@ export function SecurityDepositView({
       if (woMatch) resolvedKey = `wo:${woMatch.id}`;
     }
     const matchedInv = findMatchingInvoiceForSd(entry, invoices);
-    const resolvedCircle =
-      coerceCircleName(entry.circleName) ||
-      (matchedInv ? inferCircleFromInvoice(matchedInv) : '');
-    const resolvedCompletion = entry.completionDate || matchedInv?.dateOfCompletion || '';
+    const invCircle = matchedInv ? inferCircleFromInvoice(matchedInv) : '';
+    const resolvedCircle = invCircle || coerceCircleName(entry.circleName);
+    const invCompletion = matchedInv?.dateOfCompletion?.trim() ?? '';
+    const resolvedCompletion = invCompletion || entry.completionDate;
     const invAmount = getInvoiceBillAmount(matchedInv);
     const resolvedBillValue = invAmount > 0 ? String(invAmount) : String(entry.totalBillValue);
 
@@ -343,19 +343,32 @@ export function SecurityDepositView({
       );
       return;
     }
-    if (!form.circleName) {
-      setFormError('Circle Name is required.');
+    const invoiceCircle = formMatchedInvoice ? inferCircleFromInvoice(formMatchedInvoice) : '';
+    const resolvedCircleName = coerceCircleName(
+      invoiceCircle ||
+        (editingEntry && editingEntry.workOrderId === form.workOrderId
+          ? editingEntry.circleName
+          : ''),
+    );
+    if (!resolvedCircleName) {
+      setFormError(
+        'Circle Name is required. Ensure the selected client has a Circle Name (GEC-I or GEC-II) in APDCL Invoices.',
+      );
       return;
     }
     if (!form.subDivisionName.trim()) {
       setFormError('Name of Sub-Division is required.');
       return;
     }
+    const invoiceCompletion = formMatchedInvoice?.dateOfCompletion?.trim() ?? '';
     const resolvedCompletionDate =
-      form.completionDate.trim() || formMatchedInvoice?.dateOfCompletion?.trim() || '';
+      invoiceCompletion ||
+      (editingEntry && editingEntry.workOrderId === form.workOrderId
+        ? editingEntry.completionDate.trim()
+        : '');
     if (!resolvedCompletionDate) {
       setFormError(
-        'Date of Completion is required. Ensure the selected client has a Date of Completion in APDCL Invoices or select a date.',
+        'Date of Completion is required. Ensure the selected client has a Date of Completion in APDCL Invoices.',
       );
       return;
     }
@@ -393,7 +406,7 @@ export function SecurityDepositView({
         workOrderNo: wo.workOrderNo,
         poId: selectedPo?.poId ?? '',
         poNumber: fallbackPoNumber,
-        circleName: coerceCircleName(form.circleName),
+        circleName: resolvedCircleName,
         subDivisionName: form.subDivisionName,
         commencementDate: form.commencementDate,
         completionDate: resolvedCompletionDate,
@@ -893,10 +906,8 @@ export function SecurityDepositView({
                   const matchedInv = nextWo
                     ? resolveMatchedInvoiceForForm(nextWoId, nextPoKey)
                     : null;
-                  const nextCircle = matchedInv
-                    ? inferCircleFromInvoice(matchedInv) || form.circleName
-                    : '';
-                  const nextCompletion = matchedInv?.dateOfCompletion ?? '';
+                  const nextCircle = matchedInv ? inferCircleFromInvoice(matchedInv) : '';
+                  const nextCompletion = matchedInv?.dateOfCompletion?.trim() ?? '';
                   const invAmount = getInvoiceBillAmount(matchedInv);
 
                   setForm({
@@ -944,18 +955,25 @@ export function SecurityDepositView({
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Circle Name *
               </label>
-              <select
+              <input
+                type="text"
                 required
-                value={form.circleName}
-                onChange={(e) =>
-                  setForm({ ...form, circleName: coerceCircleName(e.target.value) })
+                readOnly
+                value={
+                  form.circleName === 'GEC-I'
+                    ? 'GEC-I(1Yr)'
+                    : form.circleName === 'GEC-II'
+                      ? 'GEC-II(1.5Yr)'
+                      : ''
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
-              >
-                <option value="">Select Circle</option>
-                <option value="GEC-I">GEC-I(1Yr)</option>
-                <option value="GEC-II">GEC-II(1.5Yr)</option>
-              </select>
+                placeholder="Auto-fetched from Invoice"
+                className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-md text-slate-800 cursor-not-allowed"
+              />
+              {form.workOrderId && !form.circleName && (
+                <p className="text-[11px] text-amber-700 mt-1">
+                  No Circle Name found in APDCL Invoice for this client.
+                </p>
+              )}
             </div>
           </div>
 
@@ -991,12 +1009,18 @@ export function SecurityDepositView({
                 Date of Completion *
               </label>
               <input
-                type="date"
+                type="text"
                 required
-                value={form.completionDate}
-                onChange={(e) => setForm({ ...form, completionDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                readOnly
+                value={form.completionDate ? formatDisplayDate(form.completionDate) : ''}
+                placeholder="Auto-fetched from Invoice"
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-md text-slate-800 cursor-not-allowed"
               />
+              {form.workOrderId && !form.completionDate && (
+                <p className="text-[11px] text-amber-700 mt-1">
+                  No Date of Completion found in APDCL Invoice for this client.
+                </p>
+              )}
             </div>
           </div>
 
