@@ -153,10 +153,17 @@ export function Sidebar({
 
       <div className="p-4 border-t border-slate-800 space-y-3">
         <div className="min-w-0">
-          <p className="text-xs font-semibold text-white truncate">
-            {user.fullName || 'Workspace User'}
-          </p>
-          <p className="text-xs text-slate-400 truncate">{user.email}</p>
+          {user.fullName.trim() ? (
+            <>
+              <p className="text-xs font-semibold text-white truncate">{user.fullName.trim()}</p>
+              <p className="text-xs text-slate-400 truncate">{user.email}</p>
+            </>
+          ) : (
+            <>
+              <p className="text-[11px] text-slate-400 truncate">Signed in as</p>
+              <p className="text-xs font-semibold text-white truncate">{user.email}</p>
+            </>
+          )}
           <p className="text-[11px] text-slate-400 mt-0.5 truncate">
             {isAdmin ? 'Administrator · Full Access' : 'Operator · View & Export'}
           </p>

@@ -901,7 +901,7 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
                         <td className="py-3 px-3.5">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-semibold text-slate-900">
-                              {member.name || 'Workspace User'}
+                              {member.name || (member.isPrimaryOwner ? 'Primary Administrator' : member.email)}
                             </span>
                             {member.isPrimaryOwner && (
                               <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">

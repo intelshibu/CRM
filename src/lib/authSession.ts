@@ -710,8 +710,8 @@ export async function listWorkspaceMembers(currentUser: AppUser): Promise<Worksp
     return [];
   }
   if (IS_MARIADB_MODE) {
-    const res = await apiRequest<{ users: WorkspaceMember[] }>('/api/workspace-users');
-    return res.users ?? [];
+    const res = await apiRequest<{ users?: WorkspaceMember[] }>('/api/workspace-users');
+    return Array.isArray(res?.users) ? res.users : [];
   }
 
   const snap = await getDocs(
@@ -778,10 +778,13 @@ export async function createWorkspaceMember(
   }
 
   if (IS_MARIADB_MODE) {
-    const res = await apiRequest<{ user: WorkspaceMember }>('/api/workspace-users', {
+    const res = await apiRequest<{ user?: WorkspaceMember }>('/api/workspace-users', {
       method: 'POST',
       body: JSON.stringify({ name, address, phone, email, role, password }),
     });
+    if (!res?.user) {
+      throw new Error('Unexpected response while creating workspace user.');
+    }
     return res.user;
   }
 
@@ -858,6 +861,10 @@ export async function updateWorkspaceMember(
         password: input.password || '',
       }),
     });
+    if (memberId === currentUser.uid && currentMariaUser) {
+      currentMariaUser = { ...currentMariaUser, fullName: name };
+      emitMariaAuth();
+    }
     return;
   }
 

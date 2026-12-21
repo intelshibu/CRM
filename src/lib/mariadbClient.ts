@@ -74,10 +74,17 @@ export async function apiRequest<T = unknown>(
     throw new Error(errMessage);
   }
 
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
   if (contentType.includes('application/json')) {
     return (await res.json()) as T;
   }
-  return undefined as T;
+
+  throw new Error(
+    `Unexpected response format from ${path}. If you recently updated the app on your VPS, rebuild and restart the Node server process.`,
+  );
 }
 
 export async function apiFetchBlob(path: string): Promise<Blob | null> {

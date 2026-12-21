@@ -3571,6 +3571,13 @@ export function createApiRouter(): Router {
     }),
   );
 
+  // Return JSON 404 for unknown /api routes instead of falling through to SPA index.html
+  router.use((_req, res) => {
+    res.status(404).json({
+      error: 'API endpoint not found. Please ensure the VPS backend server is rebuilt and restarted.',
+    });
+  });
+
   // Error handler for API routes
   router.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     const status =
