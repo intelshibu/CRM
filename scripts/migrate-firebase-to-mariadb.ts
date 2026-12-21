@@ -23,6 +23,7 @@ import {
   query,
   where,
 } from 'firebase/firestore';
+import type { RowDataPacket } from 'mysql2/promise';
 import { hashPassword } from '../server/auth.ts';
 import { getMariaPool } from '../server/db.ts';
 import { calculateSecurityAmount, deriveVendorPurchaseBreakdown } from '../src/lib/validation.ts';
@@ -268,9 +269,51 @@ async function main() {
     console.log(`   Skipped ${skippedFileCount} already-synced binary file(s) to save Firestore reads.`);
   }
 
-  console.log('4) Writing records into MariaDB...');
+  console.log('4) Ensuring MariaDB schema is up to date & writing records...');
   const conn = await pool.getConnection();
   try {
+    // Run idempotent DDL checks before beginning the transaction (DDL implicitly commits in MariaDB)
+    const [sdCols] = await conn.query<RowDataPacket[]>(
+      "SHOW COLUMNS FROM security_deposits LIKE 'circle_name'",
+    );
+    if (sdCols.length === 0) {
+      await conn.query(
+        "ALTER TABLE security_deposits ADD COLUMN circle_name VARCHAR(16) NOT NULL DEFAULT '' AFTER po_number",
+      );
+      console.log('   Added missing column: security_deposits.circle_name');
+    }
+
+    const [expCols] = await conn.query<RowDataPacket[]>(
+      "SHOW COLUMNS FROM project_expenses LIKE 'status'",
+    );
+    if (expCols.length === 0) {
+      await conn.query(
+        "ALTER TABLE project_expenses ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'Paid' AFTER payment_mode",
+      );
+      console.log('   Added missing column: project_expenses.status');
+    }
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS loan_expenses (
+        id VARCHAR(128) NOT NULL PRIMARY KEY,
+        owner_id VARCHAR(128) NOT NULL,
+        loan_id VARCHAR(128) NOT NULL,
+        borrower_name VARCHAR(120) NOT NULL,
+        work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+        work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+        client_name VARCHAR(120) NOT NULL,
+        expense_date VARCHAR(10) NOT NULL DEFAULT '',
+        expense_type VARCHAR(48) NOT NULL DEFAULT 'Misc Exp',
+        amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+        remarks VARCHAR(300) NOT NULL DEFAULT '',
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_loan_expenses_owner (owner_id),
+        INDEX idx_loan_expenses_loan (loan_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
     await conn.beginTransaction();
 
     // Insert user on first migration, but preserve any VPS password changes on subsequent syncs
