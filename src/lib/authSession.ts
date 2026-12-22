@@ -65,7 +65,69 @@ let firebaseAuthReady = false;
 let currentFirebaseAppUser: AppUser | null = null;
 let firebaseUnsub: (() => void) | null = null;
 const firebaseAuthListeners = new Set<(user: AppUser | null) => void>();
+const FIREBASE_2FA_STORAGE_KEY = 'shiv_erp_fb_2fa_verified';
+const FIREBASE_2FA_SESSION_MAX_MS = 12 * 60 * 60 * 1000;
+
 let verifiedFirebase2faUid: string | null = null;
+
+interface StoredFirebase2faSession {
+  uid: string;
+  lastSignInTime: string;
+  verifiedAt: number;
+}
+
+function getFirebaseLastSignInKey(fbUser: FirebaseUser): string {
+  return String(fbUser.metadata?.lastSignInTime ?? '');
+}
+
+function markFirebase2faVerified(fbUser: FirebaseUser): void {
+  verifiedFirebase2faUid = fbUser.uid;
+  try {
+    const payload: StoredFirebase2faSession = {
+      uid: fbUser.uid,
+      lastSignInTime: getFirebaseLastSignInKey(fbUser),
+      verifiedAt: Date.now(),
+    };
+    window.sessionStorage.setItem(FIREBASE_2FA_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Fall back to in-memory tracking if sessionStorage is unavailable
+  }
+}
+
+function clearFirebase2faVerified(): void {
+  verifiedFirebase2faUid = null;
+  try {
+    window.sessionStorage.removeItem(FIREBASE_2FA_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function isFirebase2faVerifiedForSession(fbUser: FirebaseUser): boolean {
+  if (verifiedFirebase2faUid === fbUser.uid) {
+    return true;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(FIREBASE_2FA_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<StoredFirebase2faSession>;
+    const currentSignInKey = getFirebaseLastSignInKey(fbUser);
+    const verifiedAt = typeof parsed.verifiedAt === 'number' ? parsed.verifiedAt : 0;
+    const isFresh = verifiedAt > 0 && Date.now() - verifiedAt < FIREBASE_2FA_SESSION_MAX_MS;
+    if (
+      parsed.uid === fbUser.uid &&
+      parsed.lastSignInTime === currentSignInKey &&
+      isFresh
+    ) {
+      verifiedFirebase2faUid = fbUser.uid;
+      return true;
+    }
+    window.sessionStorage.removeItem(FIREBASE_2FA_STORAGE_KEY);
+  } catch {
+    // Ignore malformed or inaccessible sessionStorage
+  }
+  return false;
+}
 let resolvedFirebaseMember: {
   uid: string;
   workspaceOwnerId: string;
@@ -243,7 +305,7 @@ async function resolveFirebaseUserGate(fbUser: FirebaseUser | null): Promise<voi
   currentFirebaseUser = fbUser;
 
   if (!fbUser) {
-    verifiedFirebase2faUid = null;
+    clearFirebase2faVerified();
     resolvedFirebaseMember = null;
     pendingFirebase2fa = null;
     emitPending2fa();
@@ -254,7 +316,7 @@ async function resolveFirebaseUserGate(fbUser: FirebaseUser | null): Promise<voi
   const memberProfile = await fetchFirebaseMemberProfile(fbUser);
   if (seq !== firebaseGateSeq) return;
 
-  if (verifiedFirebase2faUid === fbUser.uid) {
+  if (isFirebase2faVerifiedForSession(fbUser)) {
     pendingFirebase2fa = null;
     emitPending2fa();
     emitFirebaseAuth(
@@ -299,7 +361,7 @@ async function resolveFirebaseUserGate(fbUser: FirebaseUser | null): Promise<voi
     if (seq !== firebaseGateSeq) return;
   }
 
-  verifiedFirebase2faUid = fbUser.uid;
+  markFirebase2faVerified(fbUser);
   pendingFirebase2fa = null;
   emitPending2fa();
   emitFirebaseAuth(
@@ -394,6 +456,8 @@ export async function signInAccount(
     return { requires2fa: false };
   }
 
+  clearFirebase2faVerified();
+  pendingFirebase2fa = null;
   const cred = await signInWithEmailAndPassword(auth, email, password);
   await resolveFirebaseUserGate(cred.user);
   return { requires2fa: Boolean(pendingFirebase2fa) };
@@ -436,7 +500,7 @@ export async function verifySignIn2fa(code: string): Promise<void> {
   }
 
   const memberProfile = await fetchFirebaseMemberProfile(currentFirebaseUser);
-  verifiedFirebase2faUid = pendingFirebase2fa.uid;
+  markFirebase2faVerified(currentFirebaseUser);
   pendingFirebase2fa = null;
   emitPending2fa();
   emitFirebaseAuth(
@@ -455,7 +519,7 @@ export async function verifySignIn2fa(code: string): Promise<void> {
 export async function cancelPending2fa(): Promise<void> {
   pendingMaria2fa = null;
   pendingFirebase2fa = null;
-  verifiedFirebase2faUid = null;
+  clearFirebase2faVerified();
   emitPending2fa();
   if (!IS_MARIADB_MODE && auth.currentUser) {
     await signOut(auth);
@@ -555,7 +619,7 @@ export async function confirm2faSetup(secret: string, code: string): Promise<voi
       updatedAt: serverTimestamp(),
     });
   }
-  verifiedFirebase2faUid = user.uid;
+  markFirebase2faVerified(user);
 }
 
 export async function disable2fa(currentPassword: string, code: string): Promise<void> {
@@ -607,6 +671,7 @@ export async function disable2fa(currentPassword: string, code: string): Promise
     totpSecret: '',
     updatedAt: serverTimestamp(),
   });
+  clearFirebase2faVerified();
 }
 
 export async function bootstrapMariaAccount(email: string, password: string): Promise<void> {
@@ -689,7 +754,7 @@ export async function reloadCurrentUser(): Promise<AppUser | null> {
 export async function signOutAccount(): Promise<void> {
   pendingMaria2fa = null;
   pendingFirebase2fa = null;
-  verifiedFirebase2faUid = null;
+  clearFirebase2faVerified();
   resolvedFirebaseMember = null;
   emitPending2fa();
 
