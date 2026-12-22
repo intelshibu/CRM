@@ -253,7 +253,7 @@ export function VendorLedgerView({
         txType === 'Purchase'
           ? `INV-${String(vendorTransactions.length + 1001)}`
           : `PAY-${String(vendorTransactions.length + 1001)}`,
-      paymentMode: txType === 'Purchase' ? 'Credit' : 'NEFT',
+      paymentMode: txType === 'Purchase' ? 'Credit' : 'Bank Transfer',
       workOrderNo: workOrders[0]?.workOrderNo ?? '',
       description: '',
     });
@@ -974,7 +974,7 @@ export function VendorLedgerView({
                     setTxForm({
                       ...txForm,
                       txType: nextType,
-                      paymentMode: 'NEFT',
+                      paymentMode: 'Bank Transfer',
                       amount: due > 0 ? String(due) : '',
                     });
                   } else {
@@ -1184,16 +1184,39 @@ export function VendorLedgerView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Terms / Mode *</label>
-              <input
-                type="text"
-                required
-                maxLength={BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength}
-                value={txForm.paymentMode}
-                onChange={(e) => setTxForm({ ...txForm, paymentMode: e.target.value })}
-                placeholder="Credit, NEFT, RTGS, UPI, Cheque"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-              />
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                {txForm.txType === 'Payment' ? 'Payment Mode *' : 'Terms / Mode *'}
+              </label>
+              {txForm.txType === 'Payment' ? (
+                <select
+                  required
+                  value={txForm.paymentMode}
+                  onChange={(e) => setTxForm({ ...txForm, paymentMode: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                >
+                  {BLUEPRINT_LIMITS.LabourPayment.paymentModes.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {mode}
+                    </option>
+                  ))}
+                  {txForm.paymentMode &&
+                    !(BLUEPRINT_LIMITS.LabourPayment.paymentModes as readonly string[]).includes(
+                      txForm.paymentMode,
+                    ) && (
+                      <option value={txForm.paymentMode}>{txForm.paymentMode}</option>
+                    )}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  required
+                  maxLength={BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength}
+                  value={txForm.paymentMode}
+                  onChange={(e) => setTxForm({ ...txForm, paymentMode: e.target.value })}
+                  placeholder="Credit, Bank Transfer, IMPS, UPI, Cheque"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                />
+              )}
             </div>
           </div>
 

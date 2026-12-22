@@ -299,7 +299,7 @@ service cloud.firestore {
         && isNonNegNumber(data.netPaid)
         && data.netPaid <= data.totalAmount
         && isNonNegNumber(data.balanceAmount)
-        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque']
+        && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
         && data.voucherNo is string && data.voucherNo.size() <= 64;
     }
 
@@ -401,7 +401,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.paidTo is string && data.paidTo.size() <= 120
         && isPosNumber(data.amount)
-        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque', 'None']
+        && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque', 'None']
         && data.status in ['Paid', 'Unpaid']
         && data.voucherNo is string && data.voucherNo.size() <= 64
         && data.remarks is string && data.remarks.size() <= 300;
@@ -422,7 +422,7 @@ service cloud.firestore {
         && data.workOrderNo is string && data.workOrderNo.size() <= 64
         && isValidDateString(data.paymentDate)
         && isPosNumber(data.amount)
-        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque']
+        && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
         && data.challanNo is string && data.challanNo.size() >= 1 && data.challanNo.size() <= 64
         && data.remarks is string && data.remarks.size() <= 300;
     }
@@ -433,7 +433,7 @@ service cloud.firestore {
         && entry.keys().hasOnly(['amount', 'paidDate', 'paymentMode'])
         && isPosNumber(entry.amount)
         && isValidDateString(entry.paidDate)
-        && entry.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque'];
+        && entry.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'];
     }
 
     function isValidLoan(data) {
@@ -457,7 +457,7 @@ service cloud.firestore {
         && isNonNegNumber(data.paidAmount)
         && data.paidAmount <= data.loanAmount
         && isValidOptionalDateString(data.paidDate)
-        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque']
+        && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
         && data.repayments is list
         && data.repayments.size() <= 12
         && (data.repayments.size() == 0 || isValidLoanRepaymentEntry(data.repayments[0]))
@@ -489,7 +489,7 @@ service cloud.firestore {
           'Labour Payment', 'EMD', 'Fuel', 'Food', 'Personal Expenses', 'Misc Exp'
         ]
         && isPosNumber(data.amount)
-        && data.paymentMode in ['Bank Transfer', 'UPI', 'Cash', 'Cheque']
+        && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
         && data.remarks is string && data.remarks.size() <= 300;
     }
 

@@ -38,7 +38,7 @@ interface GstViewProps {
 
 type DetailTab = 'ALL' | 'OUTPUT' | 'INPUT' | 'PAYMENTS';
 
-const PAYMENT_MODES: PaymentMode[] = ['Bank Transfer', 'UPI', 'Cash', 'Cheque'];
+const PAYMENT_MODES: PaymentMode[] = ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'];
 
 export function GstView({
   uid,

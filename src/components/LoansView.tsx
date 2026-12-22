@@ -6,7 +6,7 @@ import {
   Lock,
   Pencil,
   Plus,
-  Receipt,
+  ReceiptIndianRupee,
   Search,
   Trash2,
   X,
@@ -880,7 +880,7 @@ export function LoansView({
                                 className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-50 rounded transition-colors cursor-pointer whitespace-nowrap"
                                 title="Record expense from this Loan Amount"
                               >
-                                <Receipt className="w-3.5 h-3.5" />
+                                <ReceiptIndianRupee className="w-3.5 h-3.5" />
                                 <span>Expense</span>
                               </button>
                               {!isPaid && (
@@ -920,7 +920,7 @@ export function LoansView({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                               <span className="font-semibold text-slate-700 inline-flex items-center gap-1">
-                                <Receipt className="w-3.5 h-3.5 text-slate-500" />
+                                <ReceiptIndianRupee className="w-3.5 h-3.5 text-slate-500" />
                                 Loan Expenses ({loanExpStats?.count ?? 0}):
                               </span>
                               <span className="font-mono tabular-nums text-red-700 font-semibold">

@@ -439,7 +439,7 @@
         },
         "paymentMode": {
           "type": "string",
-          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque"]
+          "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque"]
         },
         "voucherNo": {
           "type": "string",
@@ -786,7 +786,7 @@
         },
         "paymentMode": {
           "type": "string",
-          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque", "None"]
+          "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque", "None"]
         },
         "status": {
           "type": "string",
@@ -874,7 +874,7 @@
         },
         "paymentMode": {
           "type": "string",
-          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque"]
+          "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque"]
         },
         "repayments": {
           "type": "array",
@@ -979,7 +979,7 @@
         },
         "paymentMode": {
           "type": "string",
-          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque"]
+          "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque"]
         },
         "remarks": {
           "type": "string",
@@ -1427,7 +1427,7 @@
         },
         "paymentMode": {
           "type": "string",
-          "enum": ["Bank Transfer", "UPI", "Cash", "Cheque"]
+          "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque"]
         },
         "challanNo": {
           "type": "string",
