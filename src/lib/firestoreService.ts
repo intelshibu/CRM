@@ -2866,7 +2866,7 @@ function buildSanitizedInvoiceFields(input: InvoiceInput) {
       ? 'None'
       : requestedHoldStatus === 'Held' || requestedHoldStatus === 'Released'
         ? (requestedHoldStatus as InvoiceGstHoldStatus)
-        : input.status === 'Paid' && calc.gstOnHoldAmount > 0
+        : calc.gstOnHoldAmount > 0
           ? 'Held'
           : 'None';
   const gstHoldAmount =
