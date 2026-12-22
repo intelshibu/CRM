@@ -1145,13 +1145,13 @@ export function InvoicesView({
         status: form.status,
         gstHoldStatus: form.gstHoldOption as InvoiceGstHoldStatus,
         gstReleasedDate:
-          form.status === 'Paid' && form.gstHoldOption === 'Released' ? form.invoiceDate : '',
+          form.gstHoldOption === 'Released' ? form.invoiceDate : '',
         gstReleasedBankAccountId:
-          form.status === 'Paid' && form.gstHoldOption === 'Released' && targetBank
+          form.gstHoldOption === 'Released' && targetBank
             ? targetBank.id
             : '',
         gstReleasedBankName:
-          form.status === 'Paid' && form.gstHoldOption === 'Released' && targetBank
+          form.gstHoldOption === 'Released' && targetBank
             ? buildBankAccountLabel(targetBank)
             : '',
       };
