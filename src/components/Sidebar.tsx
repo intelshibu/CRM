@@ -129,7 +129,7 @@ export function Sidebar({
       </div>
 
       <nav
-        className="flex-1 px-3 py-3 space-y-1 overflow-y-auto overscroll-contain"
+        className="sidebar-scroll flex-1 px-3 py-3 space-y-1 overflow-y-auto overscroll-contain"
         aria-label="Primary navigation"
       >
         {visibleNavItems.map((item) => {
