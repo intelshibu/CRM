@@ -17,14 +17,17 @@ import {
   deleteLoan,
   deleteLoanExpense,
   recordLoanPayment,
+  updateBankAccount,
   updateLoan,
   updateLoanExpense,
 } from '../lib/firestoreService';
+import { applyBankBalanceAdjustments, buildBankAccountLabel, type BankBalanceDelta } from '../lib/bankBalance';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportLoanExpensesExcel, exportLoansExcel } from '../lib/excelExport';
 import { exportLoanExpensesPdf, exportLoansPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
 import type {
+  BankAccount,
   CurrencyCode,
   Loan,
   LoanExpense,
@@ -43,6 +46,7 @@ interface LoansViewProps {
   workOrders: WorkOrder[];
   loans: Loan[];
   loanExpenses: LoanExpense[];
+  bankAccounts: BankAccount[];
   readOnly?: boolean;
 }
 
@@ -50,6 +54,7 @@ interface RepaymentDraft {
   amount: string;
   paidDate: string;
   paymentMode: PaymentMode;
+  bankAccountId: string;
 }
 
 type LoanPaymentKind = 'none' | 'part' | 'full';
@@ -71,11 +76,14 @@ export function LoansView({
   workOrders,
   loans,
   loanExpenses,
+  bankAccounts,
   readOnly = false,
 }: LoansViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [loanActionError, setLoanActionError] = useState<string | null>(null);
+  const [expActionError, setExpActionError] = useState<string | null>(null);
 
   const [expSearch, setExpSearch] = useState('');
   const [expLoanFilter, setExpLoanFilter] = useState<string>('ALL');
@@ -101,6 +109,7 @@ export function LoansView({
     amount: '',
     paidDate: todayIsoDate(),
     paymentMode: 'Bank Transfer' as PaymentMode,
+    bankAccountId: '',
     paymentDetails: '',
   });
 
@@ -113,9 +122,28 @@ export function LoansView({
     expenseType: BLUEPRINT_LIMITS.LoanExpense.expenseTypes[0] as LoanExpenseType,
     amount: '',
     paymentMode: 'Bank Transfer' as PaymentMode,
+    bankAccountId: '',
     remarks: '',
   });
   const [expenseError, setExpenseError] = useState<string | null>(null);
+
+  const activeBankAccounts = useMemo(
+    () => bankAccounts.filter((b) => b.status === 'Active'),
+    [bankAccounts],
+  );
+
+  const collectRepaymentBankDeltas = (
+    repayments: { amount: number; bankAccountId?: string }[],
+    sign: 1 | -1,
+  ): BankBalanceDelta[] => {
+    const deltas: BankBalanceDelta[] = [];
+    for (const r of repayments) {
+      if (r.amount > 0 && r.bankAccountId) {
+        deltas.push({ bankAccountId: r.bankAccountId, delta: sign * r.amount });
+      }
+    }
+    return deltas;
+  };
 
   const { formPaidTotal, formRemaining } = useMemo(() => {
     const loanAmt = Number(form.loanAmount || 0);
@@ -336,6 +364,7 @@ export function LoansView({
         amount: String(r.amount),
         paidDate: r.paidDate,
         paymentMode: r.paymentMode,
+        bankAccountId: r.bankAccountId || '',
       })),
       paymentDetails: loan.paymentDetails,
     });
@@ -358,6 +387,8 @@ export function LoansView({
             amount: fullAmt > 0 ? String(fullAmt) : '',
             paidDate: prev.repayments[0]?.paidDate || todayIsoDate(),
             paymentMode: prev.repayments[0]?.paymentMode || 'Bank Transfer',
+            bankAccountId:
+              prev.repayments[0]?.bankAccountId ?? (activeBankAccounts[0]?.id ?? ''),
           },
         ],
       }));
@@ -373,6 +404,7 @@ export function LoansView({
               amount: '',
               paidDate: todayIsoDate(),
               paymentMode: 'Bank Transfer',
+              bankAccountId: activeBankAccounts[0]?.id ?? '',
             },
           ],
         };
@@ -393,6 +425,8 @@ export function LoansView({
               amount: parsed > 0 ? String(parsed) : '',
               paidDate: prev.repayments[0]?.paidDate || todayIsoDate(),
               paymentMode: prev.repayments[0]?.paymentMode || 'Bank Transfer',
+              bankAccountId:
+                prev.repayments[0]?.bankAccountId ?? (activeBankAccounts[0]?.id ?? ''),
             },
           ],
         };
@@ -412,6 +446,7 @@ export function LoansView({
           amount: '',
           paidDate: todayIsoDate(),
           paymentMode: 'Bank Transfer',
+          bankAccountId: activeBankAccounts[0]?.id ?? '',
         },
       ],
     }));
@@ -462,10 +497,15 @@ export function LoansView({
         setFormError(`Repayment #${i + 1}: Date Loan Amount Paid is required.`);
         return;
       }
+      const rowBank = row.bankAccountId
+        ? bankAccounts.find((b) => b.id === row.bankAccountId)
+        : undefined;
       parsedRepayments.push({
         amount: Math.round(amt * 100) / 100,
         paidDate: row.paidDate,
         paymentMode: row.paymentMode,
+        bankAccountId: rowBank ? rowBank.id : '',
+        bankAccountName: rowBank ? buildBankAccountLabel(rowBank) : '',
       });
     }
 
@@ -507,8 +547,16 @@ export function LoansView({
       status: derivedStatus,
     };
 
+    const oldDeltas = editingLoan ? collectRepaymentBankDeltas(editingLoan.repayments, 1) : [];
+    const newDeltas = collectRepaymentBankDeltas(parsedRepayments, -1);
+
     setSaving(true);
     try {
+      await applyBankBalanceAdjustments(
+        bankAccounts,
+        [...oldDeltas, ...newDeltas],
+        updateBankAccount,
+      );
       if (editingLoan) {
         await updateLoan(editingLoan.id, payload);
       } else {
@@ -522,6 +570,19 @@ export function LoansView({
     }
   };
 
+  const handleDeleteLoan = async (loan: Loan) => {
+    setLoanActionError(null);
+    const refunds = collectRepaymentBankDeltas(loan.repayments, 1);
+    try {
+      await deleteLoan(loan.id);
+      if (refunds.length > 0) {
+        await applyBankBalanceAdjustments(bankAccounts, refunds, updateBankAccount);
+      }
+    } catch (err) {
+      setLoanActionError(err instanceof Error ? err.message : 'Failed to delete loan record.');
+    }
+  };
+
   const openPaymentModal = (loan: Loan) => {
     const remaining = Math.max(0, Math.round((loan.loanAmount - loan.paidAmount) * 100) / 100);
     setPaymentLoan(loan);
@@ -530,6 +591,7 @@ export function LoansView({
       amount: remaining > 0 ? String(remaining) : '',
       paidDate: todayIsoDate(),
       paymentMode: loan.paymentMode || 'Bank Transfer',
+      bankAccountId: activeBankAccounts[0]?.id ?? '',
       paymentDetails: loan.paymentDetails,
     });
     setFormError(null);
@@ -581,17 +643,32 @@ export function LoansView({
       return;
     }
 
+    const roundedAmt = Math.round(amount * 100) / 100;
+    const selectedBank = paymentForm.bankAccountId
+      ? bankAccounts.find((b) => b.id === paymentForm.bankAccountId)
+      : undefined;
+    const nextEntry: LoanRepaymentEntry = {
+      amount: roundedAmt,
+      paidDate: paymentForm.paidDate,
+      paymentMode: paymentForm.paymentMode,
+      bankAccountId: selectedBank ? selectedBank.id : '',
+      bankAccountName: selectedBank ? buildBankAccountLabel(selectedBank) : '',
+    };
+
     const nextRepayments: LoanRepaymentEntry[] = [
       ...paymentLoan.repayments,
-      {
-        amount: Math.round(amount * 100) / 100,
-        paidDate: paymentForm.paidDate,
-        paymentMode: paymentForm.paymentMode,
-      },
+      nextEntry,
     ];
 
     setSaving(true);
     try {
+      await applyBankBalanceAdjustments(
+        bankAccounts,
+        nextEntry.bankAccountId
+          ? [{ bankAccountId: nextEntry.bankAccountId, delta: -roundedAmt }]
+          : [],
+        updateBankAccount,
+      );
       await recordLoanPayment(paymentLoan.id, paymentLoan.loanAmount, {
         repayments: nextRepayments,
         paymentDetails: paymentForm.paymentDetails,
@@ -615,6 +692,7 @@ export function LoansView({
       expenseType: BLUEPRINT_LIMITS.LoanExpense.expenseTypes[0],
       amount: '',
       paymentMode: 'Bank Transfer',
+      bankAccountId: activeBankAccounts[0]?.id ?? '',
       remarks: '',
     });
     setExpenseError(null);
@@ -635,6 +713,7 @@ export function LoansView({
       expenseType: exp.expenseType,
       amount: String(exp.amount),
       paymentMode: exp.paymentMode,
+      bankAccountId: exp.bankAccountId || '',
       remarks: exp.remarks,
     });
     setExpenseError(null);
@@ -680,6 +759,12 @@ export function LoansView({
       return;
     }
 
+    const selectedBank = expenseForm.bankAccountId
+      ? bankAccounts.find((b) => b.id === expenseForm.bankAccountId)
+      : undefined;
+    const bankAccountId = selectedBank ? selectedBank.id : '';
+    const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
+
     const payload = {
       loanId: loan.id,
       borrowerName: loan.borrowerName,
@@ -690,11 +775,24 @@ export function LoansView({
       expenseType: expenseForm.expenseType,
       amount,
       paymentMode: expenseForm.paymentMode,
+      bankAccountId,
+      bankAccountName,
       remarks: expenseForm.remarks.trim(),
     };
 
+    const oldPaid = editingExpense?.bankAccountId ? editingExpense.amount : 0;
+    const newPaid = bankAccountId ? amount : 0;
+
     setSaving(true);
     try {
+      await applyBankBalanceAdjustments(
+        bankAccounts,
+        [
+          { bankAccountId: editingExpense?.bankAccountId || '', delta: oldPaid },
+          { bankAccountId, delta: -newPaid },
+        ],
+        updateBankAccount,
+      );
       if (editingExpense) {
         await updateLoanExpense(editingExpense.id, payload);
       } else {
@@ -705,6 +803,22 @@ export function LoansView({
       setExpenseError(err instanceof Error ? err.message : 'Failed to save loan expense.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteLoanExpense = async (exp: LoanExpense) => {
+    setExpActionError(null);
+    try {
+      await deleteLoanExpense(exp.id);
+      if (exp.amount > 0 && exp.bankAccountId) {
+        await applyBankBalanceAdjustments(
+          bankAccounts,
+          [{ bankAccountId: exp.bankAccountId, delta: exp.amount }],
+          updateBankAccount,
+        );
+      }
+    } catch (err) {
+      setExpActionError(err instanceof Error ? err.message : 'Failed to delete loan expense.');
     }
   };
 
@@ -793,6 +907,12 @@ export function LoansView({
         </div>
       </div>
 
+      {loanActionError && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+          {loanActionError}
+        </div>
+      )}
+
       {/* Table */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="overflow-x-auto">
@@ -861,87 +981,90 @@ export function LoansView({
                                   <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
                                     {formatCurrency(rep.amount, currency)}
                                   </span>
-                                  <span className="font-mono text-xs text-slate-500 tabular-nums">
-                                    {' · '}
-                                    {rep.paidDate}
-                                    {' · '}
-                                    {rep.paymentMode}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="text-xs text-slate-400">Not paid yet</div>
-                          )}
-                          {loan.paymentDetails && (
-                            <div className="text-xs text-slate-500 mt-1 max-w-xs">
-                              {loan.paymentDetails}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-medium whitespace-nowrap">
-                          {formatCurrency(loan.paidAmount, currency)}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                          {formatCurrency(balance, currency)}
-                        </td>
-                        <td className="py-3 px-4 text-xs whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center gap-1 font-medium ${
-                              loan.status === 'Paid'
-                                ? 'text-emerald-700'
-                                : loan.status === 'Partially Paid'
-                                  ? 'text-blue-700'
-                                  : 'text-amber-700'
-                            }`}
-                          >
-                            {isPaid && <Lock className="w-3 h-3" />}
-                            {loan.status}
-                          </span>
-                        </td>
-                        {!readOnly && (
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => openCreateExpenseModal(loan.id)}
-                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-50 rounded transition-colors cursor-pointer whitespace-nowrap"
-                                title="Record expense from this Loan Amount"
-                              >
-                                <ReceiptIndianRupee className="w-3.5 h-3.5" />
-                                <span>Expense</span>
-                              </button>
-                              {!isPaid && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => openPaymentModal(loan)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer whitespace-nowrap"
-                                  >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>Add Repayment</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditModal(loan)}
-                                    className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
-                                    title="Edit loan"
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                  </button>
-                                </>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => deleteLoan(loan.id)}
-                                className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                                title="Delete loan"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
+                                    <span className="font-mono text-xs text-slate-500 tabular-nums">
+                                      {' · '}
+                                      {rep.paidDate}
+                                      {' · '}
+                                      {rep.paymentMode}
+                                      {rep.bankAccountName ? (
+                                        <span className="font-sans text-blue-700"> · {rep.bankAccountName}</span>
+                                      ) : null}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-xs text-slate-400">Not paid yet</div>
+                            )}
+                            {loan.paymentDetails && (
+                              <div className="text-xs text-slate-500 mt-1 max-w-xs">
+                                {loan.paymentDetails}
+                              </div>
+                            )}
                           </td>
-                        )}
+                          <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-medium whitespace-nowrap">
+                            {formatCurrency(loan.paidAmount, currency)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                            {formatCurrency(balance, currency)}
+                          </td>
+                          <td className="py-3 px-4 text-xs whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 font-medium ${
+                                loan.status === 'Paid'
+                                  ? 'text-emerald-700'
+                                  : loan.status === 'Partially Paid'
+                                    ? 'text-blue-700'
+                                    : 'text-amber-700'
+                              }`}
+                            >
+                              {isPaid && <Lock className="w-3 h-3" />}
+                              {loan.status}
+                            </span>
+                          </td>
+                          {!readOnly && (
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openCreateExpenseModal(loan.id)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-50 rounded transition-colors cursor-pointer whitespace-nowrap"
+                                  title="Record expense from this Loan Amount"
+                                >
+                                  <ReceiptIndianRupee className="w-3.5 h-3.5" />
+                                  <span>Expense</span>
+                                </button>
+                                {!isPaid && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => openPaymentModal(loan)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      <span>Add Repayment</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditModal(loan)}
+                                      className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                                      title="Edit loan"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLoan(loan)}
+                                  className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                                  title="Delete loan"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          )}
                       </tr>
                       <tr className="bg-slate-50/60 border-b border-slate-200/80">
                         <td colSpan={readOnly ? 8 : 9} className="py-2 px-4 text-xs text-slate-600">
@@ -1176,6 +1299,12 @@ export function LoansView({
           </select>
         </div>
 
+        {expActionError && (
+          <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+            {expActionError}
+          </div>
+        )}
+
         {/* Expense Table */}
         <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
           <div className="overflow-x-auto">
@@ -1186,7 +1315,7 @@ export function LoansView({
                   <th className="py-3 px-4">Loan / Borrower</th>
                   <th className="py-3 px-4">Client Name</th>
                   <th className="py-3 px-4 whitespace-nowrap">Payment Type</th>
-                  <th className="py-3 px-4">Mode & Details</th>
+                  <th className="py-3 px-4">Mode & Bank / Details</th>
                   <th className="py-3 px-4 text-right whitespace-nowrap">Amount Spent</th>
                   <th className="py-3 px-4 text-right whitespace-nowrap">Remaining Balance</th>
                   {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
@@ -1232,6 +1361,9 @@ export function LoansView({
                           <div className="text-xs font-medium text-slate-800">
                             {exp.paymentMode}
                           </div>
+                          {exp.bankAccountName && (
+                            <div className="text-[11px] text-blue-700">{exp.bankAccountName}</div>
+                          )}
                           {exp.remarks && (
                             <div className="text-xs text-slate-500 max-w-xs truncate">
                               {exp.remarks}
@@ -1261,7 +1393,7 @@ export function LoansView({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => deleteLoanExpense(exp.id)}
+                                onClick={() => handleDeleteLoanExpense(exp)}
                                 className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
                                 title="Delete loan expense"
                               >
@@ -1428,7 +1560,7 @@ export function LoansView({
                         <span>Remove</span>
                       </button>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
                           Amount Paid Back *
@@ -1479,6 +1611,25 @@ export function LoansView({
                           {BLUEPRINT_LIMITS.Loan.paymentModes.map((mode) => (
                             <option key={mode} value={mode}>
                               {mode}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Bank Account
+                        </label>
+                        <select
+                          value={rep.bankAccountId}
+                          onChange={(e) =>
+                            updateRepaymentRow(idx, { bankAccountId: e.target.value })
+                          }
+                          className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-md bg-white"
+                        >
+                          <option value="">None (No Bank Deduction)</option>
+                          {activeBankAccounts.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
                             </option>
                           ))}
                         </select>
@@ -1560,6 +1711,7 @@ export function LoansView({
                     className="text-xs font-mono text-slate-700 tabular-nums"
                   >
                     {formatCurrency(rep.amount, currency)} · {rep.paidDate} · {rep.paymentMode}
+                    {rep.bankAccountName ? ` · ${rep.bankAccountName}` : ''}
                   </div>
                 ))}
               </div>
@@ -1594,7 +1746,7 @@ export function LoansView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Amount Paid Back *
@@ -1631,7 +1783,9 @@ export function LoansView({
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
               />
             </div>
+          </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Payment Mode *
@@ -1646,6 +1800,25 @@ export function LoansView({
                 {BLUEPRINT_LIMITS.Loan.paymentModes.map((mode) => (
                   <option key={mode} value={mode}>
                     {mode}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Bank Account
+              </label>
+              <select
+                value={paymentForm.bankAccountId}
+                onChange={(e) =>
+                  setPaymentForm({ ...paymentForm, bankAccountId: e.target.value })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">None (No Bank Deduction)</option>
+                {activeBankAccounts.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
                   </option>
                 ))}
               </select>
@@ -1787,23 +1960,23 @@ export function LoansView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Expense Amount *
-              </label>
-              <input
-                type="number"
-                min="0.01"
-                step="0.01"
-                required
-                value={expenseForm.amount}
-                onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
-                placeholder="0.00"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-              />
-            </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Expense Amount *
+            </label>
+            <input
+              type="number"
+              min="0.01"
+              step="0.01"
+              required
+              value={expenseForm.amount}
+              onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
+              placeholder="0.00"
+              className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+            />
+          </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Payment Mode *
@@ -1822,6 +1995,26 @@ export function LoansView({
                 {BLUEPRINT_LIMITS.LoanExpense.paymentModes.map((mode) => (
                   <option key={mode} value={mode}>
                     {mode}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Bank Account
+              </label>
+              <select
+                value={expenseForm.bankAccountId}
+                onChange={(e) =>
+                  setExpenseForm({ ...expenseForm, bankAccountId: e.target.value })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">None (No Bank Deduction)</option>
+                {activeBankAccounts.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
                   </option>
                 ))}
               </select>

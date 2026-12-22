@@ -116,6 +116,9 @@ export interface BalancePaymentEntry {
   amount: number;
   paymentDate: string;
   voucherNo: string;
+  paymentMode?: PaymentMode;
+  bankAccountId?: string;
+  bankAccountName?: string;
 }
 
 export interface LabourPayment {
@@ -138,6 +141,8 @@ export interface LabourPayment {
   netPaid: number;
   balanceAmount: number;
   paymentMode: PaymentMode;
+  bankAccountId?: string;
+  bankAccountName?: string;
   voucherNo: string;
 }
 
@@ -165,6 +170,8 @@ export interface VendorTransaction {
   gstAmount: number;
   referenceNo: string;
   paymentMode: string;
+  bankAccountId?: string;
+  bankAccountName?: string;
   description: string;
 }
 
@@ -187,6 +194,8 @@ export interface GstPayment {
   paymentDate: string;
   amount: number;
   paymentMode: PaymentMode;
+  bankAccountId?: string;
+  bankAccountName?: string;
   challanNo: string;
   remarks: string;
 }
@@ -202,6 +211,8 @@ export interface ProjectExpense {
   paidTo: string;
   amount: number;
   paymentMode: ProjectExpensePaymentMode;
+  bankAccountId?: string;
+  bankAccountName?: string;
   status: ProjectExpenseStatus;
   voucherNo: string;
   remarks: string;
@@ -211,6 +222,8 @@ export interface LoanRepaymentEntry {
   amount: number;
   paidDate: string;
   paymentMode: PaymentMode;
+  bankAccountId?: string;
+  bankAccountName?: string;
 }
 
 export interface Loan {
@@ -253,6 +266,8 @@ export interface LoanExpense {
   expenseType: LoanExpenseType;
   amount: number;
   paymentMode: PaymentMode;
+  bankAccountId?: string;
+  bankAccountName?: string;
   remarks: string;
 }
 
@@ -293,6 +308,7 @@ export interface FirmDocument {
 }
 
 export type InvoiceStatus = 'Draft' | 'Issued' | 'Paid' | 'Cancelled';
+export type InvoiceGstHoldStatus = 'None' | 'Held' | 'Released';
 
 export interface InvoiceItem {
   description: string;
@@ -345,6 +361,11 @@ export interface Invoice {
   jurisdictionNote: string;
   certificationNote: string;
   status: InvoiceStatus;
+  gstHoldStatus?: InvoiceGstHoldStatus;
+  gstHoldAmount?: number;
+  gstReleasedDate?: string;
+  gstReleasedBankAccountId?: string;
+  gstReleasedBankName?: string;
 }
 
 export interface ProjectBillItem {

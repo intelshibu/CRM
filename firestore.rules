@@ -257,10 +257,15 @@ service cloud.firestore {
     function isValidBalancePaymentEntry(entry) {
       return entry is map
         && entry.keys().hasAll(['amount', 'paymentDate', 'voucherNo'])
-        && entry.keys().hasOnly(['amount', 'paymentDate', 'voucherNo'])
+        && entry.keys().hasOnly([
+          'amount', 'paymentDate', 'voucherNo', 'paymentMode', 'bankAccountId', 'bankAccountName'
+        ])
         && isPosNumber(entry.amount)
         && isValidDateString(entry.paymentDate)
-        && entry.voucherNo is string && entry.voucherNo.size() <= 64;
+        && entry.voucherNo is string && entry.voucherNo.size() <= 64
+        && (!('paymentMode' in entry) || entry.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'])
+        && (!('bankAccountId' in entry) || isValidOptionalId(entry.bankAccountId))
+        && (!('bankAccountName' in entry) || (entry.bankAccountName is string && entry.bankAccountName.size() <= 160));
     }
 
     function isValidLabourPayment(data) {
@@ -275,7 +280,8 @@ service cloud.firestore {
           'ownerId', 'workOrderId', 'workOrderNo', 'workerName', 'trade',
           'paymentDate', 'daysWorked', 'dailyRate', 'deductions', 'totalAmount',
           'initialPaid', 'balancePaidAmount', 'balancePaymentDate', 'balanceVoucherNo',
-          'balancePayments', 'netPaid', 'balanceAmount', 'paymentMode', 'voucherNo',
+          'balancePayments', 'netPaid', 'balanceAmount', 'paymentMode',
+          'bankAccountId', 'bankAccountName', 'voucherNo',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -300,6 +306,8 @@ service cloud.firestore {
         && data.netPaid <= data.totalAmount
         && isNonNegNumber(data.balanceAmount)
         && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
+        && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
+        && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
         && data.voucherNo is string && data.voucherNo.size() <= 64;
     }
 
@@ -331,7 +339,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'vendorId', 'vendorName', 'workOrderNo', 'txType',
           'txDate', 'amount', 'baseAmount', 'gstAmount', 'referenceNo',
-          'paymentMode', 'description', 'createdAt', 'updatedAt'
+          'paymentMode', 'bankAccountId', 'bankAccountName', 'description', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -345,6 +353,8 @@ service cloud.firestore {
         && (!('gstAmount' in data) || isNonNegNumber(data.gstAmount))
         && data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 64
         && data.paymentMode is string && data.paymentMode.size() >= 1 && data.paymentMode.size() <= 32
+        && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
+        && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
         && data.description is string && data.description.size() <= 300;
     }
 
@@ -389,8 +399,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'workOrderId', 'workOrderNo', 'expenseDate', 'category',
-          'title', 'paidTo', 'amount', 'paymentMode', 'status', 'voucherNo', 'remarks',
-          'createdAt', 'updatedAt'
+          'title', 'paidTo', 'amount', 'paymentMode', 'bankAccountId', 'bankAccountName',
+          'status', 'voucherNo', 'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -402,6 +412,8 @@ service cloud.firestore {
         && data.paidTo is string && data.paidTo.size() <= 120
         && isPosNumber(data.amount)
         && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque', 'None']
+        && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
+        && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
         && data.status in ['Paid', 'Unpaid']
         && data.voucherNo is string && data.voucherNo.size() <= 64
         && data.remarks is string && data.remarks.size() <= 300;
@@ -414,7 +426,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'workOrderId', 'workOrderNo', 'paymentDate', 'amount',
-          'paymentMode', 'challanNo', 'remarks', 'createdAt', 'updatedAt'
+          'paymentMode', 'bankAccountId', 'bankAccountName', 'challanNo', 'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -423,6 +435,8 @@ service cloud.firestore {
         && isValidDateString(data.paymentDate)
         && isPosNumber(data.amount)
         && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
+        && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
+        && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
         && data.challanNo is string && data.challanNo.size() >= 1 && data.challanNo.size() <= 64
         && data.remarks is string && data.remarks.size() <= 300;
     }
@@ -430,10 +444,12 @@ service cloud.firestore {
     function isValidLoanRepaymentEntry(entry) {
       return entry is map
         && entry.keys().hasAll(['amount', 'paidDate', 'paymentMode'])
-        && entry.keys().hasOnly(['amount', 'paidDate', 'paymentMode'])
+        && entry.keys().hasOnly(['amount', 'paidDate', 'paymentMode', 'bankAccountId', 'bankAccountName'])
         && isPosNumber(entry.amount)
         && isValidDateString(entry.paidDate)
-        && entry.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'];
+        && entry.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
+        && (!('bankAccountId' in entry) || isValidOptionalId(entry.bankAccountId))
+        && (!('bankAccountName' in entry) || (entry.bankAccountName is string && entry.bankAccountName.size() <= 160));
     }
 
     function isValidLoan(data) {
@@ -499,7 +515,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'loanId', 'borrowerName', 'workOrderId', 'workOrderNo',
           'clientName', 'expenseDate', 'expenseType', 'amount', 'paymentMode',
-          'remarks', 'createdAt', 'updatedAt'
+          'bankAccountId', 'bankAccountName', 'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -515,6 +531,8 @@ service cloud.firestore {
         ]
         && isPosNumber(data.amount)
         && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
+        && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
+        && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
         && data.remarks is string && data.remarks.size() <= 300;
     }
 
@@ -607,6 +625,8 @@ service cloud.firestore {
           'totalInvoiceValue', 'roundedOffTotal', 'amountInWords',
           'bankName', 'bankAccountNo', 'bankIfsc',
           'jurisdictionNote', 'certificationNote', 'status',
+          'gstHoldStatus', 'gstHoldAmount', 'gstReleasedDate',
+          'gstReleasedBankAccountId', 'gstReleasedBankName',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -649,7 +669,12 @@ service cloud.firestore {
         && data.bankIfsc is string && data.bankIfsc.size() <= 20
         && data.jurisdictionNote is string && data.jurisdictionNote.size() <= 200
         && data.certificationNote is string && data.certificationNote.size() <= 240
-        && isValidInvoiceStatus(data.status);
+        && isValidInvoiceStatus(data.status)
+        && (!('gstHoldStatus' in data) || data.gstHoldStatus in ['None', 'Held', 'Released'])
+        && (!('gstHoldAmount' in data) || isNonNegNumber(data.gstHoldAmount))
+        && (!('gstReleasedDate' in data) || isValidOptionalDateString(data.gstReleasedDate))
+        && (!('gstReleasedBankAccountId' in data) || isValidOptionalId(data.gstReleasedBankAccountId))
+        && (!('gstReleasedBankName' in data) || (data.gstReleasedBankName is string && data.gstReleasedBankName.size() <= 160));
     }
 
     function isValidInvoiceStatus(status) {
@@ -921,7 +946,8 @@ service cloud.firestore {
           'workerName', 'trade', 'paymentDate', 'daysWorked', 'dailyRate',
           'deductions', 'totalAmount', 'initialPaid', 'balancePaidAmount',
           'balancePaymentDate', 'balanceVoucherNo', 'balancePayments',
-          'netPaid', 'balanceAmount', 'paymentMode', 'voucherNo', 'updatedAt'
+          'netPaid', 'balanceAmount', 'paymentMode', 'bankAccountId', 'bankAccountName',
+          'voucherNo', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(paymentId) && canWriteWorkspace(existing().ownerId);
     }
@@ -958,7 +984,7 @@ service cloud.firestore {
         && incoming().vendorId == existing().vendorId
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'workOrderNo', 'txType', 'txDate', 'amount', 'baseAmount', 'gstAmount',
-          'referenceNo', 'paymentMode', 'description', 'updatedAt'
+          'referenceNo', 'paymentMode', 'bankAccountId', 'bankAccountName', 'description', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(txId) && canWriteWorkspace(existing().ownerId);
     }
@@ -1008,7 +1034,8 @@ service cloud.firestore {
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'workOrderId', 'workOrderNo', 'expenseDate', 'category', 'title',
-          'paidTo', 'amount', 'paymentMode', 'status', 'voucherNo', 'remarks', 'updatedAt'
+          'paidTo', 'amount', 'paymentMode', 'bankAccountId', 'bankAccountName',
+          'status', 'voucherNo', 'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(expenseId) && canWriteWorkspace(existing().ownerId);
     }
@@ -1028,7 +1055,7 @@ service cloud.firestore {
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'workOrderId', 'workOrderNo', 'paymentDate', 'amount',
-          'paymentMode', 'challanNo', 'remarks', 'updatedAt'
+          'paymentMode', 'bankAccountId', 'bankAccountName', 'challanNo', 'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(paymentId) && canWriteWorkspace(existing().ownerId);
     }
@@ -1074,7 +1101,8 @@ service cloud.firestore {
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'loanId', 'borrowerName', 'workOrderId', 'workOrderNo', 'clientName',
-          'expenseDate', 'expenseType', 'amount', 'paymentMode', 'remarks', 'updatedAt'
+          'expenseDate', 'expenseType', 'amount', 'paymentMode', 'bankAccountId', 'bankAccountName',
+          'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(expenseId) && canWriteWorkspace(existing().ownerId);
     }
@@ -1167,6 +1195,8 @@ service cloud.firestore {
           'totalInvoiceValue', 'roundedOffTotal', 'amountInWords',
           'bankName', 'bankAccountNo', 'bankIfsc',
           'jurisdictionNote', 'certificationNote', 'status',
+          'gstHoldStatus', 'gstHoldAmount', 'gstReleasedDate',
+          'gstReleasedBankAccountId', 'gstReleasedBankName',
           'updatedAt'
         ])
         && isValidInvoiceStatus(data.status)
@@ -1176,11 +1206,35 @@ service cloud.firestore {
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 25
         && isNonNegNumber(data.totalInvoiceValue)
         && isNonNegNumber(data.roundedOffTotal)
+        && (!('gstHoldStatus' in data) || data.gstHoldStatus in ['None', 'Held', 'Released'])
+        && (!('gstHoldAmount' in data) || isNonNegNumber(data.gstHoldAmount))
+        && (!('gstReleasedDate' in data) || isValidOptionalDateString(data.gstReleasedDate))
+        && (!('gstReleasedBankAccountId' in data) || isValidOptionalId(data.gstReleasedBankAccountId))
+        && (!('gstReleasedBankName' in data) || (data.gstReleasedBankName is string && data.gstReleasedBankName.size() <= 160))
         && (
           data.workOrderId == ''
           || !changed.hasAny(['workOrderId'])
           || ownsWorkOrder(data.workOrderId)
         );
+    }
+
+    function isValidInvoiceGstReleaseUpdate(data, ex) {
+      let changed = data.diff(ex).affectedKeys();
+      return data.ownerId == ex.ownerId
+        && !changed.hasAny(['ownerId', 'createdAt'])
+        && data.updatedAt == request.time
+        && ex.status == 'Paid'
+        && data.status == 'Paid'
+        && (!('gstHoldStatus' in ex) || ex.gstHoldStatus != 'Released')
+        && changed.hasOnly([
+          'gstHoldStatus', 'gstHoldAmount', 'gstReleasedDate',
+          'gstReleasedBankAccountId', 'gstReleasedBankName', 'updatedAt'
+        ])
+        && data.gstHoldStatus == 'Released'
+        && isNonNegNumber(data.gstHoldAmount)
+        && isValidDateString(data.gstReleasedDate)
+        && isValidOptionalId(data.gstReleasedBankAccountId)
+        && data.gstReleasedBankName is string && data.gstReleasedBankName.size() <= 160;
     }
 
     match /invoices/{invoiceId} {
@@ -1192,8 +1246,10 @@ service cloud.firestore {
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
       allow update: if isVerifiedUser() && isValidId(invoiceId)
         && canWriteWorkspace(existing().ownerId)
-        && !(existing().status in ['Paid', 'Cancelled'])
-        && isValidInvoiceUpdate(incoming(), existing());
+        && (
+          (!(existing().status in ['Paid', 'Cancelled']) && isValidInvoiceUpdate(incoming(), existing()))
+          || isValidInvoiceGstReleaseUpdate(incoming(), existing())
+        );
       allow delete: if isVerifiedUser() && isValidId(invoiceId) && canWriteWorkspace(existing().ownerId);
     }
 

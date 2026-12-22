@@ -55,6 +55,7 @@ import {
   downloadDocumentFromMaria,
   recordEarnestWithdrawalMaria,
   recordLoanPaymentMaria,
+  releaseInvoiceGstMaria,
   seedSampleOperationsDataMaria,
   syncLocalDocumentToMaria,
   updateBankAccountMaria,
@@ -84,6 +85,7 @@ import {
   DEFAULT_BILL_PROFILE,
   calculateSecurityAmount,
   clampString,
+  computeApdclBillCalculation,
   computeInvoiceLineItem,
   computeInvoiceTotals,
   computeProjectBillLineItem,
@@ -116,6 +118,7 @@ import type {
   GstPayment,
   InventoryItem,
   Invoice,
+  InvoiceGstHoldStatus,
   InvoiceItem,
   InvoiceStatus,
   LabourPayment,
@@ -418,10 +421,20 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       const balancePayments: BalancePaymentEntry[] = rawList
         ? rawList.map((item) => {
             const obj = (item ?? {}) as Record<string, unknown>;
+            const modeVal = obj.paymentMode;
+            const paymentMode =
+              modeVal && BLUEPRINT_LIMITS.LabourPayment.paymentModes.includes(modeVal as PaymentMode)
+                ? (modeVal as PaymentMode)
+                : undefined;
+            const bankAccountId = obj.bankAccountId ? String(obj.bankAccountId) : '';
+            const bankAccountName = obj.bankAccountName ? String(obj.bankAccountName) : '';
             return {
               amount: Number(obj.amount ?? 0),
               paymentDate: String(obj.paymentDate ?? ''),
               voucherNo: String(obj.voucherNo ?? ''),
+              ...(paymentMode ? { paymentMode } : {}),
+              ...(bankAccountId ? { bankAccountId } : {}),
+              ...(bankAccountName ? { bankAccountName } : {}),
             };
           })
         : legacyBalAmt > 0 || legacyBalDate || legacyBalVch
@@ -457,6 +470,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         netPaid,
         balanceAmount,
         paymentMode: (d.paymentMode as PaymentMode) ?? 'Bank Transfer',
+        bankAccountId: String(d.bankAccountId ?? ''),
+        bankAccountName: String(d.bankAccountName ?? ''),
         voucherNo: String(d.voucherNo ?? ''),
       };
     });
@@ -494,6 +509,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         gstAmount: breakdown.gstAmount,
         referenceNo: String(d.referenceNo ?? ''),
         paymentMode: String(d.paymentMode ?? 'Credit'),
+        bankAccountId: String(d.bankAccountId ?? ''),
+        bankAccountName: String(d.bankAccountName ?? ''),
         description: String(d.description ?? ''),
       };
     });
@@ -509,6 +526,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       paidTo: String(d.paidTo ?? ''),
       amount: Number(d.amount ?? 0),
       paymentMode: coerceProjectExpensePaymentMode(d.paymentMode),
+      bankAccountId: String(d.bankAccountId ?? ''),
+      bankAccountName: String(d.bankAccountName ?? ''),
       status: (d.status === 'Unpaid' ? 'Unpaid' : 'Paid') as ProjectExpenseStatus,
       voucherNo: String(d.voucherNo ?? ''),
       remarks: String(d.remarks ?? ''),
@@ -522,6 +541,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       paymentDate: String(d.paymentDate ?? ''),
       amount: Number(d.amount ?? 0),
       paymentMode: (d.paymentMode as PaymentMode) ?? 'Bank Transfer',
+      bankAccountId: String(d.bankAccountId ?? ''),
+      bankAccountName: String(d.bankAccountName ?? ''),
       challanNo: String(d.challanNo ?? ''),
       remarks: String(d.remarks ?? ''),
     }));
@@ -535,10 +556,14 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       const repayments: LoanRepaymentEntry[] = rawList
         ? rawList.map((item) => {
             const obj = (item ?? {}) as Record<string, unknown>;
+            const bankAccountId = obj.bankAccountId ? String(obj.bankAccountId) : '';
+            const bankAccountName = obj.bankAccountName ? String(obj.bankAccountName) : '';
             return {
               amount: Number(obj.amount ?? 0),
               paidDate: String(obj.paidDate ?? ''),
               paymentMode: coerceLoanPaymentMode(obj.paymentMode),
+              ...(bankAccountId ? { bankAccountId } : {}),
+              ...(bankAccountName ? { bankAccountName } : {}),
             };
           })
         : legacyPaidAmount > 0 && legacyPaidDate
@@ -588,6 +613,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         : 'Misc Exp',
       amount: Number(d.amount ?? 0),
       paymentMode: coerceLoanPaymentMode(d.paymentMode),
+      bankAccountId: String(d.bankAccountId ?? ''),
+      bankAccountName: String(d.bankAccountName ?? ''),
       remarks: String(d.remarks ?? ''),
     }));
 
@@ -687,6 +714,18 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         jurisdictionNote: String(d.jurisdictionNote ?? ''),
         certificationNote: String(d.certificationNote ?? ''),
         status: (d.status as InvoiceStatus) ?? 'Draft',
+        gstHoldStatus: (
+          d.gstHoldStatus === 'Held' || d.gstHoldStatus === 'Released'
+            ? d.gstHoldStatus
+            : 'None'
+        ) as InvoiceGstHoldStatus,
+        gstHoldAmount:
+          typeof d.gstHoldAmount === 'number' && Number.isFinite(d.gstHoldAmount)
+            ? Number(d.gstHoldAmount)
+            : 0,
+        gstReleasedDate: String(d.gstReleasedDate ?? ''),
+        gstReleasedBankAccountId: String(d.gstReleasedBankAccountId ?? ''),
+        gstReleasedBankName: String(d.gstReleasedBankName ?? ''),
       };
     });
 
@@ -1388,6 +1427,17 @@ function sanitizeBalancePayments(
     if (!isValidDateStr(entry.paymentDate)) {
       throw new Error('Each balance payment must have a valid YYYY-MM-DD date.');
     }
+    const paymentMode =
+      entry.paymentMode && BLUEPRINT_LIMITS.LabourPayment.paymentModes.includes(entry.paymentMode)
+        ? entry.paymentMode
+        : undefined;
+    const bankAccountId = clampString(
+      String(entry.bankAccountId ?? ''),
+      BLUEPRINT_LIMITS.id.maxLength,
+    );
+    const bankAccountName = bankAccountId
+      ? clampString(String(entry.bankAccountName ?? ''), 160)
+      : '';
     balancePayments.push({
       amount,
       paymentDate: entry.paymentDate,
@@ -1395,6 +1445,9 @@ function sanitizeBalancePayments(
         entry.voucherNo,
         BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength,
       ),
+      ...(paymentMode ? { paymentMode } : {}),
+      ...(bankAccountId ? { bankAccountId } : {}),
+      ...(bankAccountName ? { bankAccountName } : {}),
     });
   }
   const balancePaidAmount = Math.round(
@@ -1448,6 +1501,10 @@ export async function createLabourPayment(
   }
   const netPaid = Math.round((initialPaid + balancePaidAmount) * 100) / 100;
   const balanceAmount = Math.max(0, Math.round((totalAmount - netPaid) * 100) / 100);
+  const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
   try {
     await setDoc(doc(db, 'labourPayments', id), {
       ownerId: uid,
@@ -1468,6 +1525,8 @@ export async function createLabourPayment(
       netPaid,
       balanceAmount,
       paymentMode: input.paymentMode,
+      bankAccountId,
+      bankAccountName,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1505,6 +1564,10 @@ export async function updateLabourPayment(
   }
   const netPaid = Math.round((initialPaid + balancePaidAmount) * 100) / 100;
   const balanceAmount = Math.max(0, Math.round((totalAmount - netPaid) * 100) / 100);
+  const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
   try {
     await updateDoc(doc(db, 'labourPayments', id), {
       workerName: clampString(input.workerName, BLUEPRINT_LIMITS.LabourPayment.workerName.maxLength),
@@ -1522,6 +1585,8 @@ export async function updateLabourPayment(
       netPaid,
       balanceAmount,
       paymentMode: input.paymentMode,
+      bankAccountId,
+      bankAccountName,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
       updatedAt: serverTimestamp(),
     });
@@ -1633,6 +1698,12 @@ export async function createVendorTransaction(
   const amount = Math.max(0.01, toNonNegNumber(isPurchase ? purchaseGst!.totalAmount : input.amount));
   const baseAmount = isPurchase ? purchaseGst!.baseAmount : 0;
   const gstAmount = isPurchase ? purchaseGst!.gstAmount : 0;
+  const bankAccountId = isPurchase
+    ? ''
+    : clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
   try {
     await setDoc(doc(db, 'vendorTransactions', id), {
       ownerId: uid,
@@ -1646,6 +1717,8 @@ export async function createVendorTransaction(
       gstAmount,
       referenceNo: clampString(input.referenceNo, BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
       paymentMode: clampString(input.paymentMode, BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
+      bankAccountId,
+      bankAccountName,
       description: clampString(input.description, BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1669,6 +1742,8 @@ export async function updateVendorTransaction(
     | 'gstAmount'
     | 'referenceNo'
     | 'paymentMode'
+    | 'bankAccountId'
+    | 'bankAccountName'
     | 'description'
   >,
 ): Promise<void> {
@@ -1684,6 +1759,12 @@ export async function updateVendorTransaction(
   const amount = Math.max(0.01, toNonNegNumber(isPurchase ? purchaseGst!.totalAmount : input.amount));
   const baseAmount = isPurchase ? purchaseGst!.baseAmount : 0;
   const gstAmount = isPurchase ? purchaseGst!.gstAmount : 0;
+  const bankAccountId = isPurchase
+    ? ''
+    : clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
   try {
     await updateDoc(doc(db, 'vendorTransactions', id), {
       workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.VendorTransaction.workOrderNo.maxLength),
@@ -1694,6 +1775,8 @@ export async function updateVendorTransaction(
       gstAmount,
       referenceNo: clampString(input.referenceNo, BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
       paymentMode: clampString(input.paymentMode, BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
+      bankAccountId,
+      bankAccountName,
       description: clampString(input.description, BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
       updatedAt: serverTimestamp(),
     });
@@ -1737,6 +1820,14 @@ export async function createProjectExpense(
     throw new Error('Expense status must be Paid or Unpaid.');
   }
   const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const paymentMode = coerceProjectExpensePaymentMode(input.paymentMode);
+  const bankAccountId =
+    paymentMode === 'None'
+      ? ''
+      : clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
   try {
     await setDoc(doc(db, 'projectExpenses', id), {
       ownerId: uid,
@@ -1747,7 +1838,9 @@ export async function createProjectExpense(
       title: clampString(input.title, BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
       paidTo: clampString(input.paidTo, BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
       amount,
-      paymentMode: coerceProjectExpensePaymentMode(input.paymentMode),
+      paymentMode,
+      bankAccountId,
+      bankAccountName,
       status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -1777,6 +1870,14 @@ export async function updateProjectExpense(
     throw new Error('Expense status must be Paid or Unpaid.');
   }
   const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const paymentMode = coerceProjectExpensePaymentMode(input.paymentMode);
+  const bankAccountId =
+    paymentMode === 'None'
+      ? ''
+      : clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
   try {
     await updateDoc(doc(db, 'projectExpenses', id), {
       workOrderId: input.workOrderId,
@@ -1786,7 +1887,9 @@ export async function updateProjectExpense(
       title: clampString(input.title, BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
       paidTo: clampString(input.paidTo, BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
       amount,
-      paymentMode: coerceProjectExpensePaymentMode(input.paymentMode),
+      paymentMode,
+      bankAccountId,
+      bankAccountName,
       status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -1829,6 +1932,10 @@ export async function createGstPayment(
     throw new Error('Payment Date must use YYYY-MM-DD format.');
   }
   const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
   try {
     await setDoc(doc(db, 'gstPayments', id), {
       ownerId: uid,
@@ -1837,6 +1944,8 @@ export async function createGstPayment(
       paymentDate: input.paymentDate,
       amount,
       paymentMode: input.paymentMode,
+      bankAccountId,
+      bankAccountName,
       challanNo: clampString(input.challanNo, BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
       createdAt: serverTimestamp(),
@@ -1862,6 +1971,10 @@ export async function updateGstPayment(
     throw new Error('Payment Date must use YYYY-MM-DD format.');
   }
   const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
   try {
     await updateDoc(doc(db, 'gstPayments', id), {
       workOrderId: input.workOrderId,
@@ -1869,6 +1982,8 @@ export async function updateGstPayment(
       paymentDate: input.paymentDate,
       amount,
       paymentMode: input.paymentMode,
+      bankAccountId,
+      bankAccountName,
       challanNo: clampString(input.challanNo, BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
       updatedAt: serverTimestamp(),
@@ -1926,10 +2041,19 @@ function sanitizeLoanRepayments(
     if (!isValidDateStr(entry.paidDate)) {
       throw new Error('Each Date Loan Amount Paid must be a valid YYYY-MM-DD date.');
     }
+    const bankAccountId = clampString(
+      String(entry.bankAccountId ?? ''),
+      BLUEPRINT_LIMITS.id.maxLength,
+    );
+    const bankAccountName = bankAccountId
+      ? clampString(String(entry.bankAccountName ?? ''), 160)
+      : '';
     repayments.push({
       amount,
       paidDate: entry.paidDate,
       paymentMode: coerceLoanPaymentMode(entry.paymentMode),
+      ...(bankAccountId ? { bankAccountId } : {}),
+      ...(bankAccountName ? { bankAccountName } : {}),
     });
   }
   const paidSum = Math.round(repayments.reduce((s, r) => s + r.amount, 0) * 100) / 100;
@@ -2101,6 +2225,10 @@ export async function createLoanExpense(
   ).includes(input.expenseType)
     ? input.expenseType
     : 'Misc Exp';
+  const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
   try {
     await setDoc(doc(db, 'loanExpenses', id), {
       ownerId: uid,
@@ -2113,6 +2241,8 @@ export async function createLoanExpense(
       expenseType,
       amount,
       paymentMode: coerceLoanPaymentMode(input.paymentMode),
+      bankAccountId,
+      bankAccountName,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.LoanExpense.remarks.maxLength),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -2142,6 +2272,10 @@ export async function updateLoanExpense(
   ).includes(input.expenseType)
     ? input.expenseType
     : 'Misc Exp';
+  const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
   try {
     await updateDoc(doc(db, 'loanExpenses', id), {
       loanId: input.loanId,
@@ -2153,6 +2287,8 @@ export async function updateLoanExpense(
       expenseType,
       amount,
       paymentMode: coerceLoanPaymentMode(input.paymentMode),
+      bankAccountId,
+      bankAccountName,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.LoanExpense.remarks.maxLength),
       updatedAt: serverTimestamp(),
     });
@@ -2713,6 +2849,13 @@ function buildSanitizedInvoiceFields(input: InvoiceInput) {
     ? clampString(input.workOrderNo, BLUEPRINT_LIMITS.Invoice.workOrderNo.maxLength)
     : '';
 
+  const calc = computeApdclBillCalculation({
+    totalTaxableAmount: totals.totalTaxableAmount,
+    totalCgstAmount: totals.totalCgstAmount,
+    totalSgstAmount: totals.totalSgstAmount,
+    totalAmount: totals.roundedOffTotal,
+  });
+
   return {
     workOrderId,
     workOrderNo,
@@ -2751,6 +2894,13 @@ function buildSanitizedInvoiceFields(input: InvoiceInput) {
     jurisdictionNote: clampString(input.jurisdictionNote, BLUEPRINT_LIMITS.Invoice.jurisdictionNote.maxLength),
     certificationNote: clampString(input.certificationNote, BLUEPRINT_LIMITS.Invoice.certificationNote.maxLength),
     status: input.status,
+    gstHoldStatus: (
+      input.status === 'Paid' && calc.gstOnHoldAmount > 0 ? 'Held' : 'None'
+    ) as InvoiceGstHoldStatus,
+    gstHoldAmount: input.status === 'Paid' ? calc.gstOnHoldAmount : 0,
+    gstReleasedDate: '',
+    gstReleasedBankAccountId: '',
+    gstReleasedBankName: '',
   };
 }
 
@@ -2817,6 +2967,11 @@ const ALLOWED_INVOICE_DOC_KEYS = new Set<string>([
   'jurisdictionNote',
   'certificationNote',
   'status',
+  'gstHoldStatus',
+  'gstHoldAmount',
+  'gstReleasedDate',
+  'gstReleasedBankAccountId',
+  'gstReleasedBankName',
   'createdAt',
   'updatedAt',
 ]);
@@ -3094,18 +3249,23 @@ export async function updateInvoice(id: string, input: InvoiceInput): Promise<vo
   }
 }
 
-export async function updateInvoiceStatus(id: string, status: InvoiceStatus): Promise<void> {
+export async function updateInvoiceStatus(
+  id: string,
+  status: InvoiceStatus,
+  gstHold?: { gstHoldStatus: InvoiceGstHoldStatus; gstHoldAmount: number },
+): Promise<void> {
   assertAdminAccess();
   if (IS_MARIADB_MODE) {
-    return updateInvoiceStatusMaria(id, status);
+    return updateInvoiceStatusMaria(id, status, gstHold);
   }
   const path = `invoices/${id}`;
 
   let cleanup: Record<string, unknown> = {};
   let needsCreatedAt = false;
   let existingStatus: string | undefined;
+  let existingData: Record<string, unknown> = {};
   try {
-    ({ cleanup, needsCreatedAt, existingStatus } = await buildLegacyInvoiceCleanup(id));
+    ({ cleanup, needsCreatedAt, existingStatus, existingData } = await buildLegacyInvoiceCleanup(id));
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -3113,11 +3273,95 @@ export async function updateInvoiceStatus(id: string, status: InvoiceStatus): Pr
     throw new Error(`Invoice is ${existingStatus} and cannot be updated.`);
   }
 
+  const calc = computeApdclBillCalculation({
+    totalTaxableAmount: Number(existingData.totalTaxableAmount ?? 0),
+    totalCgstAmount: Number(existingData.totalCgstAmount ?? 0),
+    totalSgstAmount: Number(existingData.totalSgstAmount ?? 0),
+    totalAmount: Number(existingData.roundedOffTotal ?? existingData.totalInvoiceValue ?? 0),
+  });
+  const gstHoldStatus: InvoiceGstHoldStatus =
+    status === 'Paid'
+      ? gstHold?.gstHoldStatus ?? (calc.gstOnHoldAmount > 0 ? 'Held' : 'None')
+      : 'None';
+  const gstHoldAmount =
+    status === 'Paid' ? toNonNegNumber(gstHold?.gstHoldAmount ?? calc.gstOnHoldAmount) : 0;
+
   try {
     await updateDoc(doc(db, 'invoices', id), {
       status,
+      gstHoldStatus,
+      gstHoldAmount,
+      gstReleasedDate: '',
+      gstReleasedBankAccountId: '',
+      gstReleasedBankName: '',
       ...cleanup,
       ...(needsCreatedAt ? { createdAt: serverTimestamp() } : {}),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('invoices');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function releaseInvoiceGst(
+  id: string,
+  input: {
+    releasedDate: string;
+    bankAccountId: string;
+    bankAccountName: string;
+    gstHoldAmount?: number;
+  },
+): Promise<void> {
+  assertAdminAccess();
+  if (!isValidDateStr(input.releasedDate)) {
+    throw new Error('GST Release Date must use YYYY-MM-DD format.');
+  }
+  if (IS_MARIADB_MODE) {
+    return releaseInvoiceGstMaria(id, input);
+  }
+  const path = `invoices/${id}`;
+  let existingData: Record<string, unknown> = {};
+  try {
+    const snap = await getDoc(doc(db, 'invoices', id));
+    if (!snap.exists()) {
+      throw new Error('Invoice record could not be found.');
+    }
+    existingData = snap.data() as Record<string, unknown>;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (existingData.status !== 'Paid') {
+    throw new Error('GST can only be released after the invoice is marked Paid.');
+  }
+  if (existingData.gstHoldStatus === 'Released') {
+    throw new Error('Held GST has already been released for this invoice.');
+  }
+
+  const calc = computeApdclBillCalculation({
+    totalTaxableAmount: Number(existingData.totalTaxableAmount ?? 0),
+    totalCgstAmount: Number(existingData.totalCgstAmount ?? 0),
+    totalSgstAmount: Number(existingData.totalSgstAmount ?? 0),
+    totalAmount: Number(existingData.roundedOffTotal ?? existingData.totalInvoiceValue ?? 0),
+  });
+  const existingHoldAmt =
+    typeof existingData.gstHoldAmount === 'number' && Number.isFinite(existingData.gstHoldAmount)
+      ? toNonNegNumber(existingData.gstHoldAmount)
+      : calc.gstOnHoldAmount;
+  const gstHoldAmount =
+    typeof input.gstHoldAmount === 'number' && Number.isFinite(input.gstHoldAmount)
+      ? toNonNegNumber(input.gstHoldAmount)
+      : existingHoldAmt;
+  const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = clampString(String(input.bankAccountName ?? ''), 160);
+
+  try {
+    await updateDoc(doc(db, 'invoices', id), {
+      gstHoldStatus: 'Released',
+      gstHoldAmount,
+      gstReleasedDate: input.releasedDate,
+      gstReleasedBankAccountId: bankAccountId,
+      gstReleasedBankName: bankAccountName,
       updatedAt: serverTimestamp(),
     });
     notifyFirebaseRefresh('invoices');

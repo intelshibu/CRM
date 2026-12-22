@@ -4,8 +4,10 @@ import { exportGstReportExcel } from '../lib/excelExport';
 import {
   createGstPayment,
   deleteGstPayment,
+  updateBankAccount,
   updateGstPayment,
 } from '../lib/firestoreService';
+import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import {
   buildGstSummary,
@@ -16,6 +18,7 @@ import {
 import { exportGstReportPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
 import type {
+  BankAccount,
   CurrencyCode,
   GstPayment,
   Invoice,
@@ -33,6 +36,7 @@ interface GstViewProps {
   invoices: Invoice[];
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
+  bankAccounts: BankAccount[];
   readOnly?: boolean;
 }
 
@@ -47,6 +51,7 @@ export function GstView({
   invoices,
   vendorTransactions,
   gstPayments,
+  bankAccounts,
   readOnly = false,
 }: GstViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -54,6 +59,7 @@ export function GstView({
   const [invoiceScope, setInvoiceScope] = useState<GstInvoiceScope>('ACTIVE');
   const [search, setSearch] = useState('');
   const [detailTab, setDetailTab] = useState<DetailTab>('ALL');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Record / Edit GST Payment Modal
   const [payModalOpen, setPayModalOpen] = useState(false);
@@ -63,11 +69,17 @@ export function GstView({
     paymentDate: todayIsoDate(),
     amount: '',
     paymentMode: 'Bank Transfer' as PaymentMode,
+    bankAccountId: '',
     challanNo: '',
     remarks: '',
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const activeBankAccounts = useMemo(
+    () => bankAccounts.filter((b) => b.status === 'Active'),
+    [bankAccounts],
+  );
 
   const projectOptions = useMemo(() => {
     const keys = new Set<string>();
@@ -170,6 +182,7 @@ export function GstView({
       paymentDate: todayIsoDate(),
       amount: defaultAmount,
       paymentMode: 'Bank Transfer',
+      bankAccountId: activeBankAccounts[0]?.id ?? '',
       challanNo: `GST-${String(gstPayments.length + 1001)}`,
       remarks: '',
     });
@@ -184,6 +197,7 @@ export function GstView({
       paymentDate: p.paymentDate,
       amount: String(p.amount),
       paymentMode: p.paymentMode,
+      bankAccountId: p.bankAccountId || '',
       challanNo: p.challanNo,
       remarks: p.remarks,
     });
@@ -208,6 +222,11 @@ export function GstView({
       ? undefined
       : workOrders.find((w) => w.workOrderNo.trim() === payForm.projectKey);
 
+    const selectedBank = payForm.bankAccountId
+      ? bankAccounts.find((b) => b.id === payForm.bankAccountId)
+      : undefined;
+    const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
+
     setSaving(true);
     try {
       const payload = {
@@ -216,9 +235,19 @@ export function GstView({
         paymentDate: payForm.paymentDate,
         amount: amt,
         paymentMode: payForm.paymentMode,
+        bankAccountId: selectedBank ? selectedBank.id : '',
+        bankAccountName,
         challanNo: payForm.challanNo,
         remarks: payForm.remarks,
       };
+      await applyBankBalanceAdjustments(
+        bankAccounts,
+        [
+          { bankAccountId: editingPayment?.bankAccountId || '', delta: editingPayment?.amount || 0 },
+          { bankAccountId: payload.bankAccountId, delta: -amt },
+        ],
+        updateBankAccount,
+      );
       if (editingPayment) {
         await updateGstPayment(editingPayment.id, payload);
       } else {
@@ -232,8 +261,29 @@ export function GstView({
     }
   };
 
+  const handleDeletePayment = async (p: GstPayment) => {
+    setActionError(null);
+    try {
+      await deleteGstPayment(p.id);
+      if (p.amount > 0 && p.bankAccountId) {
+        await applyBankBalanceAdjustments(
+          bankAccounts,
+          [{ bankAccountId: p.bankAccountId, delta: p.amount }],
+          updateBankAccount,
+        );
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete GST payment.');
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {actionError && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+          {actionError}
+        </div>
+      )}
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
@@ -616,7 +666,10 @@ export function GstView({
                         {p.workOrderNo || 'Unallocated'}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
-                        {p.paymentMode}
+                        <div>{p.paymentMode}</div>
+                        {p.bankAccountName && (
+                          <div className="text-[11px] text-blue-700">{p.bankAccountName}</div>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600 max-w-xs truncate">
                         {p.remarks || '—'}
@@ -637,7 +690,7 @@ export function GstView({
                             </button>
                             <button
                               type="button"
-                              onClick={() => deleteGstPayment(p.id)}
+                              onClick={() => handleDeletePayment(p)}
                               className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
                               title="Delete GST payment"
                             >
@@ -939,7 +992,7 @@ export function GstView({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Payment Date *
@@ -966,6 +1019,9 @@ export function GstView({
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Payment Mode *
@@ -980,6 +1036,23 @@ export function GstView({
                 {PAYMENT_MODES.map((m) => (
                   <option key={m} value={m}>
                     {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Bank Account
+              </label>
+              <select
+                value={payForm.bankAccountId}
+                onChange={(e) => setPayForm({ ...payForm, bankAccountId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">None (No Bank Deduction)</option>
+                {activeBankAccounts.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
                   </option>
                 ))}
               </select>

@@ -3,14 +3,17 @@ import { FileDown, FileSpreadsheet, Pencil, Plus, Search, Trash2, X } from 'luci
 import {
   createLabourPayment,
   deleteLabourPayment,
+  updateBankAccount,
   updateLabourPayment,
 } from '../lib/firestoreService';
+import { applyBankBalanceAdjustments, buildBankAccountLabel, type BankBalanceDelta } from '../lib/bankBalance';
 import { exportLabourPaymentsExcel } from '../lib/excelExport';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportLabourPaymentsPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS, round2 } from '../lib/validation';
 import type {
   BalancePaymentEntry,
+  BankAccount,
   CurrencyCode,
   LabourPayment,
   PaymentMode,
@@ -24,6 +27,7 @@ interface LabourPaymentsViewProps {
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   labourPayments: LabourPayment[];
+  bankAccounts: BankAccount[];
   readOnly?: boolean;
 }
 
@@ -31,6 +35,8 @@ interface BalancePaymentDraft {
   amount: string;
   paymentDate: string;
   voucherNo: string;
+  paymentMode: PaymentMode;
+  bankAccountId: string;
 }
 
 export function LabourPaymentsView({
@@ -38,6 +44,7 @@ export function LabourPaymentsView({
   workspace,
   workOrders,
   labourPayments,
+  bankAccounts,
   readOnly = false,
 }: LabourPaymentsViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -45,6 +52,7 @@ export function LabourPaymentsView({
   const [woFilter, setWoFilter] = useState('ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<LabourPayment | null>(null);
@@ -57,6 +65,7 @@ export function LabourPaymentsView({
     initialPaid: '',
     balancePayments: [] as BalancePaymentDraft[],
     paymentMode: 'Bank Transfer' as PaymentMode,
+    bankAccountId: '',
     voucherNo: '',
   });
   const [saving, setSaving] = useState(false);
@@ -70,9 +79,34 @@ export function LabourPaymentsView({
     paymentDate: todayIsoDate(),
     amount: '',
     voucherNo: '',
+    paymentMode: 'Bank Transfer' as PaymentMode,
+    bankAccountId: '',
   });
   const [paySaving, setPaySaving] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+
+  const activeBankAccounts = useMemo(
+    () => bankAccounts.filter((b) => b.status === 'Active'),
+    [bankAccounts],
+  );
+
+  const collectLabourBankDeltas = (
+    initialPaid: number,
+    topBankId: string | undefined,
+    balancePayments: { amount: number; bankAccountId?: string }[],
+    sign: 1 | -1,
+  ): BankBalanceDelta[] => {
+    const deltas: BankBalanceDelta[] = [];
+    if (initialPaid > 0 && topBankId) {
+      deltas.push({ bankAccountId: topBankId, delta: sign * initialPaid });
+    }
+    for (const bp of balancePayments) {
+      if (bp.amount > 0 && bp.bankAccountId) {
+        deltas.push({ bankAccountId: bp.bankAccountId, delta: sign * bp.amount });
+      }
+    }
+    return deltas;
+  };
 
   const { totalBalancePaid, totalPaid, remainingBalance } = useMemo(() => {
     const tot = Number(form.totalAmount || 0);
@@ -135,6 +169,7 @@ export function LabourPaymentsView({
       initialPaid: '0',
       balancePayments: [],
       paymentMode: 'Bank Transfer',
+      bankAccountId: activeBankAccounts[0]?.id ?? '',
       voucherNo: `LAB-${String(labourPayments.length + 101)}`,
     });
     setError(null);
@@ -154,8 +189,11 @@ export function LabourPaymentsView({
         amount: String(bp.amount),
         paymentDate: bp.paymentDate,
         voucherNo: bp.voucherNo,
+        paymentMode: bp.paymentMode || p.paymentMode || 'Bank Transfer',
+        bankAccountId: bp.bankAccountId || '',
       })),
       paymentMode: p.paymentMode,
+      bankAccountId: p.bankAccountId || '',
       voucherNo: p.voucherNo,
     });
     setError(null);
@@ -181,6 +219,8 @@ export function LabourPaymentsView({
       paymentDate: todayIsoDate(),
       amount: due > 0 ? String(due) : '',
       voucherNo: `${baseVoucher}-P${nextIdx}`,
+      paymentMode: p.paymentMode || 'Bank Transfer',
+      bankAccountId: p.bankAccountId || activeBankAccounts[0]?.id || '',
     });
     setPayError(null);
     setPayModalOpen(true);
@@ -212,13 +252,22 @@ export function LabourPaymentsView({
       return;
     }
 
+    const selectedBank = payForm.bankAccountId
+      ? bankAccounts.find((b) => b.id === payForm.bankAccountId)
+      : undefined;
+    const paidAmt = Math.min(payDue, rawAmt);
+    const nextEntry: BalancePaymentEntry = {
+      amount: paidAmt,
+      paymentDate: payForm.paymentDate,
+      voucherNo: payForm.voucherNo.trim(),
+      paymentMode: payForm.paymentMode,
+      bankAccountId: selectedBank ? selectedBank.id : '',
+      bankAccountName: selectedBank ? buildBankAccountLabel(selectedBank) : '',
+    };
+
     const nextPayments: BalancePaymentEntry[] = [
       ...payTarget.balancePayments,
-      {
-        amount: Math.min(payDue, rawAmt),
-        paymentDate: payForm.paymentDate,
-        voucherNo: payForm.voucherNo.trim(),
-      },
+      nextEntry,
     ];
     const balancePaidSum = round2(nextPayments.reduce((s, bp) => s + bp.amount, 0));
     const balancePaymentDate = nextPayments[nextPayments.length - 1].paymentDate;
@@ -232,6 +281,13 @@ export function LabourPaymentsView({
 
     setPaySaving(true);
     try {
+      await applyBankBalanceAdjustments(
+        bankAccounts,
+        nextEntry.bankAccountId
+          ? [{ bankAccountId: nextEntry.bankAccountId, delta: -paidAmt }]
+          : [],
+        updateBankAccount,
+      );
       await updateLabourPayment(payTarget.id, {
         workerName: payTarget.workerName,
         trade: payTarget.trade,
@@ -248,6 +304,8 @@ export function LabourPaymentsView({
         netPaid: nextNetPaid,
         balanceAmount: nextBalanceAmount,
         paymentMode: payTarget.paymentMode,
+        bankAccountId: payTarget.bankAccountId ?? '',
+        bankAccountName: payTarget.bankAccountName ?? '',
         voucherNo: payTarget.voucherNo,
       });
       setPayModalOpen(false);
@@ -310,10 +368,16 @@ export function LabourPaymentsView({
         setError(`Part Payment #${i + 1}: Payment Date is required.`);
         return;
       }
+      const rowBank = row.bankAccountId
+        ? bankAccounts.find((b) => b.id === row.bankAccountId)
+        : undefined;
       parsedBalancePayments.push({
         amount: Math.round(amt * 100) / 100,
         paymentDate: row.paymentDate,
         voucherNo: row.voucherNo.trim(),
+        paymentMode: row.paymentMode,
+        bankAccountId: rowBank ? rowBank.id : '',
+        bankAccountName: rowBank ? buildBankAccountLabel(rowBank) : '',
       });
     }
 
@@ -335,8 +399,24 @@ export function LabourPaymentsView({
       .join(', ')
       .slice(0, BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength);
 
+    const topBank = form.bankAccountId
+      ? bankAccounts.find((b) => b.id === form.bankAccountId)
+      : undefined;
+    const topBankId = topBank ? topBank.id : '';
+    const topBankName = topBank ? buildBankAccountLabel(topBank) : '';
+
+    const oldDeltas = editing
+      ? collectLabourBankDeltas(editing.initialPaid, editing.bankAccountId, editing.balancePayments, 1)
+      : [];
+    const newDeltas = collectLabourBankDeltas(initialPaid, topBankId, parsedBalancePayments, -1);
+
     setSaving(true);
     try {
+      await applyBankBalanceAdjustments(
+        bankAccounts,
+        [...oldDeltas, ...newDeltas],
+        updateBankAccount,
+      );
       if (editing) {
         await updateLabourPayment(editing.id, {
           workerName: form.workerName,
@@ -354,6 +434,8 @@ export function LabourPaymentsView({
           netPaid: totalPaid,
           balanceAmount: remainingBalance,
           paymentMode: form.paymentMode,
+          bankAccountId: topBankId,
+          bankAccountName: topBankName,
           voucherNo: form.voucherNo,
         });
       } else if (wo) {
@@ -375,6 +457,8 @@ export function LabourPaymentsView({
           netPaid: totalPaid,
           balanceAmount: remainingBalance,
           paymentMode: form.paymentMode,
+          bankAccountId: topBankId,
+          bankAccountName: topBankName,
           voucherNo: form.voucherNo,
         });
       }
@@ -383,6 +467,19 @@ export function LabourPaymentsView({
       setError(err instanceof Error ? err.message : 'Failed to save labour payment.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteLabour = async (p: LabourPayment) => {
+    setActionError(null);
+    const refunds = collectLabourBankDeltas(p.initialPaid, p.bankAccountId, p.balancePayments, 1);
+    try {
+      await deleteLabourPayment(p.id);
+      if (refunds.length > 0) {
+        await applyBankBalanceAdjustments(bankAccounts, refunds, updateBankAccount);
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete labour payment.');
     }
   };
 
@@ -495,6 +592,12 @@ export function LabourPaymentsView({
         </div>
       </div>
 
+      {actionError && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+          {actionError}
+        </div>
+      )}
+
       {/* Table */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="overflow-x-auto">
@@ -527,6 +630,9 @@ export function LabourPaymentsView({
                       <div className="font-medium text-slate-900">{p.workerName}</div>
                       <div className="text-xs text-slate-500">
                         {p.trade} · {p.paymentMode}
+                        {p.bankAccountName ? (
+                          <span className="text-blue-700"> · {p.bankAccountName}</span>
+                        ) : null}
                       </div>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
@@ -545,6 +651,9 @@ export function LabourPaymentsView({
                               <div className="font-mono text-xs text-slate-500 tabular-nums">
                                 {bp.paymentDate || '—'}
                                 {bp.voucherNo ? ` · ${bp.voucherNo}` : ''}
+                                {bp.bankAccountName ? (
+                                  <span className="font-sans text-blue-700"> · {bp.bankAccountName}</span>
+                                ) : null}
                               </div>
                             </div>
                           ))}
@@ -593,7 +702,7 @@ export function LabourPaymentsView({
                           </button>
                           <button
                             type="button"
-                            onClick={() => deleteLabourPayment(p.id)}
+                            onClick={() => handleDeleteLabour(p)}
                             className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
                             title="Delete payment"
                           >
@@ -709,7 +818,7 @@ export function LabourPaymentsView({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Payment Mode</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Payment Mode *</label>
               <select
                 value={form.paymentMode}
                 onChange={(e) => setForm({ ...form, paymentMode: e.target.value as PaymentMode })}
@@ -723,15 +832,31 @@ export function LabourPaymentsView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Voucher No</label>
-              <input
-                type="text"
-                maxLength={BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength}
-                value={form.voucherNo}
-                onChange={(e) => setForm({ ...form, voucherNo: e.target.value })}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-              />
+              <label className="block text-xs font-medium text-slate-700 mb-1">Bank Account</label>
+              <select
+                value={form.bankAccountId}
+                onChange={(e) => setForm({ ...form, bankAccountId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">None (No Bank Deduction)</option>
+                {activeBankAccounts.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
+                  </option>
+                ))}
+              </select>
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Voucher No</label>
+            <input
+              type="text"
+              maxLength={BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength}
+              value={form.voucherNo}
+              onChange={(e) => setForm({ ...form, voucherNo: e.target.value })}
+              className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+            />
           </div>
 
           <div className="bg-slate-50 border border-slate-200 rounded-md p-3.5 space-y-3">
@@ -840,6 +965,47 @@ export function LabourPaymentsView({
                           placeholder="e.g. LAB-BAL-101"
                           className="w-full px-2.5 py-1.5 text-sm font-mono bg-white border border-slate-300 rounded-md"
                         />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Payment Mode
+                        </label>
+                        <select
+                          value={bp.paymentMode}
+                          onChange={(e) =>
+                            updateBalancePaymentRow(idx, {
+                              paymentMode: e.target.value as PaymentMode,
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-md bg-white"
+                        >
+                          {BLUEPRINT_LIMITS.LabourPayment.paymentModes.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Bank Account
+                        </label>
+                        <select
+                          value={bp.bankAccountId}
+                          onChange={(e) =>
+                            updateBalancePaymentRow(idx, { bankAccountId: e.target.value })
+                          }
+                          className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-md bg-white"
+                        >
+                          <option value="">None (No Bank Deduction)</option>
+                          {activeBankAccounts.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
                   </div>
@@ -1003,6 +1169,44 @@ export function LabourPaymentsView({
                   placeholder="e.g. LAB-P1"
                   className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Payment Mode *
+                </label>
+                <select
+                  value={payForm.paymentMode}
+                  onChange={(e) =>
+                    setPayForm({ ...payForm, paymentMode: e.target.value as PaymentMode })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                >
+                  {BLUEPRINT_LIMITS.LabourPayment.paymentModes.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Bank Account
+                </label>
+                <select
+                  value={payForm.bankAccountId}
+                  onChange={(e) => setPayForm({ ...payForm, bankAccountId: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                >
+                  <option value="">None (No Bank Deduction)</option>
+                  {activeBankAccounts.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 

@@ -508,6 +508,7 @@ function DashboardShell() {
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               labourPayments={ops.labourPayments}
+              bankAccounts={ops.bankAccounts}
               readOnly={!isAdmin}
             />
           )}
@@ -520,6 +521,7 @@ function DashboardShell() {
               vendorSummaries={vendorSummaries}
               vendorTransactions={ops.vendorTransactions}
               workOrders={ops.workOrders}
+              bankAccounts={ops.bankAccounts}
               readOnly={!isAdmin}
             />
           )}
@@ -532,6 +534,7 @@ function DashboardShell() {
               invoices={ops.invoices}
               vendorTransactions={ops.vendorTransactions}
               gstPayments={ops.gstPayments}
+              bankAccounts={ops.bankAccounts}
               readOnly={!isAdmin}
             />
           )}
@@ -542,6 +545,7 @@ function DashboardShell() {
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               projectExpenses={ops.projectExpenses}
+              bankAccounts={ops.bankAccounts}
               readOnly={!isAdmin}
             />
           )}
@@ -553,6 +557,7 @@ function DashboardShell() {
               workOrders={ops.workOrders}
               loans={ops.loans}
               loanExpenses={ops.loanExpenses}
+              bankAccounts={ops.bankAccounts}
               readOnly={!isAdmin}
             />
           )}

@@ -5,14 +5,17 @@ import {
   createVendorTransaction,
   deleteVendor,
   deleteVendorTransaction,
+  updateBankAccount,
   updateVendor,
   updateVendorTransaction,
 } from '../lib/firestoreService';
+import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
 import { exportVendorLedgerExcel } from '../lib/excelExport';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportVendorLedgerPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS, computeVendorPurchaseGst, round2 } from '../lib/validation';
 import type {
+  BankAccount,
   CurrencyCode,
   Vendor,
   VendorBalanceSummary,
@@ -30,6 +33,7 @@ interface VendorLedgerViewProps {
   vendorSummaries: VendorBalanceSummary[];
   vendorTransactions: VendorTransaction[];
   workOrders: WorkOrder[];
+  bankAccounts: BankAccount[];
   readOnly?: boolean;
 }
 
@@ -40,12 +44,14 @@ export function VendorLedgerView({
   vendorSummaries,
   vendorTransactions,
   workOrders,
+  bankAccounts,
   readOnly = false,
 }: VendorLedgerViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [selectedVendorId, setSelectedVendorId] = useState<string>('ALL');
   const [txTypeFilter, setTxTypeFilter] = useState<'ALL' | VendorTxType>('ALL');
   const [search, setSearch] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Vendor Modal
   const [vendorModalOpen, setVendorModalOpen] = useState(false);
@@ -72,9 +78,15 @@ export function VendorLedgerView({
     amount: '',
     referenceNo: '',
     paymentMode: 'Credit',
+    bankAccountId: '',
     workOrderNo: '',
     description: '',
   });
+
+  const activeBankAccounts = useMemo(
+    () => bankAccounts.filter((b) => b.status === 'Active'),
+    [bankAccounts],
+  );
 
   const filteredSummaries = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -254,6 +266,7 @@ export function VendorLedgerView({
           ? `INV-${String(vendorTransactions.length + 1001)}`
           : `PAY-${String(vendorTransactions.length + 1001)}`,
       paymentMode: txType === 'Purchase' ? 'Credit' : 'Bank Transfer',
+      bankAccountId: txType === 'Payment' ? (activeBankAccounts[0]?.id ?? '') : '',
       workOrderNo: workOrders[0]?.workOrderNo ?? '',
       description: '',
     });
@@ -274,6 +287,7 @@ export function VendorLedgerView({
       amount: String(tx.txType === 'Purchase' ? tx.baseAmount : tx.amount),
       referenceNo: tx.referenceNo,
       paymentMode: tx.paymentMode,
+      bankAccountId: tx.txType === 'Payment' ? (tx.bankAccountId || '') : '',
       workOrderNo: tx.workOrderNo,
       description: tx.description,
     });
@@ -321,8 +335,29 @@ export function VendorLedgerView({
       }
     }
 
+    const selectedBank =
+      !isPurchase && txForm.bankAccountId
+        ? bankAccounts.find((b) => b.id === txForm.bankAccountId)
+        : undefined;
+    const bankAccountId = selectedBank ? selectedBank.id : '';
+    const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
+
+    const oldPaid =
+      editingTx && editingTx.txType === 'Payment' && editingTx.bankAccountId
+        ? editingTx.amount
+        : 0;
+    const newPaid = !isPurchase && bankAccountId ? totalAmount : 0;
+
     setSaving(true);
     try {
+      await applyBankBalanceAdjustments(
+        bankAccounts,
+        [
+          { bankAccountId: editingTx?.bankAccountId || '', delta: oldPaid },
+          { bankAccountId, delta: -newPaid },
+        ],
+        updateBankAccount,
+      );
       if (editingTx) {
         await updateVendorTransaction(editingTx.id, {
           workOrderNo: txForm.workOrderNo,
@@ -333,6 +368,8 @@ export function VendorLedgerView({
           gstAmount,
           referenceNo: txForm.referenceNo,
           paymentMode: txForm.paymentMode,
+          bankAccountId,
+          bankAccountName,
           description: resolvedDescription,
         });
       } else if (vendor) {
@@ -347,6 +384,8 @@ export function VendorLedgerView({
           gstAmount,
           referenceNo: txForm.referenceNo,
           paymentMode: txForm.paymentMode,
+          bankAccountId,
+          bankAccountName,
           description: resolvedDescription,
         });
       }
@@ -355,6 +394,22 @@ export function VendorLedgerView({
       setError(err instanceof Error ? err.message : 'Failed to save transaction.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteTx = async (tx: VendorTransaction) => {
+    setActionError(null);
+    try {
+      await deleteVendorTransaction(tx.id);
+      if (tx.txType === 'Payment' && tx.amount > 0 && tx.bankAccountId) {
+        await applyBankBalanceAdjustments(
+          bankAccounts,
+          [{ bankAccountId: tx.bankAccountId, delta: tx.amount }],
+          updateBankAccount,
+        );
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete vendor entry.');
     }
   };
 
@@ -381,6 +436,11 @@ export function VendorLedgerView({
 
   return (
     <div className="space-y-6">
+      {actionError && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+          {actionError}
+        </div>
+      )}
       {/* Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
@@ -740,7 +800,12 @@ export function VendorLedgerView({
                     </td>
                     <td className="py-2.5 px-3 align-top max-w-[200px]">
                       <div className="text-slate-700 line-clamp-2">{tx.description || '—'}</div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">{tx.paymentMode}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {tx.paymentMode}
+                        {tx.bankAccountName ? (
+                          <span className="text-blue-700"> · {tx.bankAccountName}</span>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap align-top">
                       {tx.txType === 'Purchase' ? formatCurrency(tx.baseAmount, currency) : '—'}
@@ -767,7 +832,7 @@ export function VendorLedgerView({
                           </button>
                           <button
                             type="button"
-                            onClick={() => deleteVendorTransaction(tx.id)}
+                            onClick={() => handleDeleteTx(tx)}
                             className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
                             title="Delete entry"
                           >
@@ -975,6 +1040,7 @@ export function VendorLedgerView({
                       ...txForm,
                       txType: nextType,
                       paymentMode: 'Bank Transfer',
+                      bankAccountId: txForm.bankAccountId || (activeBankAccounts[0]?.id ?? ''),
                       amount: due > 0 ? String(due) : '',
                     });
                   } else {
@@ -982,6 +1048,7 @@ export function VendorLedgerView({
                       ...txForm,
                       txType: nextType,
                       paymentMode: 'Credit',
+                      bankAccountId: '',
                       amount: '',
                     });
                   }
@@ -1163,7 +1230,7 @@ export function VendorLedgerView({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
+            <div className={txForm.txType === 'Payment' ? 'sm:col-span-2' : ''}>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Client Name{txForm.txType === 'Payment' ? ' *' : ''}
               </label>
@@ -1218,6 +1285,25 @@ export function VendorLedgerView({
                 />
               )}
             </div>
+            {txForm.txType === 'Payment' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Bank Account
+                </label>
+                <select
+                  value={txForm.bankAccountId}
+                  onChange={(e) => setTxForm({ ...txForm, bankAccountId: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                >
+                  <option value="">None (No Bank Deduction)</option>
+                  {activeBankAccounts.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div>

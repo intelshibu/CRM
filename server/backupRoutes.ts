@@ -35,6 +35,7 @@ import type {
   GstPayment,
   InventoryItem,
   Invoice,
+  InvoiceGstHoldStatus,
   InvoiceItem,
   InvoiceStatus,
   LabourPayment,
@@ -181,6 +182,29 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
       INDEX idx_bank_accounts_owner (owner_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  const extraCols: [string, string, string][] = [
+    ['labour_payments', 'bank_account_id', "ALTER TABLE labour_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+    ['labour_payments', 'bank_account_name', "ALTER TABLE labour_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+    ['vendor_transactions', 'bank_account_id', "ALTER TABLE vendor_transactions ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+    ['vendor_transactions', 'bank_account_name', "ALTER TABLE vendor_transactions ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+    ['project_expenses', 'bank_account_id', "ALTER TABLE project_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+    ['project_expenses', 'bank_account_name', "ALTER TABLE project_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+    ['gst_payments', 'bank_account_id', "ALTER TABLE gst_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+    ['gst_payments', 'bank_account_name', "ALTER TABLE gst_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+    ['loan_expenses', 'bank_account_id', "ALTER TABLE loan_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+    ['loan_expenses', 'bank_account_name', "ALTER TABLE loan_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+    ['invoices', 'gst_hold_status', "ALTER TABLE invoices ADD COLUMN gst_hold_status VARCHAR(16) NOT NULL DEFAULT 'None' AFTER status"],
+    ['invoices', 'gst_hold_amount', 'ALTER TABLE invoices ADD COLUMN gst_hold_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER gst_hold_status'],
+    ['invoices', 'gst_released_date', "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount"],
+    ['invoices', 'gst_released_bank_account_id', "ALTER TABLE invoices ADD COLUMN gst_released_bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER gst_released_date"],
+    ['invoices', 'gst_released_bank_name', "ALTER TABLE invoices ADD COLUMN gst_released_bank_name VARCHAR(160) NOT NULL DEFAULT '' AFTER gst_released_bank_account_id"],
+  ];
+  for (const [tbl, col, ddl] of extraCols) {
+    const [rows] = await pool.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${tbl} LIKE ?`, [col]);
+    if (rows.length === 0) {
+      await pool.query(ddl);
+    }
+  }
 }
 
 async function assertNoForeignIdConflict(
@@ -352,6 +376,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           amount: Number(item.amount ?? 0),
           paymentDate: String(item.paymentDate ?? ''),
           voucherNo: String(item.voucherNo ?? ''),
+          ...(item.paymentMode ? { paymentMode: coercePaymentMode(item.paymentMode) } : {}),
+          ...(item.bankAccountId ? { bankAccountId: String(item.bankAccountId) } : {}),
+          ...(item.bankAccountName ? { bankAccountName: String(item.bankAccountName) } : {}),
         }));
         return {
           id: String(d.id),
@@ -373,6 +400,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           netPaid: Number(d.net_paid ?? 0),
           balanceAmount: Number(d.balance_amount ?? 0),
           paymentMode: coercePaymentMode(d.payment_mode),
+          bankAccountId: String(d.bank_account_id ?? ''),
+          bankAccountName: String(d.bank_account_name ?? ''),
           voucherNo: String(d.voucher_no ?? ''),
         };
       });
@@ -409,6 +438,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           gstAmount: breakdown.gstAmount,
           referenceNo: String(d.reference_no ?? ''),
           paymentMode: String(d.payment_mode ?? 'Credit'),
+          bankAccountId: String(d.bank_account_id ?? ''),
+          bankAccountName: String(d.bank_account_name ?? ''),
           description: String(d.description ?? ''),
         };
       });
@@ -424,6 +455,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         paidTo: String(d.paid_to ?? ''),
         amount: Number(d.amount ?? 0),
         paymentMode: coerceProjectExpensePaymentMode(d.payment_mode),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
         status: d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
         voucherNo: String(d.voucher_no ?? ''),
         remarks: String(d.remarks ?? ''),
@@ -437,6 +470,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         paymentDate: String(d.payment_date ?? ''),
         amount: Number(d.amount ?? 0),
         paymentMode: coercePaymentMode(d.payment_mode),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
         challanNo: String(d.challan_no ?? ''),
         remarks: String(d.remarks ?? ''),
       }));
@@ -448,6 +483,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           amount: Number(r.amount ?? 0),
           paidDate: String(r.paidDate ?? ''),
           paymentMode: coerceLoanPaymentMode(r.paymentMode),
+          ...(r.bankAccountId ? { bankAccountId: String(r.bankAccountId) } : {}),
+          ...(r.bankAccountName ? { bankAccountName: String(r.bankAccountName) } : {}),
         }));
         return {
           id: String(d.id),
@@ -482,6 +519,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           : 'Misc Exp',
         amount: Number(d.amount ?? 0),
         paymentMode: coerceLoanPaymentMode(d.payment_mode),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
         remarks: String(d.remarks ?? ''),
       }));
 
@@ -537,6 +576,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           sgstAmount: Number(it.sgstAmount ?? 0),
           lineTotal: Number(it.lineTotal ?? 0),
         }));
+        const rawHoldStatus = String(d.gst_hold_status ?? 'None');
+        const gstHoldStatus: InvoiceGstHoldStatus =
+          rawHoldStatus === 'Held' || rawHoldStatus === 'Released' ? rawHoldStatus : 'None';
         return {
           id: String(d.id),
           ownerId: String(d.owner_id),
@@ -577,6 +619,11 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           jurisdictionNote: String(d.jurisdiction_note ?? ''),
           certificationNote: String(d.certification_note ?? ''),
           status: (d.status as InvoiceStatus) ?? 'Draft',
+          gstHoldStatus,
+          gstHoldAmount: Number(d.gst_hold_amount ?? 0),
+          gstReleasedDate: String(d.gst_released_date ?? ''),
+          gstReleasedBankAccountId: String(d.gst_released_bank_account_id ?? ''),
+          gstReleasedBankName: String(d.gst_released_bank_name ?? ''),
         };
       });
 
@@ -998,6 +1045,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           const balancePayments = Array.isArray(d.balancePayments)
             ? d.balancePayments.slice(0, BLUEPRINT_LIMITS.LabourPayment.maxBalancePayments).map((bp) => {
                 const entry = typeof bp === 'object' && bp !== null ? (bp as Record<string, unknown>) : {};
+                const bankId = clampString(String(entry.bankAccountId ?? ''), 128);
                 return {
                   amount: toNum(entry.amount),
                   paymentDate: clampString(String(entry.paymentDate ?? ''), 10),
@@ -1005,12 +1053,21 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                     String(entry.voucherNo ?? ''),
                     BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength,
                   ),
+                  ...(entry.paymentMode ? { paymentMode: coercePaymentMode(entry.paymentMode) } : {}),
+                  ...(bankId
+                    ? {
+                        bankAccountId: bankId,
+                        bankAccountName: clampString(String(entry.bankAccountName ?? ''), 160),
+                      }
+                    : {}),
                 };
               })
             : [];
+          const lpBankId = clampString(String(d.bankAccountId ?? ''), 128);
+          const lpBankName = lpBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
           await conn.query(
-            `INSERT INTO labour_payments (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, voucher_no)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO labour_payments (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, bank_account_id, bank_account_name, voucher_no)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                work_order_id = VALUES(work_order_id),
                work_order_no = VALUES(work_order_no),
@@ -1029,6 +1086,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                net_paid = VALUES(net_paid),
                balance_amount = VALUES(balance_amount),
                payment_mode = VALUES(payment_mode),
+               bank_account_id = VALUES(bank_account_id),
+               bank_account_name = VALUES(bank_account_name),
                voucher_no = VALUES(voucher_no)`,
             [
               sanitizeId(d.id, 'lab', i),
@@ -1053,6 +1112,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               toNum(d.netPaid),
               toNum(d.balanceAmount),
               coercePaymentMode(d.paymentMode),
+              lpBankId,
+              lpBankName,
               clampString(String(d.voucherNo ?? ''), BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
             ],
           );
@@ -1092,9 +1153,11 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
             baseAmount: d.baseAmount !== undefined ? toNum(d.baseAmount) : undefined,
             gstAmount: d.gstAmount !== undefined ? toNum(d.gstAmount) : undefined,
           });
+          const vtxBankId = txType === 'Payment' ? clampString(String(d.bankAccountId ?? ''), 128) : '';
+          const vtxBankName = vtxBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
           await conn.query(
-            `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, description)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, description)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                vendor_id = VALUES(vendor_id),
                vendor_name = VALUES(vendor_name),
@@ -1106,6 +1169,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                gst_amount = VALUES(gst_amount),
                reference_no = VALUES(reference_no),
                payment_mode = VALUES(payment_mode),
+               bank_account_id = VALUES(bank_account_id),
+               bank_account_name = VALUES(bank_account_name),
                description = VALUES(description)`,
             [
               sanitizeId(d.id, 'vtx', i),
@@ -1120,6 +1185,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               breakdown.gstAmount,
               clampString(String(d.referenceNo ?? ''), BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
               clampString(String(d.paymentMode ?? 'Credit'), 32),
+              vtxBankId,
+              vtxBankName,
               clampString(String(d.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
             ],
           );
@@ -1127,9 +1194,11 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
 
         for (let i = 0; i < projectExpenses.length; i++) {
           const d = projectExpenses[i];
+          const expBankId = clampString(String(d.bankAccountId ?? ''), 128);
+          const expBankName = expBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
           await conn.query(
-            `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, status, voucher_no, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, status, voucher_no, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                work_order_id = VALUES(work_order_id),
                work_order_no = VALUES(work_order_no),
@@ -1139,6 +1208,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                paid_to = VALUES(paid_to),
                amount = VALUES(amount),
                payment_mode = VALUES(payment_mode),
+               bank_account_id = VALUES(bank_account_id),
+               bank_account_name = VALUES(bank_account_name),
                status = VALUES(status),
                voucher_no = VALUES(voucher_no),
                remarks = VALUES(remarks)`,
@@ -1153,6 +1224,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
               toNum(d.amount),
               coerceProjectExpensePaymentMode(d.paymentMode),
+              expBankId,
+              expBankName,
               d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
               clampString(String(d.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -1162,15 +1235,19 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
 
         for (let i = 0; i < gstPayments.length; i++) {
           const d = gstPayments[i];
+          const gstBankId = clampString(String(d.bankAccountId ?? ''), 128);
+          const gstBankName = gstBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
           await conn.query(
-            `INSERT INTO gst_payments (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, challan_no, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO gst_payments (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, bank_account_id, bank_account_name, challan_no, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                work_order_id = VALUES(work_order_id),
                work_order_no = VALUES(work_order_no),
                payment_date = VALUES(payment_date),
                amount = VALUES(amount),
                payment_mode = VALUES(payment_mode),
+               bank_account_id = VALUES(bank_account_id),
+               bank_account_name = VALUES(bank_account_name),
                challan_no = VALUES(challan_no),
                remarks = VALUES(remarks)`,
             [
@@ -1181,6 +1258,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.paymentDate ?? ''), 10),
               toNum(d.amount),
               coercePaymentMode(d.paymentMode),
+              gstBankId,
+              gstBankName,
               clampString(String(d.challanNo ?? ''), BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
             ],
@@ -1192,10 +1271,17 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           const repayments = Array.isArray(d.repayments)
             ? d.repayments.slice(0, BLUEPRINT_LIMITS.Loan.maxRepayments).map((rep) => {
                 const r = typeof rep === 'object' && rep !== null ? (rep as Record<string, unknown>) : {};
+                const rBankId = clampString(String(r.bankAccountId ?? ''), 128);
                 return {
                   amount: toNum(r.amount),
                   paidDate: clampString(String(r.paidDate ?? ''), 10),
                   paymentMode: coerceLoanPaymentMode(r.paymentMode),
+                  ...(rBankId
+                    ? {
+                        bankAccountId: rBankId,
+                        bankAccountName: clampString(String(r.bankAccountName ?? ''), 160),
+                      }
+                    : {}),
                 };
               })
             : [];
@@ -1243,9 +1329,11 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           ).includes(String(d.expenseType ?? ''))
             ? (d.expenseType as LoanExpenseType)
             : 'Misc Exp';
+          const leBankId = clampString(String(d.bankAccountId ?? ''), 128);
+          const leBankName = leBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
           await conn.query(
-            `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, bank_account_id, bank_account_name, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                loan_id = VALUES(loan_id),
                borrower_name = VALUES(borrower_name),
@@ -1256,6 +1344,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                expense_type = VALUES(expense_type),
                amount = VALUES(amount),
                payment_mode = VALUES(payment_mode),
+               bank_account_id = VALUES(bank_account_id),
+               bank_account_name = VALUES(bank_account_name),
                remarks = VALUES(remarks)`,
             [
               sanitizeId(d.id, 'lnx', i),
@@ -1269,6 +1359,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               expType,
               toNum(d.amount),
               coerceLoanPaymentMode(d.paymentMode),
+              leBankId,
+              leBankName,
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.LoanExpense.remarks.maxLength),
             ],
           );
@@ -1422,6 +1514,16 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
             ? statusRaw
             : 'Draft';
 
+          const rawHold = String(d.gstHoldStatus ?? 'None');
+          const gstHoldStatus =
+            rawHold === 'Held' || rawHold === 'Released' ? rawHold : 'None';
+          const gstHoldAmount = toNum(d.gstHoldAmount);
+          const gstReleasedDate = clampString(String(d.gstReleasedDate ?? ''), 10);
+          const gstReleasedBankAccountId = clampString(String(d.gstReleasedBankAccountId ?? ''), 128);
+          const gstReleasedBankName = gstReleasedBankAccountId
+            ? clampString(String(d.gstReleasedBankName ?? ''), 160)
+            : '';
+
           await conn.query(
             `INSERT INTO invoices (
                id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date,
@@ -1430,8 +1532,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date,
                date_of_completion, po_no, po_date, items,
                total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words,
-               bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status,
+               gst_hold_status, gst_hold_amount, gst_released_date, gst_released_bank_account_id, gst_released_bank_name
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                work_order_id = VALUES(work_order_id),
                work_order_no = VALUES(work_order_no),
@@ -1469,7 +1572,12 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                bank_ifsc = VALUES(bank_ifsc),
                jurisdiction_note = VALUES(jurisdiction_note),
                certification_note = VALUES(certification_note),
-               status = VALUES(status)`,
+               status = VALUES(status),
+               gst_hold_status = VALUES(gst_hold_status),
+               gst_hold_amount = VALUES(gst_hold_amount),
+               gst_released_date = VALUES(gst_released_date),
+               gst_released_bank_account_id = VALUES(gst_released_bank_account_id),
+               gst_released_bank_name = VALUES(gst_released_bank_name)`,
             [
               sanitizeId(d.id, 'invoice', i),
               uid,
@@ -1510,6 +1618,11 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.jurisdictionNote ?? ''), BLUEPRINT_LIMITS.Invoice.jurisdictionNote.maxLength),
               clampString(String(d.certificationNote ?? ''), BLUEPRINT_LIMITS.Invoice.certificationNote.maxLength),
               status,
+              gstHoldStatus,
+              gstHoldAmount,
+              gstReleasedDate,
+              gstReleasedBankAccountId,
+              gstReleasedBankName,
             ],
           );
         }

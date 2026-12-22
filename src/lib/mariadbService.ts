@@ -441,6 +441,8 @@ export async function updateVendorTransactionMaria(
     | 'gstAmount'
     | 'referenceNo'
     | 'paymentMode'
+    | 'bankAccountId'
+    | 'bankAccountName'
     | 'description'
   >,
 ): Promise<void> {
@@ -717,10 +719,30 @@ export async function updateInvoiceMaria(id: string, input: InvoiceInput): Promi
   notifyOperationsRefresh();
 }
 
-export async function updateInvoiceStatusMaria(id: string, status: InvoiceStatus): Promise<void> {
+export async function updateInvoiceStatusMaria(
+  id: string,
+  status: InvoiceStatus,
+  gstHold?: { gstHoldStatus: 'None' | 'Held' | 'Released'; gstHoldAmount: number },
+): Promise<void> {
   await apiRequest(`/api/invoices/${encodeURIComponent(id)}/status`, {
     method: 'PATCH',
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({ status, ...(gstHold ?? {}) }),
+  });
+  notifyOperationsRefresh();
+}
+
+export async function releaseInvoiceGstMaria(
+  id: string,
+  input: {
+    releasedDate: string;
+    bankAccountId: string;
+    bankAccountName: string;
+    gstHoldAmount?: number;
+  },
+): Promise<void> {
+  await apiRequest(`/api/invoices/${encodeURIComponent(id)}/release-gst`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
   });
   notifyOperationsRefresh();
 }

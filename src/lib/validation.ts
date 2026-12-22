@@ -193,6 +193,8 @@ export const BLUEPRINT_LIMITS = {
     jurisdictionNote: { minLength: 0, maxLength: 200 },
     certificationNote: { minLength: 0, maxLength: 240 },
     statuses: ['Draft', 'Issued', 'Paid', 'Cancelled'] as const,
+    gstHoldStatuses: ['None', 'Held', 'Released'] as const,
+    gstReleasedBankName: { minLength: 0, maxLength: 160 },
   },
   ProjectBill: {
     nameOfWork: { minLength: 1, maxLength: 500 },
@@ -335,6 +337,8 @@ export interface ApdclBillCalculation {
   totalDeductions: number;
   netPayableAmount: number;
   sayAmount: number;
+  gstOnHoldAmount: number;
+  withoutGstAmount: number;
 }
 
 export function computeApdclBillCalculation(input: {
@@ -358,6 +362,8 @@ export function computeApdclBillCalculation(input: {
   const totalDeductions = round2(sdMoney + incomeTax + labourCess + cgstTds + sgstTds);
   const netPayableAmount = round2(totalAmount - totalDeductions);
   const sayAmount = Math.round(netPayableAmount);
+  const gstOnHoldAmount = round2(cgstAmount + sgstAmount);
+  const withoutGstAmount = Math.max(0, round2(sayAmount - gstOnHoldAmount));
   return {
     totalAmount,
     taxableAmount,
@@ -371,6 +377,97 @@ export function computeApdclBillCalculation(input: {
     totalDeductions,
     netPayableAmount,
     sayAmount,
+    gstOnHoldAmount,
+    withoutGstAmount,
+  };
+}
+
+export interface ResolvedInvoiceGstHold {
+  calc: ApdclBillCalculation;
+  holdState: 'None' | 'Pending' | 'Held' | 'Released';
+  gstOnHold: number;
+  gstTotalAmount: number;
+  withoutGstAmount: number;
+  amountToBeReceived: number;
+  amountReceived: number;
+}
+
+export function resolveInvoiceGstHold(inv: {
+  totalTaxableAmount: number;
+  totalCgstAmount: number;
+  totalSgstAmount: number;
+  roundedOffTotal: number;
+  status: 'Draft' | 'Issued' | 'Paid' | 'Cancelled';
+  gstHoldStatus?: 'None' | 'Held' | 'Released';
+  gstHoldAmount?: number;
+}): ResolvedInvoiceGstHold {
+  const calc = computeApdclBillCalculation({
+    totalTaxableAmount: inv.totalTaxableAmount,
+    totalCgstAmount: inv.totalCgstAmount,
+    totalSgstAmount: inv.totalSgstAmount,
+    totalAmount: inv.roundedOffTotal,
+  });
+
+  if (inv.status === 'Cancelled') {
+    return {
+      calc,
+      holdState: 'None',
+      gstOnHold: 0,
+      gstTotalAmount: 0,
+      withoutGstAmount: 0,
+      amountToBeReceived: 0,
+      amountReceived: 0,
+    };
+  }
+
+  const storedGstHold =
+    typeof inv.gstHoldAmount === 'number' && Number.isFinite(inv.gstHoldAmount) && inv.gstHoldAmount >= 0
+      ? round2(inv.gstHoldAmount)
+      : calc.gstOnHoldAmount;
+
+  if (inv.status === 'Paid') {
+    if (storedGstHold <= 0 || inv.gstHoldStatus === 'None') {
+      return {
+        calc,
+        holdState: 'None',
+        gstOnHold: 0,
+        gstTotalAmount: 0,
+        withoutGstAmount: calc.sayAmount,
+        amountToBeReceived: 0,
+        amountReceived: calc.sayAmount,
+      };
+    }
+    const withoutGst = Math.max(0, round2(calc.sayAmount - storedGstHold));
+    if (inv.gstHoldStatus === 'Released') {
+      return {
+        calc,
+        holdState: 'Released',
+        gstOnHold: 0,
+        gstTotalAmount: storedGstHold,
+        withoutGstAmount: withoutGst,
+        amountToBeReceived: 0,
+        amountReceived: calc.sayAmount,
+      };
+    }
+    return {
+      calc,
+      holdState: 'Held',
+      gstOnHold: storedGstHold,
+      gstTotalAmount: storedGstHold,
+      withoutGstAmount: withoutGst,
+      amountToBeReceived: 0,
+      amountReceived: withoutGst,
+    };
+  }
+
+  return {
+    calc,
+    holdState: calc.gstOnHoldAmount > 0 ? 'Pending' : 'None',
+    gstOnHold: calc.gstOnHoldAmount,
+    gstTotalAmount: calc.gstOnHoldAmount,
+    withoutGstAmount: calc.withoutGstAmount,
+    amountToBeReceived: calc.withoutGstAmount,
+    amountReceived: 0,
   };
 }
 

@@ -19,12 +19,14 @@ import {
   createBankAccount,
   createInvoice,
   deleteInvoice,
+  releaseInvoiceGst,
   updateBankAccount,
   updateInvoice,
   updateInvoiceStatus,
 } from '../lib/firestoreService';
 import { exportInvoicesExcel } from '../lib/excelExport';
 import { exportInvoicesRegisterPdf, exportTaxInvoicePdf } from '../lib/pdfExport';
+import { buildBankAccountLabel, toBankAccountInput } from '../lib/bankBalance';
 import {
   formatCurrency,
   formatDisplayDate,
@@ -37,6 +39,7 @@ import {
   computeInvoiceLineItem,
   computeInvoiceTotals,
   DEFAULT_INVOICE_PROFILE,
+  resolveInvoiceGstHold,
   round2,
 } from '../lib/validation';
 import type {
@@ -44,6 +47,7 @@ import type {
   BankAccountType,
   CurrencyCode,
   Invoice,
+  InvoiceGstHoldStatus,
   InvoiceStatus,
   ProjectBill,
   WorkOrder,
@@ -282,6 +286,8 @@ function ApdclBillCalculationTable({
   cgstRateLabel,
   sgstRateLabel,
   status,
+  gstHoldStatus,
+  gstHoldAmount,
 }: {
   totalTaxableAmount: number;
   totalCgstAmount: number;
@@ -290,6 +296,8 @@ function ApdclBillCalculationTable({
   cgstRateLabel: string;
   sgstRateLabel: string;
   status?: InvoiceStatus;
+  gstHoldStatus?: InvoiceGstHoldStatus;
+  gstHoldAmount?: number;
 }) {
   const calc = computeApdclBillCalculation({
     totalTaxableAmount,
@@ -298,7 +306,16 @@ function ApdclBillCalculationTable({
     totalAmount,
   });
   const isPaid = status === 'Paid';
-  const netLabel = isPaid ? 'Amount Received (SAY)' : 'SAY (Actual Amount To Be Received)';
+  const netLabel = isPaid ? 'Total Receivable (SAY)' : 'SAY (Net After APDCL Deductions)';
+  const effectiveGstHold =
+    typeof gstHoldAmount === 'number' &&
+    Number.isFinite(gstHoldAmount) &&
+    gstHoldAmount >= 0 &&
+    gstHoldStatus
+      ? round2(gstHoldAmount)
+      : calc.gstOnHoldAmount;
+  const withoutGst = Math.max(0, round2(calc.sayAmount - effectiveGstHold));
+  const isGstReleased = isPaid && gstHoldStatus === 'Released';
 
   return (
     <div className="border border-slate-800 rounded overflow-hidden bg-white">
@@ -396,22 +413,60 @@ function ApdclBillCalculationTable({
                 {fmtPlainInr(calc.netPayableAmount)}
               </td>
             </tr>
+            <tr className="bg-slate-100 font-bold">
+              <td className="px-3 py-2 border-r border-slate-300 text-slate-900">
+                {status ? netLabel : 'SAY'}
+              </td>
+              <td className="px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap text-slate-900">
+                {fmtPlainInr(calc.sayAmount)}
+              </td>
+            </tr>
+            <tr>
+              <td className="px-3 py-1.5 text-amber-800 border-r border-slate-300">
+                Less GST on Hold <span className="text-[11px] text-slate-500">(CGST + SGST)</span>
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap">
+                - {fmtPlainInr(effectiveGstHold)}
+              </td>
+            </tr>
             <tr className={isPaid ? 'bg-emerald-50 font-bold' : 'bg-blue-50 font-bold'}>
               <td
                 className={`px-3 py-2 border-r border-slate-300 ${
                   isPaid ? 'text-emerald-900' : 'text-blue-900'
                 }`}
               >
-                {status ? netLabel : 'SAY'}
+                {isPaid
+                  ? 'Without GST Amount (Credited to Bank)'
+                  : 'Actual Amount To Be Received (Excl. GST)'}
               </td>
               <td
                 className={`px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap ${
                   isPaid ? 'text-emerald-800' : 'text-blue-800'
                 }`}
               >
-                {fmtPlainInr(calc.sayAmount)}
+                {fmtPlainInr(withoutGst)}
               </td>
             </tr>
+            {isGstReleased && (
+              <>
+                <tr className="bg-emerald-50/70 font-semibold">
+                  <td className="px-3 py-1.5 text-emerald-800 border-r border-slate-300">
+                    Add GST on Hold Released
+                  </td>
+                  <td className="px-3 py-1.5 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                    + {fmtPlainInr(effectiveGstHold)}
+                  </td>
+                </tr>
+                <tr className="bg-emerald-100 font-bold">
+                  <td className="px-3 py-2 text-emerald-900 border-r border-slate-300">
+                    Total Amount Received (Incl. Released GST)
+                  </td>
+                  <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-900 whitespace-nowrap">
+                    {fmtPlainInr(calc.sayAmount)}
+                  </td>
+                </tr>
+              </>
+            )}
           </tbody>
         </table>
       </div>
@@ -773,6 +828,11 @@ export function InvoicesView({
   const [selectedPayBankId, setSelectedPayBankId] = useState<string>('');
   const [markingPaid, setMarkingPaid] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+  const [gstReleaseTarget, setGstReleaseTarget] = useState<Invoice | null>(null);
+  const [gstReleaseDate, setGstReleaseDate] = useState<string>(() => todayIsoDate());
+  const [gstReleaseBankId, setGstReleaseBankId] = useState<string>('');
+  const [releasingGst, setReleasingGst] = useState(false);
+  const [gstReleaseError, setGstReleaseError] = useState<string | null>(null);
   const [quickBankOpen, setQuickBankOpen] = useState(false);
   const [quickBankSaving, setQuickBankSaving] = useState(false);
   const [quickBankForm, setQuickBankForm] = useState<{
@@ -845,28 +905,39 @@ export function InvoicesView({
     const paidValue = paid.reduce((s, i) => s + i.roundedOffTotal, 0);
     const pendingValue = pending.reduce((s, i) => s + i.roundedOffTotal, 0);
     const totalGst = active.reduce((s, i) => s + i.totalCgstAmount + i.totalSgstAmount, 0);
-    const pendingNetReceivable = pending.reduce(
-      (s, i) =>
-        s +
-        computeApdclBillCalculation({
-          totalTaxableAmount: i.totalTaxableAmount,
-          totalCgstAmount: i.totalCgstAmount,
-          totalSgstAmount: i.totalSgstAmount,
-          totalAmount: i.roundedOffTotal,
-        }).sayAmount,
-      0,
-    );
-    const paidNetReceived = paid.reduce(
-      (s, i) =>
-        s +
-        computeApdclBillCalculation({
-          totalTaxableAmount: i.totalTaxableAmount,
-          totalCgstAmount: i.totalCgstAmount,
-          totalSgstAmount: i.totalSgstAmount,
-          totalAmount: i.roundedOffTotal,
-        }).sayAmount,
-      0,
-    );
+
+    let pendingNetReceivable = 0;
+    let pendingGstHold = 0;
+    for (const inv of pending) {
+      const r = resolveInvoiceGstHold(inv);
+      pendingNetReceivable += r.amountToBeReceived;
+      pendingGstHold += r.gstOnHold;
+    }
+
+    let paidNetReceived = 0;
+    let heldPaidGst = 0;
+    let heldPaidCount = 0;
+    let releasedGstTotal = 0;
+    let releasedGstCount = 0;
+    for (const inv of paid) {
+      const r = resolveInvoiceGstHold(inv);
+      paidNetReceived += r.amountReceived;
+      if (r.holdState === 'Held') {
+        heldPaidGst += r.gstOnHold;
+        heldPaidCount += 1;
+      } else if (r.holdState === 'Released') {
+        releasedGstTotal += r.gstTotalAmount;
+        releasedGstCount += 1;
+      }
+    }
+
+    pendingNetReceivable = round2(pendingNetReceivable);
+    pendingGstHold = round2(pendingGstHold);
+    paidNetReceived = round2(paidNetReceived);
+    heldPaidGst = round2(heldPaidGst);
+    releasedGstTotal = round2(releasedGstTotal);
+    const totalGstOnHold = round2(pendingGstHold + heldPaidGst);
+
     return {
       totalCount: invoices.length,
       paidCount: paid.length,
@@ -877,6 +948,12 @@ export function InvoicesView({
       totalGst,
       pendingNetReceivable,
       paidNetReceived,
+      pendingGstHold,
+      heldPaidGst,
+      heldPaidCount,
+      totalGstOnHold,
+      releasedGstTotal,
+      releasedGstCount,
     };
   }, [invoices]);
 
@@ -1035,18 +1112,12 @@ export function InvoicesView({
             totalSgstAmount: computedTotals.totalSgstAmount,
             totalAmount: computedTotals.roundedOffTotal,
           });
-          await updateBankAccount(targetBank.id, {
-            bankName: targetBank.bankName,
-            accountHolderName: targetBank.accountHolderName,
-            accountNumber: targetBank.accountNumber,
-            ifscCode: targetBank.ifscCode,
-            branchName: targetBank.branchName,
-            accountType: targetBank.accountType,
-            openingBalance: round2(Number(targetBank.openingBalance || 0) + calc.sayAmount),
-            upiId: targetBank.upiId,
-            status: targetBank.status,
-            remarks: targetBank.remarks,
-          });
+          if (calc.withoutGstAmount > 0) {
+            await updateBankAccount(
+              targetBank.id,
+              toBankAccountInput(targetBank, Number(targetBank.openingBalance || 0) + calc.withoutGstAmount),
+            );
+          }
         }
       }
       setModalOpen(false);
@@ -1081,14 +1152,33 @@ export function InvoicesView({
     });
   };
 
+  const openReleaseGstModal = (inv: Invoice) => {
+    setGstReleaseTarget(inv);
+    setGstReleaseDate(todayIsoDate());
+    setGstReleaseBankId(defaultBankId || '__SKIP__');
+    setGstReleaseError(null);
+    setQuickBankOpen(false);
+    setQuickBankForm({
+      bankName: '',
+      accountHolderName: workspace?.companyName || 'M/S Shiv Enterprise',
+      accountNumber: '',
+      ifscCode: '',
+      branchName: '',
+      accountType: 'Current',
+    });
+  };
+
   const handleQuickAddBank = async () => {
     setPayError(null);
+    setGstReleaseError(null);
     const bankName = quickBankForm.bankName.trim();
     const accountHolderName = quickBankForm.accountHolderName.trim();
     const accountNumber = quickBankForm.accountNumber.trim();
     const ifscCode = quickBankForm.ifscCode.trim().toUpperCase();
     if (!bankName || !accountHolderName || !accountNumber || ifscCode.length < 4) {
-      setPayError('Bank Name, Account Holder Name, Account Number, and valid IFSC Code are required.');
+      const msg = 'Bank Name, Account Holder Name, Account Number, and valid IFSC Code are required.';
+      if (gstReleaseTarget) setGstReleaseError(msg);
+      else setPayError(msg);
       return;
     }
     setQuickBankSaving(true);
@@ -1105,7 +1195,11 @@ export function InvoicesView({
         status: 'Active',
         remarks: '',
       });
-      setSelectedPayBankId(newId);
+      if (gstReleaseTarget) {
+        setGstReleaseBankId(newId);
+      } else {
+        setSelectedPayBankId(newId);
+      }
       setQuickBankOpen(false);
       setQuickBankForm({
         bankName: '',
@@ -1116,7 +1210,9 @@ export function InvoicesView({
         accountType: 'Current',
       });
     } catch (err) {
-      setPayError(err instanceof Error ? err.message : 'Unable to add bank account.');
+      const msg = err instanceof Error ? err.message : 'Unable to add bank account.';
+      if (gstReleaseTarget) setGstReleaseError(msg);
+      else setPayError(msg);
     } finally {
       setQuickBankSaving(false);
     }
@@ -1138,36 +1234,77 @@ export function InvoicesView({
       return;
     }
 
+    const calc = computeApdclBillCalculation({
+      totalTaxableAmount: payTarget.totalTaxableAmount,
+      totalCgstAmount: payTarget.totalCgstAmount,
+      totalSgstAmount: payTarget.totalSgstAmount,
+      totalAmount: payTarget.roundedOffTotal,
+    });
+
     setMarkingPaid(true);
     setPayError(null);
     setActionError(null);
     try {
-      await updateInvoiceStatus(payTarget.id, 'Paid');
-      if (targetBank) {
-        const calc = computeApdclBillCalculation({
-          totalTaxableAmount: payTarget.totalTaxableAmount,
-          totalCgstAmount: payTarget.totalCgstAmount,
-          totalSgstAmount: payTarget.totalSgstAmount,
-          totalAmount: payTarget.roundedOffTotal,
-        });
-        await updateBankAccount(targetBank.id, {
-          bankName: targetBank.bankName,
-          accountHolderName: targetBank.accountHolderName,
-          accountNumber: targetBank.accountNumber,
-          ifscCode: targetBank.ifscCode,
-          branchName: targetBank.branchName,
-          accountType: targetBank.accountType,
-          openingBalance: round2(Number(targetBank.openingBalance || 0) + calc.sayAmount),
-          upiId: targetBank.upiId,
-          status: targetBank.status,
-          remarks: targetBank.remarks,
-        });
+      await updateInvoiceStatus(payTarget.id, 'Paid', {
+        gstHoldStatus: calc.gstOnHoldAmount > 0 ? 'Held' : 'None',
+        gstHoldAmount: calc.gstOnHoldAmount,
+      });
+      if (targetBank && calc.withoutGstAmount > 0) {
+        await updateBankAccount(
+          targetBank.id,
+          toBankAccountInput(targetBank, Number(targetBank.openingBalance || 0) + calc.withoutGstAmount),
+        );
       }
       setPayTarget(null);
     } catch (err) {
       setPayError(err instanceof Error ? err.message : 'Failed to mark invoice as paid.');
     } finally {
       setMarkingPaid(false);
+    }
+  };
+
+  const handleConfirmReleaseGst = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!gstReleaseTarget) return;
+    const gstHold = resolveInvoiceGstHold(gstReleaseTarget);
+    if (gstReleaseTarget.status !== 'Paid' || gstHold.holdState !== 'Held' || gstHold.gstOnHold <= 0) {
+      setGstReleaseError('This invoice does not have held GST pending release.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(gstReleaseDate)) {
+      setGstReleaseError('Please select a valid GST release date.');
+      return;
+    }
+    const targetBank =
+      gstReleaseBankId && gstReleaseBankId !== '__SKIP__'
+        ? bankAccounts.find((b) => b.id === gstReleaseBankId)
+        : undefined;
+    if (gstReleaseBankId && gstReleaseBankId !== '__SKIP__' && !targetBank) {
+      setGstReleaseError('Selected bank account could not be found. Please pick another account.');
+      return;
+    }
+
+    setReleasingGst(true);
+    setGstReleaseError(null);
+    setActionError(null);
+    try {
+      await releaseInvoiceGst(gstReleaseTarget.id, {
+        releasedDate: gstReleaseDate,
+        bankAccountId: targetBank ? targetBank.id : '',
+        bankAccountName: targetBank ? buildBankAccountLabel(targetBank) : '',
+        gstHoldAmount: gstHold.gstOnHold,
+      });
+      if (targetBank) {
+        await updateBankAccount(
+          targetBank.id,
+          toBankAccountInput(targetBank, Number(targetBank.openingBalance || 0) + gstHold.gstOnHold),
+        );
+      }
+      setGstReleaseTarget(null);
+    } catch (err) {
+      setGstReleaseError(err instanceof Error ? err.message : 'Failed to release GST on hold.');
+    } finally {
+      setReleasingGst(false);
     }
   };
 
@@ -1193,7 +1330,7 @@ export function InvoicesView({
   return (
     <div className="space-y-5">
       {/* KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
           <div className="text-xs font-medium text-slate-500">Total Invoices</div>
           <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
@@ -1235,7 +1372,9 @@ export function InvoicesView({
               {formatCurrency(metrics.paidNetReceived, currency)}
             </div>
             <div className="mt-1 text-xs text-slate-500">
-              After APDCL deductions ({metrics.paidCount} paid)
+              {metrics.heldPaidCount > 0
+                ? 'Without GST credited (incl. released GST)'
+                : `After APDCL deductions (${metrics.paidCount} paid)`}
             </div>
           </div>
         ) : (
@@ -1245,13 +1384,30 @@ export function InvoicesView({
               {formatCurrency(metrics.pendingNetReceivable, currency)}
             </div>
             <div className="mt-1 text-xs text-slate-500">
-              After APDCL deductions
+              Excl. GST on Hold &amp; deductions
               {metrics.paidCount > 0
                 ? ` · Received: ${formatCurrency(metrics.paidNetReceived, currency)}`
                 : ''}
             </div>
           </div>
         )}
+        <div className="bg-white/95 border border-amber-200 rounded-lg p-4">
+          <div className="text-xs font-medium text-amber-800">GST on Hold</div>
+          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
+            {formatCurrency(metrics.totalGstOnHold, currency)}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {metrics.heldPaidCount > 0
+              ? `Paid Held: ${formatCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
+              : 'No paid GST held'}
+            {metrics.pendingGstHold > 0
+              ? ` · Pending: ${formatCurrency(metrics.pendingGstHold, currency)}`
+              : ''}
+            {metrics.releasedGstCount > 0
+              ? ` · Released: ${formatCurrency(metrics.releasedGstTotal, currency)}`
+              : ''}
+          </div>
+        </div>
       </div>
 
       {actionError && (
@@ -1343,6 +1499,7 @@ export function InvoicesView({
                 <th className="px-4 py-3 text-right whitespace-nowrap">Taxable / GST</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">Rounded Total</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">Receivable / Received</th>
+                <th className="px-4 py-3 text-right whitespace-nowrap">GST on Hold</th>
                 <th className="px-4 py-3 whitespace-nowrap">Status</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>
               </tr>
@@ -1350,7 +1507,7 @@ export function InvoicesView({
             <tbody className="divide-y divide-slate-200 text-xs">
               {filteredInvoices.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={9} className="px-4 py-10 text-center text-slate-500">
                     {invoices.length === 0
                       ? readOnly
                         ? 'No tax invoices created yet.'
@@ -1362,12 +1519,7 @@ export function InvoicesView({
                 filteredInvoices.map((inv) => {
                   const isLocked = inv.status === 'Paid' || inv.status === 'Cancelled';
                   const gstTotal = inv.totalCgstAmount + inv.totalSgstAmount;
-                  const billCalc = computeApdclBillCalculation({
-                    totalTaxableAmount: inv.totalTaxableAmount,
-                    totalCgstAmount: inv.totalCgstAmount,
-                    totalSgstAmount: inv.totalSgstAmount,
-                    totalAmount: inv.roundedOffTotal,
-                  });
+                  const gstHold = resolveInvoiceGstHold(inv);
                   return (
                     <tr key={inv.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="px-4 py-3 align-top whitespace-nowrap">
@@ -1421,16 +1573,72 @@ export function InvoicesView({
                                 inv.status === 'Paid' ? 'text-emerald-700' : 'text-indigo-700'
                               }`}
                             >
-                              {formatCurrency(billCalc.sayAmount, currency)}
+                              {formatCurrency(
+                                inv.status === 'Paid' ? gstHold.amountReceived : gstHold.amountToBeReceived,
+                                currency,
+                              )}
                             </div>
                             <div
                               className={`text-[11px] mt-0.5 font-medium ${
                                 inv.status === 'Paid' ? 'text-emerald-600' : 'text-slate-500'
                               }`}
                             >
-                              {inv.status === 'Paid' ? 'Amount Received' : 'To Be Received'}
+                              {inv.status === 'Paid'
+                                ? gstHold.holdState === 'Held'
+                                  ? 'Credited (Excl. GST)'
+                                  : 'Amount Received'
+                                : 'To Be Received (Excl. GST)'}
                             </div>
                           </button>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 align-top text-right whitespace-nowrap">
+                        {inv.status === 'Cancelled' ? (
+                          <span className="text-slate-400">—</span>
+                        ) : gstHold.holdState === 'None' ? (
+                          <div>
+                            <div className="font-mono tabular-nums text-slate-500">
+                              {formatCurrency(0, currency)}
+                            </div>
+                            <div className="text-[11px] text-slate-400 mt-0.5">No GST</div>
+                          </div>
+                        ) : gstHold.holdState === 'Pending' ? (
+                          <div>
+                            <div className="font-semibold font-mono tabular-nums text-amber-700">
+                              {formatCurrency(gstHold.gstOnHold, currency)}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">On Hold (After Paid)</div>
+                          </div>
+                        ) : gstHold.holdState === 'Held' ? (
+                          <div className="flex flex-col items-end gap-1">
+                            <div className="font-bold font-mono tabular-nums text-amber-700">
+                              {formatCurrency(gstHold.gstOnHold, currency)}
+                            </div>
+                            <div className="text-[11px] font-medium text-amber-700">Held by APDCL</div>
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                onClick={() => openReleaseGstModal(inv)}
+                                className="px-2 py-0.5 bg-black hover:bg-red-600 text-white text-[11px] font-semibold rounded transition-colors cursor-pointer"
+                              >
+                                Release GST
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div>
+                            <div className="font-bold font-mono tabular-nums text-emerald-700">
+                              {formatCurrency(gstHold.gstTotalAmount, currency)}
+                            </div>
+                            <div className="text-[11px] font-medium text-emerald-700 mt-0.5">
+                              Released{inv.gstReleasedDate ? ` · ${formatDisplayDate(inv.gstReleasedDate)}` : ''}
+                            </div>
+                            {inv.gstReleasedBankName && (
+                              <div className="text-[10px] text-slate-500 truncate max-w-[140px]">
+                                {inv.gstReleasedBankName}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
                       <td className="px-4 py-3 align-top whitespace-nowrap">
@@ -1652,24 +1860,21 @@ export function InvoicesView({
                 )}
               </div>
 
-              {form.status === 'Paid' && (!editingInvoice || editingInvoice.status !== 'Paid') && (
+              {form.status === 'Paid' && (!editingInvoice || editingInvoice.status !== 'Paid') && (() => {
+                const formCalc = computeApdclBillCalculation({
+                  totalTaxableAmount: computedTotals.totalTaxableAmount,
+                  totalCgstAmount: computedTotals.totalCgstAmount,
+                  totalSgstAmount: computedTotals.totalSgstAmount,
+                  totalAmount: computedTotals.roundedOffTotal,
+                });
+                return (
                 <div className="md:col-span-4 bg-emerald-50/70 border border-emerald-200 rounded-md p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-emerald-900">
-                      Credit Actual Amount Received (
-                      {formatCurrency(
-                        computeApdclBillCalculation({
-                          totalTaxableAmount: computedTotals.totalTaxableAmount,
-                          totalCgstAmount: computedTotals.totalCgstAmount,
-                          totalSgstAmount: computedTotals.totalSgstAmount,
-                          totalAmount: computedTotals.roundedOffTotal,
-                        }).sayAmount,
-                        currency,
-                      )}
-                      ) to Bank Account
+                      Credit Without-GST Amount Received ({formatCurrency(formCalc.withoutGstAmount, currency)}) to Bank Account
                     </span>
-                    <span className="text-[11px] text-emerald-700">
-                      Choose which bank account receives this payment
+                    <span className="text-[11px] text-amber-800 font-medium">
+                      GST on Hold: {formatCurrency(formCalc.gstOnHoldAmount, currency)} (credited separately when GST is released)
                     </span>
                   </div>
                   {orderedBankAccounts.length === 0 ? (
@@ -1732,7 +1937,8 @@ export function InvoicesView({
                     </div>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               <div>
                 <label className={labelCls}>M.B No *</label>
@@ -2208,6 +2414,7 @@ export function InvoicesView({
               cgstRateLabel={formatRateSummary(computedItems.map((i) => i.cgstRate))}
               sgstRateLabel={formatRateSummary(computedItems.map((i) => i.sgstRate))}
               status={form.status}
+              gstHoldStatus={form.status === 'Paid' ? 'Held' : undefined}
             />
           </div>
 
@@ -2735,6 +2942,8 @@ export function InvoicesView({
               cgstRateLabel={formatRateSummary(calcInvoice.items.map((i) => i.cgstRate))}
               sgstRateLabel={formatRateSummary(calcInvoice.items.map((i) => i.sgstRate))}
               status={calcInvoice.status}
+              gstHoldStatus={calcInvoice.gstHoldStatus}
+              gstHoldAmount={calcInvoice.gstHoldAmount}
             />
             <div className="flex justify-end">
               <button
@@ -2755,7 +2964,7 @@ export function InvoicesView({
         onClose={() => !markingPaid && !quickBankSaving && setPayTarget(null)}
         maxWidth="max-w-xl"
         title={payTarget ? `Mark Paid — ${payTarget.invoiceNo}` : 'Mark Invoice Paid'}
-        subtitle="Marks this Tax Invoice as Paid (locks invoice) and transfers the Actual Amount To Be Received into your chosen Bank Account."
+        subtitle="Marks this Tax Invoice as Paid, holds GST separately until released, and transfers the Without GST Amount into your chosen Bank Account."
       >
         {payTarget && (() => {
           const payCalc = computeApdclBillCalculation({
@@ -2772,7 +2981,7 @@ export function InvoicesView({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3 text-xs">
                 <div>
                   <div className="text-slate-500">Invoice Total</div>
                   <div className="font-mono font-semibold text-slate-900 mt-0.5">
@@ -2786,9 +2995,15 @@ export function InvoicesView({
                   </div>
                 </div>
                 <div>
-                  <div className="text-emerald-700 font-medium">Amount To Transfer</div>
+                  <div className="text-amber-700 font-medium">GST on Hold</div>
+                  <div className="font-mono font-semibold text-amber-700 mt-0.5">
+                    {formatCurrency(payCalc.gstOnHoldAmount, currency)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-emerald-700 font-medium">Without GST Transfer</div>
                   <div className="font-mono text-sm font-bold text-emerald-700 mt-0.5">
-                    {formatCurrency(payCalc.sayAmount, currency)}
+                    {formatCurrency(payCalc.withoutGstAmount, currency)}
                   </div>
                 </div>
               </div>
@@ -2883,7 +3098,7 @@ export function InvoicesView({
                 <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
                   {orderedBankAccounts.map((bank) => {
                     const isSelected = selectedPayBankId === bank.id;
-                    const newBalance = round2(Number(bank.openingBalance || 0) + payCalc.sayAmount);
+                    const newBalance = round2(Number(bank.openingBalance || 0) + payCalc.withoutGstAmount);
                     return (
                       <label
                         key={bank.id}
@@ -2963,6 +3178,233 @@ export function InvoicesView({
                   className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-50 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
                 >
                   {markingPaid ? 'Updating...' : 'Confirm Payment & Credit Bank'}
+                </button>
+              </div>
+            </form>
+          );
+        })()}
+      </Modal>
+
+      {/* Release GST on Hold & Credit Bank Account Modal */}
+      <Modal
+        open={Boolean(gstReleaseTarget)}
+        onClose={() => !releasingGst && !quickBankSaving && setGstReleaseTarget(null)}
+        maxWidth="max-w-xl"
+        title={gstReleaseTarget ? `Release GST on Hold — ${gstReleaseTarget.invoiceNo}` : 'Release GST on Hold'}
+        subtitle="Releases the held GST amount for this paid invoice and credits it into your selected Bank Account."
+      >
+        {gstReleaseTarget && (() => {
+          const gstHold = resolveInvoiceGstHold(gstReleaseTarget);
+          return (
+            <form onSubmit={(e) => void handleConfirmReleaseGst(e)} className="space-y-4">
+              {gstReleaseError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-md text-xs text-rose-800">
+                  {gstReleaseError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3 text-xs">
+                <div>
+                  <div className="text-slate-500">Invoice Total</div>
+                  <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                    {formatCurrency(gstReleaseTarget.roundedOffTotal, currency)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-500">Without GST Received</div>
+                  <div className="font-mono font-semibold text-slate-700 mt-0.5">
+                    {formatCurrency(gstHold.withoutGstAmount, currency)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-amber-700 font-medium">GST on Hold To Release</div>
+                  <div className="font-mono text-sm font-bold text-emerald-700 mt-0.5">
+                    {formatCurrency(gstHold.gstOnHold, currency)}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className={labelCls}>GST Release Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={gstReleaseDate}
+                  onChange={(e) => setGstReleaseDate(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-800">
+                    Select Bank Account to Credit Released GST *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setQuickBankOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-900 hover:text-red-600 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{quickBankOpen ? 'Hide Bank Form' : 'Add Another Bank Account'}</span>
+                  </button>
+                </div>
+
+                {quickBankOpen && (
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-md space-y-3">
+                    <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5 text-slate-600" />
+                      <span>Quick Add Bank Account</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        placeholder="Bank Name *"
+                        maxLength={BLUEPRINT_LIMITS.BankAccount.bankName.maxLength}
+                        value={quickBankForm.bankName}
+                        onChange={(e) => setQuickBankForm((p) => ({ ...p, bankName: e.target.value }))}
+                        className={inputCls}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Account Holder Name *"
+                        maxLength={BLUEPRINT_LIMITS.BankAccount.accountHolderName.maxLength}
+                        value={quickBankForm.accountHolderName}
+                        onChange={(e) => setQuickBankForm((p) => ({ ...p, accountHolderName: e.target.value }))}
+                        className={inputCls}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Account Number *"
+                        maxLength={BLUEPRINT_LIMITS.BankAccount.accountNumber.maxLength}
+                        value={quickBankForm.accountNumber}
+                        onChange={(e) => setQuickBankForm((p) => ({ ...p, accountNumber: e.target.value }))}
+                        className={`${inputCls} font-mono`}
+                      />
+                      <input
+                        type="text"
+                        placeholder="IFSC Code *"
+                        maxLength={BLUEPRINT_LIMITS.BankAccount.ifscCode.maxLength}
+                        value={quickBankForm.ifscCode}
+                        onChange={(e) => setQuickBankForm((p) => ({ ...p, ifscCode: e.target.value.toUpperCase() }))}
+                        className={`${inputCls} font-mono uppercase`}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Branch Name (Optional)"
+                        maxLength={BLUEPRINT_LIMITS.BankAccount.branchName.maxLength}
+                        value={quickBankForm.branchName}
+                        onChange={(e) => setQuickBankForm((p) => ({ ...p, branchName: e.target.value }))}
+                        className={inputCls}
+                      />
+                      <select
+                        value={quickBankForm.accountType}
+                        onChange={(e) => setQuickBankForm((p) => ({ ...p, accountType: e.target.value as BankAccountType }))}
+                        className={inputCls}
+                      >
+                        {BLUEPRINT_LIMITS.BankAccount.accountTypes.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={quickBankSaving}
+                        onClick={() => void handleQuickAddBank()}
+                        className="px-3 py-1.5 bg-black hover:bg-red-600 disabled:opacity-50 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
+                      >
+                        {quickBankSaving ? 'Saving Bank...' : 'Save & Select Bank Account'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
+                  {orderedBankAccounts.map((bank) => {
+                    const isSelected = gstReleaseBankId === bank.id;
+                    const newBalance = round2(Number(bank.openingBalance || 0) + gstHold.gstOnHold);
+                    return (
+                      <label
+                        key={bank.id}
+                        className={`flex items-start gap-3 p-3 rounded-md border text-xs cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-emerald-50/70 border-emerald-600 ring-1 ring-emerald-600'
+                            : 'bg-white border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="gstReleaseBankId"
+                          value={bank.id}
+                          checked={isSelected}
+                          onChange={(e) => setGstReleaseBankId(e.target.value)}
+                          className="mt-0.5 accent-emerald-700"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900">
+                              {bank.bankName}
+                              {bank.branchName ? ` — ${bank.branchName}` : ''}
+                              {bank.status === 'Inactive' ? ' (Inactive)' : ''}
+                            </span>
+                            <span className="text-[11px] text-slate-500">{bank.accountType}</span>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-600 mt-0.5">
+                            A/C: {bank.accountNumber} · IFSC: {bank.ifscCode}
+                          </div>
+                          <div className="text-[11px] text-slate-600 mt-1 flex flex-wrap items-center gap-2">
+                            <span>
+                              Current: <strong className="font-mono">{formatCurrency(bank.openingBalance, currency)}</strong>
+                            </span>
+                            <span className="text-emerald-700">
+                              → New Balance: <strong className="font-mono">{formatCurrency(newBalance, currency)}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+
+                  <label
+                    className={`flex items-center gap-3 p-3 rounded-md border text-xs cursor-pointer transition-colors ${
+                      gstReleaseBankId === '__SKIP__'
+                        ? 'bg-slate-50 border-slate-700 ring-1 ring-slate-700'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="gstReleaseBankId"
+                      value="__SKIP__"
+                      checked={gstReleaseBankId === '__SKIP__'}
+                      onChange={(e) => setGstReleaseBankId(e.target.value)}
+                      className="accent-slate-800"
+                    />
+                    <span className="font-medium text-slate-700">
+                      Release GST without crediting a bank account
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  disabled={releasingGst || quickBankSaving}
+                  onClick={() => setGstReleaseTarget(null)}
+                  className="px-4 py-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-md cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={releasingGst || quickBankSaving}
+                  className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-50 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
+                >
+                  {releasingGst ? 'Releasing...' : 'Confirm GST Release & Credit Bank'}
                 </button>
               </div>
             </form>

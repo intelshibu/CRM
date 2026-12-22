@@ -3,13 +3,16 @@ import { FileDown, FileSpreadsheet, Pencil, Plus, Search, Trash2 } from 'lucide-
 import {
   createProjectExpense,
   deleteProjectExpense,
+  updateBankAccount,
   updateProjectExpense,
 } from '../lib/firestoreService';
+import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportProjectExpensesExcel } from '../lib/excelExport';
 import { exportProjectExpensesPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
 import type {
+  BankAccount,
   CurrencyCode,
   ProjectExpense,
   ProjectExpensePaymentMode,
@@ -24,6 +27,7 @@ interface ProjectExpensesViewProps {
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   projectExpenses: ProjectExpense[];
+  bankAccounts: BankAccount[];
   readOnly?: boolean;
 }
 
@@ -32,6 +36,7 @@ export function ProjectExpensesView({
   workspace,
   workOrders,
   projectExpenses,
+  bankAccounts,
   readOnly = false,
 }: ProjectExpensesViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -39,6 +44,7 @@ export function ProjectExpensesView({
   const [woFilter, setWoFilter] = useState<string>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | ProjectExpenseStatus>('ALL');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<ProjectExpense | null>(null);
@@ -50,12 +56,18 @@ export function ProjectExpensesView({
     paidTo: '',
     amount: '',
     paymentMode: 'Bank Transfer' as ProjectExpensePaymentMode,
+    bankAccountId: '',
     status: '' as '' | ProjectExpenseStatus,
     voucherNo: '',
     remarks: '',
   });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const activeBankAccounts = useMemo(
+    () => bankAccounts.filter((b) => b.status === 'Active'),
+    [bankAccounts],
+  );
 
   const clientNameByWoId = useMemo(() => {
     const map = new Map<string, string>();
@@ -126,6 +138,18 @@ export function ProjectExpensesView({
     };
   }, [filtered]);
 
+  const getPaidEffect = (entry: {
+    status?: ProjectExpenseStatus | '';
+    paymentMode?: ProjectExpensePaymentMode;
+    bankAccountId?: string;
+    amount: number;
+  }): number => {
+    if (entry.status === 'Unpaid' || entry.paymentMode === 'None' || !entry.bankAccountId) {
+      return 0;
+    }
+    return entry.amount;
+  };
+
   const openCreateModal = () => {
     setEditingEntry(null);
     setForm({
@@ -136,6 +160,7 @@ export function ProjectExpensesView({
       paidTo: '',
       amount: '',
       paymentMode: 'Bank Transfer',
+      bankAccountId: activeBankAccounts[0]?.id ?? '',
       status: '',
       voucherNo: `EXP-${new Date().getFullYear()}-${String(projectExpenses.length + 101)}`,
       remarks: '',
@@ -154,6 +179,7 @@ export function ProjectExpensesView({
       paidTo: entry.paidTo,
       amount: String(entry.amount),
       paymentMode: entry.paymentMode || 'None',
+      bankAccountId: entry.bankAccountId || '',
       status: entry.status === 'Unpaid' ? 'Unpaid' : 'Paid',
       voucherNo: entry.voucherNo,
       remarks: entry.remarks,
@@ -185,6 +211,13 @@ export function ProjectExpensesView({
       setFormError('Status (Paid / Unpaid) is required.');
       return;
     }
+
+    const effectiveBankId = form.paymentMode === 'None' ? '' : form.bankAccountId;
+    const selectedBank = effectiveBankId
+      ? bankAccounts.find((b) => b.id === effectiveBankId)
+      : undefined;
+    const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
+
     const payload = {
       workOrderId: wo.id,
       workOrderNo: wo.workOrderNo,
@@ -194,13 +227,26 @@ export function ProjectExpensesView({
       paidTo: form.paidTo,
       amount,
       paymentMode: form.paymentMode,
+      bankAccountId: selectedBank ? selectedBank.id : '',
+      bankAccountName,
       status: form.status,
       voucherNo: form.voucherNo,
       remarks: form.remarks,
     };
 
+    const oldPaid = editingEntry ? getPaidEffect(editingEntry) : 0;
+    const newPaid = getPaidEffect(payload);
+
     setSaving(true);
     try {
+      await applyBankBalanceAdjustments(
+        bankAccounts,
+        [
+          { bankAccountId: editingEntry?.bankAccountId || '', delta: oldPaid },
+          { bankAccountId: payload.bankAccountId, delta: -newPaid },
+        ],
+        updateBankAccount,
+      );
       if (editingEntry) {
         await updateProjectExpense(editingEntry.id, payload);
       } else {
@@ -211,6 +257,23 @@ export function ProjectExpensesView({
       setFormError(err instanceof Error ? err.message : 'Failed to save project expense.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDelete = async (entry: ProjectExpense) => {
+    setActionError(null);
+    const oldPaid = getPaidEffect(entry);
+    try {
+      await deleteProjectExpense(entry.id);
+      if (oldPaid > 0 && entry.bankAccountId) {
+        await applyBankBalanceAdjustments(
+          bankAccounts,
+          [{ bankAccountId: entry.bankAccountId, delta: oldPaid }],
+          updateBankAccount,
+        );
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete project expense.');
     }
   };
 
@@ -328,6 +391,12 @@ export function ProjectExpensesView({
         </div>
       </div>
 
+      {actionError && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+          {actionError}
+        </div>
+      )}
+
       {/* Table */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="overflow-x-auto">
@@ -338,7 +407,7 @@ export function ProjectExpensesView({
                 <th className="py-3 px-4 whitespace-nowrap">Client Name</th>
                 <th className="py-3 px-4">Expense Particulars & Payee</th>
                 <th className="py-3 px-4 whitespace-nowrap">Category</th>
-                <th className="py-3 px-4 whitespace-nowrap">Mode & Voucher</th>
+                <th className="py-3 px-4 whitespace-nowrap">Mode & Bank / Voucher</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Amount</th>
                 {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
@@ -377,6 +446,9 @@ export function ProjectExpensesView({
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <div className="text-xs font-medium text-slate-800">{entry.paymentMode}</div>
+                      {entry.bankAccountName && (
+                        <div className="text-[11px] text-blue-700">{entry.bankAccountName}</div>
+                      )}
                       <div className="font-mono text-xs text-slate-500">
                         {entry.voucherNo || '—'}
                       </div>
@@ -408,7 +480,7 @@ export function ProjectExpensesView({
                           </button>
                           <button
                             type="button"
-                            onClick={() => deleteProjectExpense(entry.id)}
+                            onClick={() => handleDelete(entry)}
                             className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
                             title="Delete project expense"
                           >
@@ -519,6 +591,56 @@ export function ProjectExpensesView({
             />
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Payment Mode *
+              </label>
+              <select
+                value={form.paymentMode}
+                onChange={(e) => {
+                  const nextMode = e.target.value as ProjectExpensePaymentMode;
+                  setForm({
+                    ...form,
+                    paymentMode: nextMode,
+                    bankAccountId: nextMode === 'None' ? '' : form.bankAccountId,
+                  });
+                }}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                {BLUEPRINT_LIMITS.ProjectExpense.paymentModes.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {mode}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Bank Account
+              </label>
+              <select
+                disabled={form.paymentMode === 'None'}
+                value={form.paymentMode === 'None' ? '' : form.bankAccountId}
+                onChange={(e) => setForm({ ...form, bankAccountId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100 disabled:text-slate-400"
+              >
+                <option value="">None (No Bank Deduction)</option>
+                {activeBankAccounts.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
+                  </option>
+                ))}
+              </select>
+              {form.status === 'Unpaid' && form.bankAccountId && (
+                <p className="text-[11px] text-amber-700 mt-1">
+                  Balance deduction applies once marked Paid.
+                </p>
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Paid To</label>
@@ -533,25 +655,6 @@ export function ProjectExpensesView({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Payment Mode *
-              </label>
-              <select
-                value={form.paymentMode}
-                onChange={(e) =>
-                  setForm({ ...form, paymentMode: e.target.value as ProjectExpensePaymentMode })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
-              >
-                {BLUEPRINT_LIMITS.ProjectExpense.paymentModes.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {mode}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Voucher / Bill No</label>
               <input
                 type="text"
@@ -561,27 +664,27 @@ export function ProjectExpensesView({
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
               />
             </div>
-          </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Status *
-            </label>
-            <select
-              required
-              value={form.status}
-              onChange={(e) =>
-                setForm({ ...form, status: e.target.value as '' | ProjectExpenseStatus })
-              }
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
-            >
-              <option value="">Select Status</option>
-              {BLUEPRINT_LIMITS.ProjectExpense.statuses.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Status *
+              </label>
+              <select
+                required
+                value={form.status}
+                onChange={(e) =>
+                  setForm({ ...form, status: e.target.value as '' | ProjectExpenseStatus })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">Select Status</option>
+                {BLUEPRINT_LIMITS.ProjectExpense.statuses.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div>

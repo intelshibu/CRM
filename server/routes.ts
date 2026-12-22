@@ -25,6 +25,7 @@ import {
   DEFAULT_BILL_PROFILE,
   calculateSecurityAmount,
   clampString,
+  computeApdclBillCalculation,
   computeInvoiceLineItem,
   computeInvoiceTotals,
   computeProjectBillLineItem,
@@ -60,6 +61,7 @@ import type {
   GstPayment,
   InventoryItem,
   Invoice,
+  InvoiceGstHoldStatus,
   InvoiceItem,
   InvoiceStatus,
   LabourPayment,
@@ -160,6 +162,10 @@ function sanitizeBalancePayments(
         { status: 400 },
       );
     }
+    const bankAccountId = clampString(String(entry.bankAccountId || ''), 128);
+    const bankAccountName = bankAccountId
+      ? clampString(String(entry.bankAccountName || ''), 160)
+      : '';
     balancePayments.push({
       amount,
       paymentDate: String(entry.paymentDate),
@@ -167,6 +173,8 @@ function sanitizeBalancePayments(
         String(entry.voucherNo || ''),
         BLUEPRINT_LIMITS.LabourPayment.balanceVoucherNo.maxLength,
       ),
+      ...(entry.paymentMode ? { paymentMode: coercePaymentMode(entry.paymentMode) } : {}),
+      ...(bankAccountId ? { bankAccountId, bankAccountName } : {}),
     });
   }
   const balancePaidAmount =
@@ -224,10 +232,15 @@ function sanitizeLoanRepayments(
         { status: 400 },
       );
     }
+    const bankAccountId = clampString(String(entry.bankAccountId || ''), 128);
+    const bankAccountName = bankAccountId
+      ? clampString(String(entry.bankAccountName || ''), 160)
+      : '';
     repayments.push({
       amount,
       paidDate: String(entry.paidDate),
       paymentMode: coerceLoanPaymentMode(entry.paymentMode),
+      ...(bankAccountId ? { bankAccountId, bankAccountName } : {}),
     });
   }
   const paidSum = Math.round(repayments.reduce((s, r) => s + r.amount, 0) * 100) / 100;
@@ -325,6 +338,15 @@ function buildSanitizedInvoiceFields(input: Record<string, unknown>) {
   const status = BLUEPRINT_LIMITS.Invoice.statuses.includes(input.status as InvoiceStatus)
     ? (input.status as InvoiceStatus)
     : 'Draft';
+  const calc = computeApdclBillCalculation({
+    totalTaxableAmount: totals.totalTaxableAmount,
+    totalCgstAmount: totals.totalCgstAmount,
+    totalSgstAmount: totals.totalSgstAmount,
+    totalAmount: totals.roundedOffTotal,
+  });
+  const gstHoldStatus: InvoiceGstHoldStatus =
+    status === 'Paid' ? (calc.gstOnHoldAmount > 0 ? 'Held' : 'None') : 'None';
+  const gstHoldAmount = status === 'Paid' ? calc.gstOnHoldAmount : 0;
 
   return {
     workOrderId,
@@ -409,6 +431,11 @@ function buildSanitizedInvoiceFields(input: Record<string, unknown>) {
       BLUEPRINT_LIMITS.Invoice.certificationNote.maxLength,
     ),
     status,
+    gstHoldStatus,
+    gstHoldAmount,
+    gstReleasedDate: '',
+    gstReleasedBankAccountId: '',
+    gstReleasedBankName: '',
   };
 }
 
@@ -754,6 +781,89 @@ export function createApiRouter(): Router {
       await ensureProjectBillsTable(pool);
       await ensureBankAccountsTable(pool);
       await ensureUserTotpColumns(pool);
+      const bankLinkMigrations: [string, string, string][] = [
+        [
+          'labour_payments',
+          'bank_account_id',
+          "ALTER TABLE labour_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode",
+        ],
+        [
+          'labour_payments',
+          'bank_account_name',
+          "ALTER TABLE labour_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id",
+        ],
+        [
+          'vendor_transactions',
+          'bank_account_id',
+          "ALTER TABLE vendor_transactions ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode",
+        ],
+        [
+          'vendor_transactions',
+          'bank_account_name',
+          "ALTER TABLE vendor_transactions ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id",
+        ],
+        [
+          'project_expenses',
+          'bank_account_id',
+          "ALTER TABLE project_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode",
+        ],
+        [
+          'project_expenses',
+          'bank_account_name',
+          "ALTER TABLE project_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id",
+        ],
+        [
+          'gst_payments',
+          'bank_account_id',
+          "ALTER TABLE gst_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode",
+        ],
+        [
+          'gst_payments',
+          'bank_account_name',
+          "ALTER TABLE gst_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id",
+        ],
+        [
+          'loan_expenses',
+          'bank_account_id',
+          "ALTER TABLE loan_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode",
+        ],
+        [
+          'loan_expenses',
+          'bank_account_name',
+          "ALTER TABLE loan_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id",
+        ],
+        [
+          'invoices',
+          'gst_hold_status',
+          "ALTER TABLE invoices ADD COLUMN gst_hold_status VARCHAR(16) NOT NULL DEFAULT 'None' AFTER status",
+        ],
+        [
+          'invoices',
+          'gst_hold_amount',
+          'ALTER TABLE invoices ADD COLUMN gst_hold_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER gst_hold_status',
+        ],
+        [
+          'invoices',
+          'gst_released_date',
+          "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount",
+        ],
+        [
+          'invoices',
+          'gst_released_bank_account_id',
+          "ALTER TABLE invoices ADD COLUMN gst_released_bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER gst_released_date",
+        ],
+        [
+          'invoices',
+          'gst_released_bank_name',
+          "ALTER TABLE invoices ADD COLUMN gst_released_bank_name VARCHAR(160) NOT NULL DEFAULT '' AFTER gst_released_bank_account_id",
+        ],
+      ];
+      for (const [tbl, col, ddl] of bankLinkMigrations) {
+        const [colRows] = await pool.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${tbl} LIKE ?`, [col]);
+        if (colRows.length === 0) {
+          await pool.query(ddl);
+        }
+      }
     } catch (err) {
       console.warn('[MariaDB schema check] startup check skipped:', err);
     }
@@ -1855,6 +1965,9 @@ export function createApiRouter(): Router {
             amount: Number(item.amount ?? 0),
             paymentDate: String(item.paymentDate ?? ''),
             voucherNo: String(item.voucherNo ?? ''),
+            ...(item.paymentMode ? { paymentMode: coercePaymentMode(item.paymentMode) } : {}),
+            ...(item.bankAccountId ? { bankAccountId: String(item.bankAccountId) } : {}),
+            ...(item.bankAccountName ? { bankAccountName: String(item.bankAccountName) } : {}),
           }),
         );
         return {
@@ -1877,6 +1990,8 @@ export function createApiRouter(): Router {
           netPaid: Number(d.net_paid ?? 0),
           balanceAmount: Number(d.balance_amount ?? 0),
           paymentMode: coercePaymentMode(d.payment_mode),
+          bankAccountId: String(d.bank_account_id ?? ''),
+          bankAccountName: String(d.bank_account_name ?? ''),
           voucherNo: String(d.voucher_no ?? ''),
         };
       });
@@ -1913,6 +2028,8 @@ export function createApiRouter(): Router {
           gstAmount: breakdown.gstAmount,
           referenceNo: String(d.reference_no ?? ''),
           paymentMode: String(d.payment_mode ?? 'Credit'),
+          bankAccountId: String(d.bank_account_id ?? ''),
+          bankAccountName: String(d.bank_account_name ?? ''),
           description: String(d.description ?? ''),
         };
       });
@@ -1928,6 +2045,8 @@ export function createApiRouter(): Router {
         paidTo: String(d.paid_to ?? ''),
         amount: Number(d.amount ?? 0),
         paymentMode: coerceProjectExpensePaymentMode(d.payment_mode),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
         status: coerceProjectExpenseStatus(d.status),
         voucherNo: String(d.voucher_no ?? ''),
         remarks: String(d.remarks ?? ''),
@@ -1941,6 +2060,8 @@ export function createApiRouter(): Router {
         paymentDate: String(d.payment_date ?? ''),
         amount: Number(d.amount ?? 0),
         paymentMode: coercePaymentMode(d.payment_mode),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
         challanNo: String(d.challan_no ?? ''),
         remarks: String(d.remarks ?? ''),
       }));
@@ -1950,6 +2071,8 @@ export function createApiRouter(): Router {
           amount: Number(r.amount ?? 0),
           paidDate: String(r.paidDate ?? ''),
           paymentMode: coerceLoanPaymentMode(r.paymentMode),
+          ...(r.bankAccountId ? { bankAccountId: String(r.bankAccountId) } : {}),
+          ...(r.bankAccountName ? { bankAccountName: String(r.bankAccountName) } : {}),
         }));
         return {
           id: String(d.id),
@@ -1984,6 +2107,8 @@ export function createApiRouter(): Router {
           : 'Misc Exp',
         amount: Number(d.amount ?? 0),
         paymentMode: coerceLoanPaymentMode(d.payment_mode),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
         remarks: String(d.remarks ?? ''),
       }));
 
@@ -2039,6 +2164,9 @@ export function createApiRouter(): Router {
           sgstAmount: Number(it.sgstAmount ?? 0),
           lineTotal: Number(it.lineTotal ?? 0),
         }));
+        const rawHoldStatus = String(d.gst_hold_status ?? 'None');
+        const gstHoldStatus: InvoiceGstHoldStatus =
+          rawHoldStatus === 'Held' || rawHoldStatus === 'Released' ? rawHoldStatus : 'None';
         return {
           id: String(d.id),
           ownerId: String(d.owner_id),
@@ -2079,6 +2207,11 @@ export function createApiRouter(): Router {
           jurisdictionNote: String(d.jurisdiction_note ?? ''),
           certificationNote: String(d.certification_note ?? ''),
           status: (d.status as InvoiceStatus) ?? 'Draft',
+          gstHoldStatus,
+          gstHoldAmount: Number(d.gst_hold_amount ?? 0),
+          gstReleasedDate: String(d.gst_released_date ?? ''),
+          gstReleasedBankAccountId: String(d.gst_released_bank_account_id ?? ''),
+          gstReleasedBankName: String(d.gst_released_bank_name ?? ''),
         };
       });
 
@@ -2749,10 +2882,15 @@ export function createApiRouter(): Router {
       const balanceAmount = Math.max(0, Math.round((totalAmount - netPaid) * 100) / 100);
       const id = makeId('lab');
 
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
+
       await pool.query(
         `INSERT INTO labour_payments
-         (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, voucher_no)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, bank_account_id, bank_account_name, voucher_no)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -2773,6 +2911,8 @@ export function createApiRouter(): Router {
           netPaid,
           balanceAmount,
           coercePaymentMode(b.paymentMode),
+          bankAccountId,
+          bankAccountName,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
         ],
       );
@@ -2802,13 +2942,17 @@ export function createApiRouter(): Router {
       );
       const netPaid = Math.round((initialPaid + balancePaidAmount) * 100) / 100;
       const balanceAmount = Math.max(0, Math.round((totalAmount - netPaid) * 100) / 100);
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
 
       await pool.query(
         `UPDATE labour_payments SET
            worker_name = ?, trade = ?, payment_date = ?, days_worked = ?, daily_rate = ?, deductions = ?,
            total_amount = ?, initial_paid = ?, balance_paid_amount = ?, balance_payment_date = ?,
            balance_voucher_no = ?, balance_payments = ?, net_paid = ?, balance_amount = ?,
-           payment_mode = ?, voucher_no = ?
+           payment_mode = ?, bank_account_id = ?, bank_account_name = ?, voucher_no = ?
          WHERE id = ? AND owner_id = ?`,
         [
           clampString(String(b.workerName ?? ''), BLUEPRINT_LIMITS.LabourPayment.workerName.maxLength),
@@ -2826,6 +2970,8 @@ export function createApiRouter(): Router {
           netPaid,
           balanceAmount,
           coercePaymentMode(b.paymentMode),
+          bankAccountId,
+          bankAccountName,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
           req.params.id,
           req.authUser!.workspaceOwnerId,
@@ -2925,11 +3071,15 @@ export function createApiRouter(): Router {
       );
       const baseAmount = isPurchase ? purchaseGst!.baseAmount : 0;
       const gstAmount = isPurchase ? purchaseGst!.gstAmount : 0;
+      const bankAccountId = isPurchase ? '' : clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
       const id = makeId('vtx');
       await pool.query(
         `INSERT INTO vendor_transactions
-         (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, description)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, description)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -2943,6 +3093,8 @@ export function createApiRouter(): Router {
           gstAmount,
           clampString(String(b.referenceNo ?? ''), BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
           clampString(String(b.paymentMode ?? 'Credit'), BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
+          bankAccountId,
+          bankAccountName,
           clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
         ],
       );
@@ -2966,11 +3118,15 @@ export function createApiRouter(): Router {
       );
       const baseAmount = isPurchase ? purchaseGst!.baseAmount : 0;
       const gstAmount = isPurchase ? purchaseGst!.gstAmount : 0;
+      const bankAccountId = isPurchase ? '' : clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
 
       await pool.query(
         `UPDATE vendor_transactions SET
            work_order_no = ?, tx_type = ?, tx_date = ?, amount = ?, base_amount = ?, gst_amount = ?,
-           reference_no = ?, payment_mode = ?, description = ?
+           reference_no = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, description = ?
          WHERE id = ? AND owner_id = ?`,
         [
           clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.VendorTransaction.workOrderNo.maxLength),
@@ -2981,6 +3137,8 @@ export function createApiRouter(): Router {
           gstAmount,
           clampString(String(b.referenceNo ?? ''), BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength),
           clampString(String(b.paymentMode ?? 'Credit'), BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
+          bankAccountId,
+          bankAccountName,
           clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
           req.params.id,
           req.authUser!.workspaceOwnerId,
@@ -3017,11 +3175,16 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: 'Expense status must be Paid or Unpaid.' });
         return;
       }
+      const mode = coerceProjectExpensePaymentMode(b.paymentMode);
+      const bankAccountId = mode === 'None' ? '' : clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
       const id = makeId('exp');
       await pool.query(
         `INSERT INTO project_expenses
-         (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, status, voucher_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, status, voucher_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3032,7 +3195,9 @@ export function createApiRouter(): Router {
           clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
           clampString(String(b.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
           Math.max(0.01, toNonNegNumber(b.amount)),
-          coerceProjectExpensePaymentMode(b.paymentMode),
+          mode,
+          bankAccountId,
+          bankAccountName,
           b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -3054,10 +3219,15 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: 'Expense status must be Paid or Unpaid.' });
         return;
       }
+      const mode = coerceProjectExpensePaymentMode(b.paymentMode);
+      const bankAccountId = mode === 'None' ? '' : clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
       await pool.query(
         `UPDATE project_expenses SET
            work_order_id = ?, work_order_no = ?, expense_date = ?, category = ?, title = ?, paid_to = ?,
-           amount = ?, payment_mode = ?, status = ?, voucher_no = ?, remarks = ?
+           amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, status = ?, voucher_no = ?, remarks = ?
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.workOrderId ?? ''),
@@ -3067,7 +3237,9 @@ export function createApiRouter(): Router {
           clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.ProjectExpense.title.maxLength),
           clampString(String(b.paidTo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
           Math.max(0.01, toNonNegNumber(b.amount)),
-          coerceProjectExpensePaymentMode(b.paymentMode),
+          mode,
+          bankAccountId,
+          bankAccountName,
           b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -3102,11 +3274,15 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: 'Payment Date must use YYYY-MM-DD format.' });
         return;
       }
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
       const id = makeId('gstp');
       await pool.query(
         `INSERT INTO gst_payments
-         (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, challan_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, bank_account_id, bank_account_name, challan_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3115,6 +3291,8 @@ export function createApiRouter(): Router {
           String(b.paymentDate),
           Math.max(0.01, toNonNegNumber(b.amount)),
           coercePaymentMode(b.paymentMode),
+          bankAccountId,
+          bankAccountName,
           clampString(String(b.challanNo ?? ''), BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
         ],
@@ -3131,9 +3309,14 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: 'Payment Date must use YYYY-MM-DD format.' });
         return;
       }
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
       await pool.query(
         `UPDATE gst_payments SET
-           work_order_id = ?, work_order_no = ?, payment_date = ?, amount = ?, payment_mode = ?, challan_no = ?, remarks = ?
+           work_order_id = ?, work_order_no = ?, payment_date = ?, amount = ?, payment_mode = ?,
+           bank_account_id = ?, bank_account_name = ?, challan_no = ?, remarks = ?
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.workOrderId ?? ''),
@@ -3141,6 +3324,8 @@ export function createApiRouter(): Router {
           String(b.paymentDate),
           Math.max(0.01, toNonNegNumber(b.amount)),
           coercePaymentMode(b.paymentMode),
+          bankAccountId,
+          bankAccountName,
           clampString(String(b.challanNo ?? ''), BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
           req.params.id,
@@ -3319,11 +3504,15 @@ export function createApiRouter(): Router {
       ).includes(String(b.expenseType ?? ''))
         ? (b.expenseType as LoanExpenseType)
         : 'Misc Exp';
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
       const id = makeId('lnx');
       await pool.query(
         `INSERT INTO loan_expenses
-         (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, bank_account_id, bank_account_name, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3336,6 +3525,8 @@ export function createApiRouter(): Router {
           expenseType,
           amount,
           coerceLoanPaymentMode(b.paymentMode),
+          bankAccountId,
+          bankAccountName,
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.LoanExpense.remarks.maxLength),
         ],
       );
@@ -3379,10 +3570,14 @@ export function createApiRouter(): Router {
       ).includes(String(b.expenseType ?? ''))
         ? (b.expenseType as LoanExpenseType)
         : 'Misc Exp';
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
       await pool.query(
         `UPDATE loan_expenses SET
            loan_id = ?, borrower_name = ?, work_order_id = ?, work_order_no = ?, client_name = ?,
-           expense_date = ?, expense_type = ?, amount = ?, payment_mode = ?, remarks = ?
+           expense_date = ?, expense_type = ?, amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, remarks = ?
          WHERE id = ? AND owner_id = ?`,
         [
           loanId,
@@ -3394,6 +3589,8 @@ export function createApiRouter(): Router {
           expenseType,
           amount,
           coerceLoanPaymentMode(b.paymentMode),
+          bankAccountId,
+          bankAccountName,
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.LoanExpense.remarks.maxLength),
           req.params.id,
           uid,
@@ -3748,8 +3945,8 @@ export function createApiRouter(): Router {
 
       await pool.query(
         `INSERT INTO invoices
-         (id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date, supplier_name, supplier_address, supplier_gstin, supplier_pan, supplier_state, supplier_state_code, supplier_contact, billed_to_name, billed_to_address, billed_to_gstin, billed_to_pan, buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date, date_of_completion, po_no, po_date, items, total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words, bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date, supplier_name, supplier_address, supplier_gstin, supplier_pan, supplier_state, supplier_state_code, supplier_contact, billed_to_name, billed_to_address, billed_to_gstin, billed_to_pan, buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date, date_of_completion, po_no, po_date, items, total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words, bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status, gst_hold_status, gst_hold_amount, gst_released_date, gst_released_bank_account_id, gst_released_bank_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3790,6 +3987,11 @@ export function createApiRouter(): Router {
           fields.jurisdictionNote,
           fields.certificationNote,
           fields.status,
+          fields.gstHoldStatus,
+          fields.gstHoldAmount,
+          fields.gstReleasedDate,
+          fields.gstReleasedBankAccountId,
+          fields.gstReleasedBankName,
         ],
       );
       res.status(201).json({ id });
@@ -3825,7 +4027,9 @@ export function createApiRouter(): Router {
            date_of_completion = ?, po_no = ?, po_date = ?, items = ?, total_taxable_amount = ?,
            total_cgst_amount = ?, total_sgst_amount = ?, total_invoice_value = ?, rounded_off_total = ?,
            amount_in_words = ?, bank_name = ?, bank_account_no = ?, bank_ifsc = ?,
-           jurisdiction_note = ?, certification_note = ?, status = ?
+           jurisdiction_note = ?, certification_note = ?, status = ?,
+           gst_hold_status = ?, gst_hold_amount = ?, gst_released_date = ?,
+           gst_released_bank_account_id = ?, gst_released_bank_name = ?
          WHERE id = ? AND owner_id = ?`,
         [
           fields.workOrderId,
@@ -3865,6 +4069,11 @@ export function createApiRouter(): Router {
           fields.jurisdictionNote,
           fields.certificationNote,
           fields.status,
+          fields.gstHoldStatus,
+          fields.gstHoldAmount,
+          fields.gstReleasedDate,
+          fields.gstReleasedBankAccountId,
+          fields.gstReleasedBankName,
           req.params.id,
           uid,
         ],
@@ -3878,7 +4087,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       const uid = req.authUser!.workspaceOwnerId;
       const [existing] = await pool.query<RowDataPacket[]>(
-        'SELECT status FROM invoices WHERE id = ? AND owner_id = ? LIMIT 1',
+        'SELECT status, total_taxable_amount, total_cgst_amount, total_sgst_amount, rounded_off_total FROM invoices WHERE id = ? AND owner_id = ? LIMIT 1',
         [req.params.id, uid],
       );
       if (!existing[0]) {
@@ -3893,11 +4102,79 @@ export function createApiRouter(): Router {
       const nextStatus = BLUEPRINT_LIMITS.Invoice.statuses.includes(req.body?.status as InvoiceStatus)
         ? (req.body.status as InvoiceStatus)
         : 'Draft';
-      await pool.query('UPDATE invoices SET status = ? WHERE id = ? AND owner_id = ?', [
-        nextStatus,
-        req.params.id,
-        uid,
-      ]);
+      const calc = computeApdclBillCalculation({
+        totalTaxableAmount: Number(existing[0].total_taxable_amount ?? 0),
+        totalCgstAmount: Number(existing[0].total_cgst_amount ?? 0),
+        totalSgstAmount: Number(existing[0].total_sgst_amount ?? 0),
+        totalAmount: Number(existing[0].rounded_off_total ?? 0),
+      });
+      const gstHoldStatus: InvoiceGstHoldStatus =
+        nextStatus === 'Paid' ? (calc.gstOnHoldAmount > 0 ? 'Held' : 'None') : 'None';
+      const gstHoldAmount =
+        nextStatus === 'Paid'
+          ? toNonNegNumber(
+              req.body?.gstHoldAmount !== undefined ? req.body.gstHoldAmount : calc.gstOnHoldAmount,
+            )
+          : 0;
+
+      await pool.query(
+        'UPDATE invoices SET status = ?, gst_hold_status = ?, gst_hold_amount = ? WHERE id = ? AND owner_id = ?',
+        [nextStatus, gstHoldStatus, gstHoldAmount, req.params.id, uid],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.patch(
+    '/invoices/:id/release-gst',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.workspaceOwnerId;
+      const b = req.body ?? {};
+      const releasedDate = String(b.releasedDate ?? '');
+      if (!isValidDateStr(releasedDate)) {
+        res.status(400).json({ error: 'GST Release Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const [existing] = await pool.query<RowDataPacket[]>(
+        'SELECT status, gst_hold_status, gst_hold_amount, total_taxable_amount, total_cgst_amount, total_sgst_amount, rounded_off_total FROM invoices WHERE id = ? AND owner_id = ? LIMIT 1',
+        [req.params.id, uid],
+      );
+      if (!existing[0]) {
+        res.status(404).json({ error: 'Invoice not found.' });
+        return;
+      }
+      if (String(existing[0].status ?? '') !== 'Paid') {
+        res.status(400).json({ error: 'Only Paid invoices can release GST on Hold.' });
+        return;
+      }
+      if (String(existing[0].gst_hold_status ?? 'None') === 'Released') {
+        res.status(400).json({ error: 'GST on Hold has already been released for this invoice.' });
+        return;
+      }
+      const calc = computeApdclBillCalculation({
+        totalTaxableAmount: Number(existing[0].total_taxable_amount ?? 0),
+        totalCgstAmount: Number(existing[0].total_cgst_amount ?? 0),
+        totalSgstAmount: Number(existing[0].total_sgst_amount ?? 0),
+        totalAmount: Number(existing[0].rounded_off_total ?? 0),
+      });
+      const gstHoldAmount =
+        toNonNegNumber(b.gstHoldAmount ?? existing[0].gst_hold_amount ?? 0) ||
+        calc.gstOnHoldAmount;
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
+
+      await pool.query(
+        `UPDATE invoices SET
+           gst_hold_status = 'Released',
+           gst_hold_amount = ?,
+           gst_released_date = ?,
+           gst_released_bank_account_id = ?,
+           gst_released_bank_name = ?
+         WHERE id = ? AND owner_id = ?`,
+        [gstHoldAmount, releasedDate, bankAccountId, bankAccountName, req.params.id, uid],
+      );
       res.json({ ok: true });
     }),
   );

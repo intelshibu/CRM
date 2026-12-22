@@ -419,6 +419,31 @@ async function main() {
       }
     }
 
+    const extraMigrCols: [string, string, string][] = [
+      ['labour_payments', 'bank_account_id', "ALTER TABLE labour_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+      ['labour_payments', 'bank_account_name', "ALTER TABLE labour_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+      ['vendor_transactions', 'bank_account_id', "ALTER TABLE vendor_transactions ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+      ['vendor_transactions', 'bank_account_name', "ALTER TABLE vendor_transactions ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+      ['project_expenses', 'bank_account_id', "ALTER TABLE project_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+      ['project_expenses', 'bank_account_name', "ALTER TABLE project_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+      ['gst_payments', 'bank_account_id', "ALTER TABLE gst_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+      ['gst_payments', 'bank_account_name', "ALTER TABLE gst_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+      ['loan_expenses', 'bank_account_id', "ALTER TABLE loan_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+      ['loan_expenses', 'bank_account_name', "ALTER TABLE loan_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+      ['invoices', 'gst_hold_status', "ALTER TABLE invoices ADD COLUMN gst_hold_status VARCHAR(16) NOT NULL DEFAULT 'None' AFTER status"],
+      ['invoices', 'gst_hold_amount', 'ALTER TABLE invoices ADD COLUMN gst_hold_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER gst_hold_status'],
+      ['invoices', 'gst_released_date', "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount"],
+      ['invoices', 'gst_released_bank_account_id', "ALTER TABLE invoices ADD COLUMN gst_released_bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER gst_released_date"],
+      ['invoices', 'gst_released_bank_name', "ALTER TABLE invoices ADD COLUMN gst_released_bank_name VARCHAR(160) NOT NULL DEFAULT '' AFTER gst_released_bank_account_id"],
+    ];
+    for (const [tbl, colName, ddl] of extraMigrCols) {
+      const [mCols] = await conn.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${tbl} LIKE ?`, [colName]);
+      if (mCols.length === 0) {
+        await conn.query(ddl);
+        console.log(`   Added missing column: ${tbl}.${colName}`);
+      }
+    }
+
     await conn.beginTransaction();
 
     // Insert user on first migration, but preserve any VPS password/2FA changes on subsequent syncs
@@ -623,10 +648,13 @@ async function main() {
       const balancePayments: BalancePaymentEntry[] = rawList
         ? rawList.map((item) => {
             const obj = (item ?? {}) as Record<string, unknown>;
+            const bId = String(obj.bankAccountId ?? '');
             return {
               amount: Number(obj.amount ?? 0),
               paymentDate: String(obj.paymentDate ?? ''),
               voucherNo: String(obj.voucherNo ?? ''),
+              ...(obj.paymentMode ? { paymentMode: coerceMode(obj.paymentMode) } : {}),
+              ...(bId ? { bankAccountId: bId, bankAccountName: String(obj.bankAccountName ?? '') } : {}),
             };
           })
         : legacyBalAmt > 0 || legacyBalDate || legacyBalVch
@@ -644,8 +672,8 @@ async function main() {
       );
 
       await conn.query(
-        `INSERT INTO labour_payments (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, voucher_no)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO labour_payments (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, bank_account_id, bank_account_name, voucher_no)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            worker_name = VALUES(worker_name), trade = VALUES(trade), payment_date = VALUES(payment_date),
@@ -654,7 +682,8 @@ async function main() {
            balance_paid_amount = VALUES(balance_paid_amount), balance_payment_date = VALUES(balance_payment_date),
            balance_voucher_no = VALUES(balance_voucher_no), balance_payments = VALUES(balance_payments),
            net_paid = VALUES(net_paid), balance_amount = VALUES(balance_amount),
-           payment_mode = VALUES(payment_mode), voucher_no = VALUES(voucher_no)`,
+           payment_mode = VALUES(payment_mode), bank_account_id = VALUES(bank_account_id),
+           bank_account_name = VALUES(bank_account_name), voucher_no = VALUES(voucher_no)`,
         [
           id,
           uid,
@@ -675,6 +704,8 @@ async function main() {
           netPaid,
           balanceAmount,
           coerceMode(d.paymentMode),
+          String(d.bankAccountId ?? ''),
+          String(d.bankAccountName ?? ''),
           String(d.voucherNo ?? ''),
         ],
       );
@@ -711,13 +742,14 @@ async function main() {
       });
 
       await conn.query(
-        `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, description)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, description)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            vendor_id = VALUES(vendor_id), vendor_name = VALUES(vendor_name),
            work_order_no = VALUES(work_order_no), tx_type = VALUES(tx_type), tx_date = VALUES(tx_date),
            amount = VALUES(amount), base_amount = VALUES(base_amount), gst_amount = VALUES(gst_amount),
            reference_no = VALUES(reference_no), payment_mode = VALUES(payment_mode),
+           bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
            description = VALUES(description)`,
         [
           id,
@@ -732,6 +764,8 @@ async function main() {
           breakdown.gstAmount,
           String(d.referenceNo ?? ''),
           String(d.paymentMode ?? 'Credit'),
+          String(d.bankAccountId ?? ''),
+          String(d.bankAccountName ?? ''),
           String(d.description ?? ''),
         ],
       );
@@ -739,12 +773,13 @@ async function main() {
 
     for (const { id, data: d } of projectExpenses) {
       await conn.query(
-        `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, status, voucher_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, status, voucher_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            expense_date = VALUES(expense_date), category = VALUES(category), title = VALUES(title),
            paid_to = VALUES(paid_to), amount = VALUES(amount), payment_mode = VALUES(payment_mode),
+           bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
            status = VALUES(status), voucher_no = VALUES(voucher_no), remarks = VALUES(remarks)`,
         [
           id,
@@ -757,6 +792,8 @@ async function main() {
           String(d.paidTo ?? ''),
           Number(d.amount ?? 0),
           coerceProjectExpenseMode(d.paymentMode),
+          String(d.bankAccountId ?? ''),
+          String(d.bankAccountName ?? ''),
           d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
           String(d.voucherNo ?? ''),
           String(d.remarks ?? ''),
@@ -766,11 +803,12 @@ async function main() {
 
     for (const { id, data: d } of gstPayments) {
       await conn.query(
-        `INSERT INTO gst_payments (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, challan_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO gst_payments (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, bank_account_id, bank_account_name, challan_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            payment_date = VALUES(payment_date), amount = VALUES(amount), payment_mode = VALUES(payment_mode),
+           bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
            challan_no = VALUES(challan_no), remarks = VALUES(remarks)`,
         [
           id,
@@ -780,6 +818,8 @@ async function main() {
           String(d.paymentDate ?? ''),
           Number(d.amount ?? 0),
           coerceMode(d.paymentMode),
+          String(d.bankAccountId ?? ''),
+          String(d.bankAccountName ?? ''),
           String(d.challanNo ?? ''),
           String(d.remarks ?? ''),
         ],
@@ -795,10 +835,12 @@ async function main() {
       const repayments: LoanRepaymentEntry[] = rawList
         ? rawList.map((item) => {
             const obj = (item ?? {}) as Record<string, unknown>;
+            const rBankId = String(obj.bankAccountId ?? '');
             return {
               amount: Number(obj.amount ?? 0),
               paidDate: String(obj.paidDate ?? ''),
               paymentMode: coerceMode(obj.paymentMode),
+              ...(rBankId ? { bankAccountId: rBankId, bankAccountName: String(obj.bankAccountName ?? '') } : {}),
             };
           })
         : legacyPaidAmount > 0 && legacyPaidDate
@@ -843,14 +885,15 @@ async function main() {
 
     for (const { id, data: d } of loanExpenses) {
       await conn.query(
-        `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, bank_account_id, bank_account_name, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            loan_id = VALUES(loan_id), borrower_name = VALUES(borrower_name),
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            client_name = VALUES(client_name), expense_date = VALUES(expense_date),
            expense_type = VALUES(expense_type), amount = VALUES(amount),
-           payment_mode = VALUES(payment_mode), remarks = VALUES(remarks)`,
+           payment_mode = VALUES(payment_mode), bank_account_id = VALUES(bank_account_id),
+           bank_account_name = VALUES(bank_account_name), remarks = VALUES(remarks)`,
         [
           id,
           uid,
@@ -863,6 +906,8 @@ async function main() {
           String(d.expenseType ?? 'Misc Exp'),
           Number(d.amount ?? 0),
           String(d.paymentMode ?? 'Bank Transfer'),
+          String(d.bankAccountId ?? ''),
+          String(d.bankAccountName ?? ''),
           String(d.remarks ?? ''),
         ],
       );
@@ -965,8 +1010,8 @@ async function main() {
       });
 
       await conn.query(
-        `INSERT INTO invoices (id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date, supplier_name, supplier_address, supplier_gstin, supplier_pan, supplier_state, supplier_state_code, supplier_contact, billed_to_name, billed_to_address, billed_to_gstin, billed_to_pan, buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date, date_of_completion, po_no, po_date, items, total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words, bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO invoices (id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date, supplier_name, supplier_address, supplier_gstin, supplier_pan, supplier_state, supplier_state_code, supplier_contact, billed_to_name, billed_to_address, billed_to_gstin, billed_to_pan, buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date, date_of_completion, po_no, po_date, items, total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words, bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status, gst_hold_status, gst_hold_amount, gst_released_date, gst_released_bank_account_id, gst_released_bank_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            invoice_no = VALUES(invoice_no), invoice_date = VALUES(invoice_date),
@@ -985,7 +1030,10 @@ async function main() {
            amount_in_words = VALUES(amount_in_words), bank_name = VALUES(bank_name),
            bank_account_no = VALUES(bank_account_no), bank_ifsc = VALUES(bank_ifsc),
            jurisdiction_note = VALUES(jurisdiction_note), certification_note = VALUES(certification_note),
-           status = VALUES(status)`,
+           status = VALUES(status), gst_hold_status = VALUES(gst_hold_status),
+           gst_hold_amount = VALUES(gst_hold_amount), gst_released_date = VALUES(gst_released_date),
+           gst_released_bank_account_id = VALUES(gst_released_bank_account_id),
+           gst_released_bank_name = VALUES(gst_released_bank_name)`,
         [
           id,
           uid,
@@ -1026,6 +1074,11 @@ async function main() {
           String(d.jurisdictionNote ?? ''),
           String(d.certificationNote ?? ''),
           String(d.status ?? 'Draft'),
+          String(d.gstHoldStatus ?? 'None'),
+          Number(d.gstHoldAmount ?? 0),
+          String(d.gstReleasedDate ?? ''),
+          String(d.gstReleasedBankAccountId ?? ''),
+          String(d.gstReleasedBankName ?? ''),
         ],
       );
     }

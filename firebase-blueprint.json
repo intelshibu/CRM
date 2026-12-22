@@ -441,6 +441,17 @@
           "type": "string",
           "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque"]
         },
+        "bankAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "bankAccountName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
         "voucherNo": {
           "type": "string",
           "minLength": 0,
@@ -594,6 +605,17 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 32
+        },
+        "bankAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "bankAccountName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
         },
         "description": {
           "type": "string",
@@ -788,6 +810,17 @@
           "type": "string",
           "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque", "None"]
         },
+        "bankAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "bankAccountName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
         "status": {
           "type": "string",
           "enum": ["Paid", "Unpaid"]
@@ -980,6 +1013,17 @@
         "paymentMode": {
           "type": "string",
           "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque"]
+        },
+        "bankAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "bankAccountName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
         },
         "remarks": {
           "type": "string",
@@ -1424,6 +1468,30 @@
           "type": "string",
           "enum": ["Draft", "Issued", "Paid", "Cancelled"]
         },
+        "gstHoldStatus": {
+          "type": "string",
+          "enum": ["None", "Held", "Released"]
+        },
+        "gstHoldAmount": {
+          "type": "number"
+        },
+        "gstReleasedDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$"
+        },
+        "gstReleasedBankAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "gstReleasedBankName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -1510,6 +1578,17 @@
         "paymentMode": {
           "type": "string",
           "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque"]
+        },
+        "bankAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "bankAccountName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
         },
         "challanNo": {
           "type": "string",
