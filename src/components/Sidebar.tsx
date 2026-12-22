@@ -80,7 +80,11 @@ export function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const isAdmin = user.role === 'Administrator';
-  const isRestrictedOperator = isClientRestrictedOperator(user.role, user.allowedClients);
+  const isRestrictedOperator = isClientRestrictedOperator(
+    user.role,
+    user.allowedClients,
+    user.allowedBorrowers,
+  );
   const visibleNavItems = isAdmin
     ? NAV_ITEMS
     : NAV_ITEMS.filter(
@@ -175,7 +179,16 @@ export function Sidebar({
             {isAdmin
               ? 'Administrator · Full Access'
               : isRestrictedOperator
-                ? `Operator · ${user.allowedClients.length} assigned ${user.allowedClients.length === 1 ? 'client' : 'clients'}`
+                ? `Operator · ${[
+                    user.allowedClients.length > 0
+                      ? `${user.allowedClients.length} ${user.allowedClients.length === 1 ? 'client' : 'clients'}`
+                      : '',
+                    user.allowedBorrowers.length > 0
+                      ? `${user.allowedBorrowers.length} ${user.allowedBorrowers.length === 1 ? 'borrower' : 'borrowers'}`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}`
                 : 'Operator · View & Export'}
           </p>
         </div>

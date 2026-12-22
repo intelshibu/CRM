@@ -36,7 +36,10 @@ import {
   generateTotpSecret,
   verifyTotpCodeBrowser,
 } from './totpClient';
-import { normalizeAllowedClients } from './clientAccess';
+import {
+  normalizeAllowedBorrowers,
+  normalizeAllowedClients,
+} from './clientAccess';
 import { BLUEPRINT_LIMITS, clampString } from './validation';
 import type { UserRole, WorkspaceMember } from '../types/domain';
 
@@ -48,6 +51,7 @@ export interface AppUser {
   role: UserRole;
   fullName: string;
   allowedClients: string[];
+  allowedBorrowers: string[];
 }
 
 export interface Pending2faChallenge {
@@ -134,6 +138,7 @@ let resolvedFirebaseMember: {
   role: UserRole;
   fullName: string;
   allowedClients: string[];
+  allowedBorrowers: string[];
 } | null = null;
 let firebaseGateSeq = 0;
 
@@ -154,6 +159,8 @@ function normalizeAppUser(
         : 'Administrator';
   const allowedClients =
     role === 'Operator' ? normalizeAllowedClients(raw.allowedClients) : [];
+  const allowedBorrowers =
+    role === 'Operator' ? normalizeAllowedBorrowers(raw.allowedBorrowers) : [];
   return {
     uid,
     email: raw.email ?? null,
@@ -162,6 +169,7 @@ function normalizeAppUser(
     role,
     fullName: String(raw.fullName ?? ''),
     allowedClients,
+    allowedBorrowers,
   };
 }
 
@@ -261,6 +269,7 @@ async function fetchFirebaseMemberProfile(fbUser: FirebaseUser): Promise<{
   role: UserRole;
   fullName: string;
   allowedClients: string[];
+  allowedBorrowers: string[];
 }> {
   if (resolvedFirebaseMember && resolvedFirebaseMember.uid === fbUser.uid) {
     return resolvedFirebaseMember;
@@ -271,6 +280,7 @@ async function fetchFirebaseMemberProfile(fbUser: FirebaseUser): Promise<{
     role: 'Administrator' as UserRole,
     fullName: '',
     allowedClients: [] as string[],
+    allowedBorrowers: [] as string[],
   };
   try {
     const memberSnap = await getDoc(doc(db, 'workspaceMembers', fbUser.uid));
@@ -285,12 +295,15 @@ async function fetchFirebaseMemberProfile(fbUser: FirebaseUser): Promise<{
             : 'Administrator';
       const allowedClients =
         role === 'Operator' ? normalizeAllowedClients(data?.allowedClients) : [];
+      const allowedBorrowers =
+        role === 'Operator' ? normalizeAllowedBorrowers(data?.allowedBorrowers) : [];
       profile = {
         uid: fbUser.uid,
         workspaceOwnerId,
         role,
         fullName: String(data?.name ?? ''),
         allowedClients,
+        allowedBorrowers,
       };
     }
   } catch {
@@ -328,6 +341,7 @@ async function resolveFirebaseUserGate(fbUser: FirebaseUser | null): Promise<voi
         role: memberProfile.role,
         fullName: memberProfile.fullName,
         allowedClients: memberProfile.allowedClients,
+        allowedBorrowers: memberProfile.allowedBorrowers,
       }),
     );
     return;
@@ -373,6 +387,7 @@ async function resolveFirebaseUserGate(fbUser: FirebaseUser | null): Promise<voi
       role: memberProfile.role,
       fullName: memberProfile.fullName,
       allowedClients: memberProfile.allowedClients,
+      allowedBorrowers: memberProfile.allowedBorrowers,
     }),
   );
 }
@@ -512,6 +527,7 @@ export async function verifySignIn2fa(code: string): Promise<void> {
       role: memberProfile.role,
       fullName: memberProfile.fullName,
       allowedClients: memberProfile.allowedClients,
+      allowedBorrowers: memberProfile.allowedBorrowers,
     }),
   );
 }
@@ -746,6 +762,7 @@ export async function reloadCurrentUser(): Promise<AppUser | null> {
     role: memberProfile.role,
     fullName: memberProfile.fullName,
     allowedClients: memberProfile.allowedClients,
+    allowedBorrowers: memberProfile.allowedBorrowers,
   });
   emitFirebaseAuth(refreshed);
   return refreshed;
@@ -783,6 +800,7 @@ export interface WorkspaceMemberInput {
   email: string;
   role: UserRole;
   allowedClients?: string[];
+  allowedBorrowers?: string[];
   password?: string;
 }
 
@@ -797,6 +815,8 @@ export async function listWorkspaceMembers(currentUser: AppUser): Promise<Worksp
           ...u,
           allowedClients:
             u.role === 'Operator' ? normalizeAllowedClients(u.allowedClients) : [],
+          allowedBorrowers:
+            u.role === 'Operator' ? normalizeAllowedBorrowers(u.allowedBorrowers) : [],
         }))
       : [];
   }
@@ -819,6 +839,7 @@ export async function listWorkspaceMembers(currentUser: AppUser): Promise<Worksp
       email: String(d.email ?? ''),
       role,
       allowedClients: role === 'Operator' ? normalizeAllowedClients(d.allowedClients) : [],
+      allowedBorrowers: role === 'Operator' ? normalizeAllowedBorrowers(d.allowedBorrowers) : [],
       isPrimaryOwner: false,
     };
   });
@@ -839,6 +860,7 @@ export async function listWorkspaceMembers(currentUser: AppUser): Promise<Worksp
         : 'Primary Workspace Owner',
     role: 'Administrator',
     allowedClients: [],
+    allowedBorrowers: [],
     isPrimaryOwner: true,
   };
   return [primaryOwnerRow, ...members];
@@ -858,6 +880,8 @@ export async function createWorkspaceMember(
   );
   const role: UserRole = input.role === 'Operator' ? 'Operator' : 'Administrator';
   const allowedClients = role === 'Operator' ? normalizeAllowedClients(input.allowedClients) : [];
+  const allowedBorrowers =
+    role === 'Operator' ? normalizeAllowedBorrowers(input.allowedBorrowers) : [];
   const password = String(input.password ?? '');
 
   if (!name) throw new Error('User Name is required.');
@@ -871,7 +895,16 @@ export async function createWorkspaceMember(
   if (IS_MARIADB_MODE) {
     const res = await apiRequest<{ user?: WorkspaceMember }>('/api/workspace-users', {
       method: 'POST',
-      body: JSON.stringify({ name, address, phone, email, role, allowedClients, password }),
+      body: JSON.stringify({
+        name,
+        address,
+        phone,
+        email,
+        role,
+        allowedClients,
+        allowedBorrowers,
+        password,
+      }),
     });
     if (!res?.user) {
       throw new Error('Unexpected response while creating workspace user.');
@@ -880,6 +913,10 @@ export async function createWorkspaceMember(
       ...res.user,
       allowedClients:
         res.user.role === 'Operator' ? normalizeAllowedClients(res.user.allowedClients) : [],
+      allowedBorrowers:
+        res.user.role === 'Operator'
+          ? normalizeAllowedBorrowers(res.user.allowedBorrowers)
+          : [],
     };
   }
 
@@ -910,6 +947,7 @@ export async function createWorkspaceMember(
     email,
     role,
     allowedClients,
+    allowedBorrowers,
     createdByUid: currentUser.uid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -924,6 +962,7 @@ export async function createWorkspaceMember(
     email,
     role,
     allowedClients,
+    allowedBorrowers,
     isPrimaryOwner: false,
   };
 }
@@ -939,6 +978,8 @@ export async function updateWorkspaceMember(
   const phone = clampString(input.phone.trim(), BLUEPRINT_LIMITS.WorkspaceMember.phone.maxLength);
   const role: UserRole = input.role === 'Operator' ? 'Operator' : 'Administrator';
   const allowedClients = role === 'Operator' ? normalizeAllowedClients(input.allowedClients) : [];
+  const allowedBorrowers =
+    role === 'Operator' ? normalizeAllowedBorrowers(input.allowedBorrowers) : [];
 
   if (!name) throw new Error('User Name is required.');
   if (memberId === currentUser.workspaceOwnerId && role !== 'Administrator') {
@@ -957,6 +998,7 @@ export async function updateWorkspaceMember(
         phone,
         role,
         allowedClients,
+        allowedBorrowers,
         password: input.password || '',
       }),
     });
@@ -977,6 +1019,7 @@ export async function updateWorkspaceMember(
     phone,
     role,
     allowedClients,
+    allowedBorrowers,
     updatedAt: serverTimestamp(),
   });
 }

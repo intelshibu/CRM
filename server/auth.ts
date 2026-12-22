@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { normalizeAllowedClients } from '../src/lib/clientAccess.ts';
+import {
+  normalizeAllowedBorrowers,
+  normalizeAllowedClients,
+} from '../src/lib/clientAccess.ts';
 
 export type AuthUserRole = 'Administrator' | 'Operator';
 
@@ -12,6 +15,7 @@ export interface AuthUserPayload {
   role: AuthUserRole;
   fullName: string;
   allowedClients: string[];
+  allowedBorrowers: string[];
 }
 
 export interface AuthedRequest extends Request {
@@ -64,6 +68,7 @@ export function signAuthToken(user: AuthUserPayload): string {
     role,
     fullName: user.fullName || '',
     allowedClients: role === 'Operator' ? normalizeAllowedClients(user.allowedClients) : [],
+    allowedBorrowers: role === 'Operator' ? normalizeAllowedBorrowers(user.allowedBorrowers) : [],
     purpose: 'session',
     exp: Date.now() + TOKEN_TTL_MS,
   };
@@ -83,6 +88,7 @@ function verifySignedPayload(token: string): {
   role: AuthUserRole;
   fullName: string;
   allowedClients: string[];
+  allowedBorrowers: string[];
   purpose: string;
 } | null {
   const parts = token.split('.');
@@ -108,6 +114,7 @@ function verifySignedPayload(token: string): {
       role?: unknown;
       fullName?: unknown;
       allowedClients?: unknown;
+      allowedBorrowers?: unknown;
       purpose?: unknown;
       exp?: unknown;
     };
@@ -127,6 +134,7 @@ function verifySignedPayload(token: string): {
       role,
       fullName: typeof raw.fullName === 'string' ? raw.fullName : '',
       allowedClients: role === 'Operator' ? normalizeAllowedClients(raw.allowedClients) : [],
+      allowedBorrowers: role === 'Operator' ? normalizeAllowedBorrowers(raw.allowedBorrowers) : [],
       purpose: typeof raw.purpose === 'string' ? raw.purpose : 'session',
     };
   } catch {
@@ -145,6 +153,7 @@ export function verifyAuthToken(token: string): AuthUserPayload | null {
     role: payload.role,
     fullName: payload.fullName,
     allowedClients: payload.allowedClients,
+    allowedBorrowers: payload.allowedBorrowers,
   };
 }
 
@@ -158,6 +167,7 @@ export function sign2faChallengeToken(user: AuthUserPayload): string {
     role,
     fullName: user.fullName || '',
     allowedClients: role === 'Operator' ? normalizeAllowedClients(user.allowedClients) : [],
+    allowedBorrowers: role === 'Operator' ? normalizeAllowedBorrowers(user.allowedBorrowers) : [],
     purpose: '2fa_challenge',
     exp: Date.now() + CHALLENGE_TTL_MS,
   };
@@ -180,6 +190,7 @@ export function verify2faChallengeToken(token: string): AuthUserPayload | null {
     role: payload.role,
     fullName: payload.fullName,
     allowedClients: payload.allowedClients,
+    allowedBorrowers: payload.allowedBorrowers,
   };
 }
 

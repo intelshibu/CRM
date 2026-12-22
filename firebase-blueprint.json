@@ -1549,6 +1549,16 @@
             "maxLength": 120
           }
         },
+        "allowedBorrowers": {
+          "type": "array",
+          "description": "Optional list of borrower names whose loans and loan expenses this Operator can view.",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
         "createdByUid": {
           "type": "string",
           "minLength": 1,

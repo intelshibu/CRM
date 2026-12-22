@@ -35,7 +35,7 @@ export interface ScopableOperationsData {
   projectBills: ProjectBill[];
 }
 
-export function normalizeAllowedClients(raw: unknown): string[] {
+function normalizeNameList(raw: unknown, maxItems: number, maxLength: number): string[] {
   let list: unknown[] = [];
   if (Array.isArray(raw)) {
     list = raw;
@@ -58,53 +58,75 @@ export function normalizeAllowedClients(raw: unknown): string[] {
   const out: string[] = [];
   for (const item of list) {
     if (typeof item !== 'string') continue;
-    const cleaned = clampString(
-      item.trim(),
-      BLUEPRINT_LIMITS.WorkspaceMember.clientNameMaxLength,
-    );
+    const cleaned = clampString(item.trim(), maxLength);
     if (!cleaned) continue;
     const key = cleaned.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(cleaned);
-    if (out.length >= BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedClients) break;
+    if (out.length >= maxItems) break;
   }
   return out;
+}
+
+export function normalizeAllowedClients(raw: unknown): string[] {
+  return normalizeNameList(
+    raw,
+    BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedClients,
+    BLUEPRINT_LIMITS.WorkspaceMember.clientNameMaxLength,
+  );
+}
+
+export function normalizeAllowedBorrowers(raw: unknown): string[] {
+  return normalizeNameList(
+    raw,
+    BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedBorrowers,
+    BLUEPRINT_LIMITS.WorkspaceMember.borrowerNameMaxLength,
+  );
 }
 
 export function isClientRestrictedOperator(
   role: string | undefined,
   allowedClients: string[] | undefined,
+  allowedBorrowers?: string[] | undefined,
 ): boolean {
-  return role === 'Operator' && Array.isArray(allowedClients) && allowedClients.length > 0;
+  if (role !== 'Operator') return false;
+  const hasClients = Array.isArray(allowedClients) && allowedClients.length > 0;
+  const hasBorrowers = Array.isArray(allowedBorrowers) && allowedBorrowers.length > 0;
+  return hasClients || hasBorrowers;
 }
 
 export function filterOperationsByAllowedClients<T extends ScopableOperationsData>(
   data: T,
   allowedClients: string[],
+  allowedBorrowers: string[] = [],
 ): T {
-  const normalized = normalizeAllowedClients(allowedClients);
-  if (normalized.length === 0) {
+  const normClients = normalizeAllowedClients(allowedClients);
+  const normBorrowers = normalizeAllowedBorrowers(allowedBorrowers);
+  if (normClients.length === 0 && normBorrowers.length === 0) {
     return data;
   }
 
-  const allowedClientSet = new Set(normalized.map((c) => c.toLowerCase()));
+  const hasClientScope = normClients.length > 0;
+  const hasBorrowerScope = normBorrowers.length > 0;
 
-  const workOrders = data.workOrders.filter((wo) =>
-    allowedClientSet.has(String(wo.clientName ?? '').trim().toLowerCase()),
-  );
+  let workOrders = data.workOrders;
+  let purchaseOrders = data.purchaseOrders;
+  let earnestMoney = data.earnestMoney;
+  let securityDeposits = data.securityDeposits;
+  let inventoryItems = data.inventoryItems;
+  let labourPayments = data.labourPayments;
+  let vendorTransactions = data.vendorTransactions;
+  let vendors = data.vendors;
+  let gstPayments = data.gstPayments;
+  let projectExpenses = data.projectExpenses;
+  let invoices = data.invoices;
+  let projectBills = data.projectBills;
 
+  const allowedClientSet = new Set(normClients.map((c) => c.toLowerCase()));
   const allowedWoIds = new Set<string>();
   const allowedWoNos = new Set<string>();
   const allowedPoNos = new Set<string>();
-
-  for (const wo of workOrders) {
-    if (wo.id) allowedWoIds.add(wo.id);
-    const woNo = String(wo.workOrderNo ?? '').trim().toLowerCase();
-    if (woNo) allowedWoNos.add(woNo);
-    const poNo = String(wo.poNumber ?? '').trim().toLowerCase();
-    if (poNo) allowedPoNos.add(poNo);
-  }
 
   const matchesWorkOrder = (workOrderId?: string, workOrderNo?: string): boolean => {
     if (workOrderId && allowedWoIds.has(workOrderId)) return true;
@@ -113,85 +135,116 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     return false;
   };
 
-  const purchaseOrders = data.purchaseOrders.filter((po) =>
-    matchesWorkOrder(po.workOrderId, po.workOrderNo),
-  );
-  const allowedPoIds = new Set<string>();
-  for (const po of purchaseOrders) {
-    if (po.id) allowedPoIds.add(po.id);
-    const poNo = String(po.poNumber ?? '').trim().toLowerCase();
-    if (poNo) allowedPoNos.add(poNo);
+  if (hasClientScope) {
+    workOrders = data.workOrders.filter((wo) =>
+      allowedClientSet.has(String(wo.clientName ?? '').trim().toLowerCase()),
+    );
+
+    for (const wo of workOrders) {
+      if (wo.id) allowedWoIds.add(wo.id);
+      const woNo = String(wo.workOrderNo ?? '').trim().toLowerCase();
+      if (woNo) allowedWoNos.add(woNo);
+      const poNo = String(wo.poNumber ?? '').trim().toLowerCase();
+      if (poNo) allowedPoNos.add(poNo);
+    }
+
+    purchaseOrders = data.purchaseOrders.filter((po) =>
+      matchesWorkOrder(po.workOrderId, po.workOrderNo),
+    );
+    const allowedPoIds = new Set<string>();
+    for (const po of purchaseOrders) {
+      if (po.id) allowedPoIds.add(po.id);
+      const poNo = String(po.poNumber ?? '').trim().toLowerCase();
+      if (poNo) allowedPoNos.add(poNo);
+    }
+
+    earnestMoney = data.earnestMoney.filter((emd) =>
+      matchesWorkOrder(emd.workOrderId, emd.workOrderNo),
+    );
+
+    securityDeposits = data.securityDeposits.filter((sd) => {
+      if (matchesWorkOrder(sd.workOrderId, sd.workOrderNo)) return true;
+      if (sd.poId && allowedPoIds.has(sd.poId)) return true;
+      const poNo = String(sd.poNumber ?? '').trim().toLowerCase();
+      if (poNo && allowedPoNos.has(poNo)) return true;
+      return false;
+    });
+
+    inventoryItems = data.inventoryItems.filter((item) => {
+      const no = String(item.workOrderNo ?? '').trim().toLowerCase();
+      return Boolean(no && allowedWoNos.has(no));
+    });
+
+    labourPayments = data.labourPayments.filter((lp) =>
+      matchesWorkOrder(lp.workOrderId, lp.workOrderNo),
+    );
+
+    vendorTransactions = data.vendorTransactions.filter((tx) => {
+      const no = String(tx.workOrderNo ?? '').trim().toLowerCase();
+      return Boolean(no && allowedWoNos.has(no));
+    });
+    const allowedVendorIds = new Set(
+      vendorTransactions.map((tx) => tx.vendorId).filter(Boolean),
+    );
+    vendors = data.vendors.filter((v) => allowedVendorIds.has(v.id));
+
+    gstPayments = data.gstPayments.filter((gp) =>
+      matchesWorkOrder(gp.workOrderId, gp.workOrderNo),
+    );
+
+    projectExpenses = data.projectExpenses.filter((pe) =>
+      matchesWorkOrder(pe.workOrderId, pe.workOrderNo),
+    );
+
+    invoices = data.invoices.filter((inv) => {
+      if (matchesWorkOrder(inv.workOrderId, inv.workOrderNo)) return true;
+      const poNo = String(inv.poNo ?? '').trim().toLowerCase();
+      return Boolean(poNo && allowedPoNos.has(poNo));
+    });
+    const allowedInvoiceNos = new Set<string>();
+    for (const inv of invoices) {
+      const invNo = String(inv.invoiceNo ?? '').trim().toLowerCase();
+      if (invNo) allowedInvoiceNos.add(invNo);
+    }
+
+    projectBills = data.projectBills.filter((bill) => {
+      if (matchesWorkOrder(bill.workOrderId, bill.workOrderNo)) return true;
+      const poNo = String(bill.poNo ?? '').trim().toLowerCase();
+      if (poNo && allowedPoNos.has(poNo)) return true;
+      const billNo = String(bill.billNo ?? '').trim().toLowerCase();
+      if (billNo && allowedInvoiceNos.has(billNo)) return true;
+      return false;
+    });
   }
 
-  const earnestMoney = data.earnestMoney.filter((emd) =>
-    matchesWorkOrder(emd.workOrderId, emd.workOrderNo),
-  );
+  let loans = data.loans;
+  let loanExpenses = data.loanExpenses;
 
-  const securityDeposits = data.securityDeposits.filter((sd) => {
-    if (matchesWorkOrder(sd.workOrderId, sd.workOrderNo)) return true;
-    if (sd.poId && allowedPoIds.has(sd.poId)) return true;
-    const poNo = String(sd.poNumber ?? '').trim().toLowerCase();
-    if (poNo && allowedPoNos.has(poNo)) return true;
-    return false;
-  });
-
-  const inventoryItems = data.inventoryItems.filter((item) => {
-    const no = String(item.workOrderNo ?? '').trim().toLowerCase();
-    return Boolean(no && allowedWoNos.has(no));
-  });
-
-  const labourPayments = data.labourPayments.filter((lp) =>
-    matchesWorkOrder(lp.workOrderId, lp.workOrderNo),
-  );
-
-  const vendorTransactions = data.vendorTransactions.filter((tx) => {
-    const no = String(tx.workOrderNo ?? '').trim().toLowerCase();
-    return Boolean(no && allowedWoNos.has(no));
-  });
-  const allowedVendorIds = new Set(
-    vendorTransactions.map((tx) => tx.vendorId).filter(Boolean),
-  );
-  const vendors = data.vendors.filter((v) => allowedVendorIds.has(v.id));
-
-  const gstPayments = data.gstPayments.filter((gp) =>
-    matchesWorkOrder(gp.workOrderId, gp.workOrderNo),
-  );
-
-  const projectExpenses = data.projectExpenses.filter((pe) =>
-    matchesWorkOrder(pe.workOrderId, pe.workOrderNo),
-  );
-
-  const loanExpenses = data.loanExpenses.filter((le) => {
-    if (matchesWorkOrder(le.workOrderId, le.workOrderNo)) return true;
-    const client = String(le.clientName ?? '').trim().toLowerCase();
-    return Boolean(client && allowedClientSet.has(client));
-  });
-  const allowedLoanIds = new Set(
-    loanExpenses.map((le) => le.loanId).filter(Boolean),
-  );
-  const loans = data.loans.filter((loan) => allowedLoanIds.has(loan.id));
-
-  const invoices = data.invoices.filter((inv) => {
-    if (matchesWorkOrder(inv.workOrderId, inv.workOrderNo)) return true;
-    const poNo = String(inv.poNo ?? '').trim().toLowerCase();
-    return Boolean(poNo && allowedPoNos.has(poNo));
-  });
-  const allowedInvoiceNos = new Set<string>();
-  for (const inv of invoices) {
-    const invNo = String(inv.invoiceNo ?? '').trim().toLowerCase();
-    if (invNo) allowedInvoiceNos.add(invNo);
+  if (hasBorrowerScope) {
+    const allowedBorrowerSet = new Set(normBorrowers.map((b) => b.toLowerCase()));
+    loans = data.loans.filter((loan) =>
+      allowedBorrowerSet.has(String(loan.borrowerName ?? '').trim().toLowerCase()),
+    );
+    const allowedLoanIds = new Set(loans.map((loan) => loan.id).filter(Boolean));
+    loanExpenses = data.loanExpenses.filter((le) => {
+      const borrower = String(le.borrowerName ?? '').trim().toLowerCase();
+      if (borrower && allowedBorrowerSet.has(borrower)) return true;
+      if (le.loanId && allowedLoanIds.has(le.loanId)) return true;
+      return false;
+    });
+  } else if (hasClientScope) {
+    loanExpenses = data.loanExpenses.filter((le) => {
+      if (matchesWorkOrder(le.workOrderId, le.workOrderNo)) return true;
+      const client = String(le.clientName ?? '').trim().toLowerCase();
+      return Boolean(client && allowedClientSet.has(client));
+    });
+    const allowedLoanIds = new Set(
+      loanExpenses.map((le) => le.loanId).filter(Boolean),
+    );
+    loans = data.loans.filter((loan) => allowedLoanIds.has(loan.id));
   }
 
-  const projectBills = data.projectBills.filter((bill) => {
-    if (matchesWorkOrder(bill.workOrderId, bill.workOrderNo)) return true;
-    const poNo = String(bill.poNo ?? '').trim().toLowerCase();
-    if (poNo && allowedPoNos.has(poNo)) return true;
-    const billNo = String(bill.billNo ?? '').trim().toLowerCase();
-    if (billNo && allowedInvoiceNos.has(billNo)) return true;
-    return false;
-  });
-
-  // Official firm documents are company-wide, not scoped to a single client/project
+  // Official firm documents are company-wide, hidden for scoped operators
   const firmDocuments: FirmDocument[] = [];
 
   return {

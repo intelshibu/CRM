@@ -16,6 +16,8 @@ export const BLUEPRINT_LIMITS = {
     roles: ['Administrator', 'Operator'] as const,
     maxAllowedClients: 50,
     clientNameMaxLength: 120,
+    maxAllowedBorrowers: 50,
+    borrowerNameMaxLength: 120,
   },
   WorkOrder: {
     workOrderNo: { minLength: 1, maxLength: 64 },

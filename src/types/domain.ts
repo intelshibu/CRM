@@ -22,6 +22,7 @@ export interface WorkspaceMember {
   email: string;
   role: UserRole;
   allowedClients?: string[];
+  allowedBorrowers?: string[];
   isPrimaryOwner?: boolean;
   totpEnabled?: boolean;
 }

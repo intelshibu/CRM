@@ -144,7 +144,11 @@ function DashboardShell() {
 
   const workspaceUid = user?.workspaceOwnerId || user?.uid;
   const isAdmin = user?.role === 'Administrator';
-  const isRestrictedOperator = isClientRestrictedOperator(user?.role, user?.allowedClients);
+  const isRestrictedOperator = isClientRestrictedOperator(
+    user?.role,
+    user?.allowedClients,
+    user?.allowedBorrowers,
+  );
 
   useEffect(() => {
     if (
@@ -159,7 +163,11 @@ function DashboardShell() {
   const rawOps = useOperationsData(authReady, workspaceUid);
   const ops = useMemo(() => {
     if (isRestrictedOperator && user) {
-      return filterOperationsByAllowedClients(rawOps, user.allowedClients);
+      return filterOperationsByAllowedClients(
+        rawOps,
+        user.allowedClients,
+        user.allowedBorrowers,
+      );
     }
     return rawOps;
   }, [rawOps, isRestrictedOperator, user]);
@@ -308,8 +316,20 @@ function DashboardShell() {
         <main className="flex-1 p-6 max-w-[1440px] w-full mx-auto space-y-5">
           {isRestrictedOperator && (
             <div className="bg-blue-50/90 border border-blue-200 rounded-lg px-4 py-2.5 text-xs text-blue-950">
-              <span className="font-semibold">Client-Scoped View:</span> Showing records for{' '}
-              <span className="font-semibold">{user.allowedClients.join(', ')}</span> only.
+              <span className="font-semibold">Scoped View:</span> Showing records for{' '}
+              {user.allowedClients.length > 0 && (
+                <>
+                  clients <span className="font-semibold">{user.allowedClients.join(', ')}</span>
+                </>
+              )}
+              {user.allowedClients.length > 0 && user.allowedBorrowers.length > 0 && ' and '}
+              {user.allowedBorrowers.length > 0 && (
+                <>
+                  borrowers{' '}
+                  <span className="font-semibold">{user.allowedBorrowers.join(', ')}</span>
+                </>
+              )}{' '}
+              only.
             </div>
           )}
           {!IS_MARIADB_MODE && !user.emailVerified && isAdmin && (
@@ -580,6 +600,8 @@ function DashboardShell() {
               user={user}
               workspace={ops.workspace}
               workOrders={rawOps.workOrders}
+              loans={rawOps.loans}
+              loanExpenses={rawOps.loanExpenses}
             />
           )}
         </main>

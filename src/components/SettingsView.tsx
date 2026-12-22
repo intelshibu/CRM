@@ -26,12 +26,17 @@ import {
   type AppUser,
 } from '../lib/authSession';
 import { IS_MARIADB_MODE } from '../lib/backendConfig';
-import { normalizeAllowedClients } from '../lib/clientAccess';
+import {
+  normalizeAllowedBorrowers,
+  normalizeAllowedClients,
+} from '../lib/clientAccess';
 import { upsertWorkspaceProfile } from '../lib/firestoreService';
 import { formatSecretForDisplay, generateQrDataUrl } from '../lib/totpClient';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
 import type {
   CurrencyCode,
+  Loan,
+  LoanExpense,
   UserRole,
   WorkOrder,
   WorkspaceMember,
@@ -43,9 +48,17 @@ interface SettingsViewProps {
   user: AppUser;
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
+  loans: Loan[];
+  loanExpenses: LoanExpense[];
 }
 
-export function SettingsView({ user, workspace, workOrders }: SettingsViewProps) {
+export function SettingsView({
+  user,
+  workspace,
+  workOrders,
+  loans,
+  loanExpenses,
+}: SettingsViewProps) {
   const uid = user.workspaceOwnerId || user.uid;
   const userEmail = user.email;
   const emailVerified = user.emailVerified;
@@ -93,9 +106,11 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
     address: '',
     role: 'Operator' as UserRole,
     allowedClients: [] as string[],
+    allowedBorrowers: [] as string[],
     password: '',
   });
   const [clientSearch, setClientSearch] = useState('');
+  const [borrowerSearch, setBorrowerSearch] = useState('');
   const [userSaving, setUserSaving] = useState(false);
   const [userFormError, setUserFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceMember | null>(null);
@@ -147,6 +162,64 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
       return {
         ...prev,
         allowedClients: [...prev.allowedClients, clientName.trim()],
+      };
+    });
+  };
+
+  const borrowerOptions = useMemo(() => {
+    const map = new Map<string, { name: string; loanCount: number }>();
+    for (const loan of loans) {
+      const name = String(loan.borrowerName ?? '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.loanCount += 1;
+      } else {
+        map.set(key, { name, loanCount: 1 });
+      }
+    }
+    for (const le of loanExpenses) {
+      const name = String(le.borrowerName ?? '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { name, loanCount: 0 });
+      }
+    }
+    for (const assigned of userForm.allowedBorrowers) {
+      const name = assigned.trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { name, loanCount: 0 });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [loans, loanExpenses, userForm.allowedBorrowers]);
+
+  const filteredBorrowerOptions = useMemo(() => {
+    const q = borrowerSearch.trim().toLowerCase();
+    if (!q) return borrowerOptions;
+    return borrowerOptions.filter((b) => b.name.toLowerCase().includes(q));
+  }, [borrowerOptions, borrowerSearch]);
+
+  const toggleAllowedBorrower = (borrowerName: string) => {
+    const key = borrowerName.trim().toLowerCase();
+    setUserForm((prev) => {
+      const exists = prev.allowedBorrowers.some((b) => b.toLowerCase() === key);
+      if (exists) {
+        return {
+          ...prev,
+          allowedBorrowers: prev.allowedBorrowers.filter((b) => b.toLowerCase() !== key),
+        };
+      }
+      if (prev.allowedBorrowers.length >= BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedBorrowers) {
+        return prev;
+      }
+      return {
+        ...prev,
+        allowedBorrowers: [...prev.allowedBorrowers, borrowerName.trim()],
       };
     });
   };
@@ -205,9 +278,11 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
       address: '',
       role: 'Operator',
       allowedClients: [],
+      allowedBorrowers: [],
       password: '',
     });
     setClientSearch('');
+    setBorrowerSearch('');
     setUserFormError(null);
     setUserModalOpen(true);
   };
@@ -222,9 +297,12 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
       role: member.role,
       allowedClients:
         member.role === 'Operator' ? normalizeAllowedClients(member.allowedClients) : [],
+      allowedBorrowers:
+        member.role === 'Operator' ? normalizeAllowedBorrowers(member.allowedBorrowers) : [],
       password: '',
     });
     setClientSearch('');
+    setBorrowerSearch('');
     setUserFormError(null);
     setUserModalOpen(true);
   };
@@ -253,6 +331,8 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
 
     const allowedClients =
       userForm.role === 'Operator' ? normalizeAllowedClients(userForm.allowedClients) : [];
+    const allowedBorrowers =
+      userForm.role === 'Operator' ? normalizeAllowedBorrowers(userForm.allowedBorrowers) : [];
 
     setUserSaving(true);
     try {
@@ -263,6 +343,7 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
           phone: userForm.phone,
           role: userForm.role,
           allowedClients,
+          allowedBorrowers,
           password: IS_MARIADB_MODE ? userForm.password : undefined,
         });
         setMembersNotice(`Updated user ${userForm.name.trim()} (${userForm.role}).`);
@@ -274,6 +355,7 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
           email: userForm.email,
           role: userForm.role,
           allowedClients,
+          allowedBorrowers,
           password: userForm.password,
         });
         setMembersNotice(`Added ${created.name} (${created.email}) as ${created.role}.`);
@@ -945,7 +1027,7 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
                   <th className="py-2.5 px-3.5 whitespace-nowrap">Phone No</th>
                   <th className="py-2.5 px-3.5">Address</th>
                   <th className="py-2.5 px-3.5">Role</th>
-                  <th className="py-2.5 px-3.5">Client Access</th>
+                  <th className="py-2.5 px-3.5">Client &amp; Borrower Access</th>
                   <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
@@ -970,6 +1052,10 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
                     const assignedClients =
                       member.role === 'Operator'
                         ? normalizeAllowedClients(member.allowedClients)
+                        : [];
+                    const assignedBorrowers =
+                      member.role === 'Operator'
+                        ? normalizeAllowedBorrowers(member.allowedBorrowers)
                         : [];
 
                     return (
@@ -1011,17 +1097,54 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
                             {member.role}
                           </span>
                         </td>
-                        <td className="py-3 px-3.5 max-w-[220px]">
-                          {member.role === 'Administrator' || assignedClients.length === 0 ? (
-                            <span className="text-[11px] text-slate-500">All Clients</span>
+                        <td className="py-3 px-3.5 max-w-[240px]">
+                          {member.role === 'Administrator' ||
+                          (assignedClients.length === 0 && assignedBorrowers.length === 0) ? (
+                            <span className="text-[11px] text-slate-500">All Clients &amp; Borrowers</span>
                           ) : (
-                            <div
-                              className="text-[11px] font-medium text-blue-800 leading-snug"
-                              title={assignedClients.join(', ')}
-                            >
-                              {assignedClients.length <= 2
-                                ? assignedClients.join(', ')
-                                : `${assignedClients.slice(0, 2).join(', ')} +${assignedClients.length - 2} more`}
+                            <div className="space-y-1 text-[11px] leading-snug">
+                              <div
+                                className={
+                                  assignedClients.length > 0
+                                    ? 'font-medium text-blue-800'
+                                    : 'text-slate-500'
+                                }
+                                title={
+                                  assignedClients.length > 0
+                                    ? `Clients: ${assignedClients.join(', ')}`
+                                    : 'All clients'
+                                }
+                              >
+                                <span className="text-slate-500 font-normal">Clients: </span>
+                                {assignedClients.length === 0
+                                  ? 'All'
+                                  : assignedClients.length <= 2
+                                    ? assignedClients.join(', ')
+                                    : `${assignedClients.slice(0, 2).join(', ')} +${assignedClients.length - 2} more`}
+                              </div>
+                              <div
+                                className={
+                                  assignedBorrowers.length > 0
+                                    ? 'font-medium text-emerald-800'
+                                    : 'text-slate-500'
+                                }
+                                title={
+                                  assignedBorrowers.length > 0
+                                    ? `Borrowers: ${assignedBorrowers.join(', ')}`
+                                    : assignedClients.length > 0
+                                      ? 'Client-linked borrowers only'
+                                      : 'All borrowers'
+                                }
+                              >
+                                <span className="text-slate-500 font-normal">Borrowers: </span>
+                                {assignedBorrowers.length === 0
+                                  ? assignedClients.length > 0
+                                    ? 'Client-linked'
+                                    : 'All'
+                                  : assignedBorrowers.length <= 2
+                                    ? assignedBorrowers.join(', ')
+                                    : `${assignedBorrowers.slice(0, 2).join(', ')} +${assignedBorrowers.length - 2} more`}
+                              </div>
                             </div>
                           )}
                         </td>
@@ -1156,6 +1279,7 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
                     ...f,
                     role: nextRole,
                     allowedClients: nextRole === 'Administrator' ? [] : f.allowedClients,
+                    allowedBorrowers: nextRole === 'Administrator' ? [] : f.allowedBorrowers,
                   }));
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100 disabled:text-slate-500"
@@ -1282,10 +1406,111 @@ export function SettingsView({ user, workspace, workOrders }: SettingsViewProps)
                   ? 'Access scope: All clients and projects'
                   : `Selected (${userForm.allowedClients.length}/${BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedClients}): ${userForm.allowedClients.join(', ')}`}
               </div>
+
+              <div className="pt-3 mt-3 border-t border-slate-200 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-800">
+                      Name of Borrower Access (Multi-Select)
+                    </label>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Select one or more borrowers whose loans and loan expenses this Operator can view. Leave empty to follow the client scope above (or all borrowers if no clients are selected).
+                    </p>
+                  </div>
+                  {borrowerOptions.length > 0 && (
+                    <div className="flex items-center gap-2 text-[11px] shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setUserForm((f) => ({
+                            ...f,
+                            allowedBorrowers: borrowerOptions
+                              .slice(0, BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedBorrowers)
+                              .map((b) => b.name),
+                          }))
+                        }
+                        className="font-medium text-blue-700 hover:underline cursor-pointer"
+                      >
+                        Select All
+                      </button>
+                      <span className="text-slate-300">|</span>
+                      <button
+                        type="button"
+                        onClick={() => setUserForm((f) => ({ ...f, allowedBorrowers: [] }))}
+                        className="font-medium text-slate-600 hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {borrowerOptions.length > 5 && (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={borrowerSearch}
+                      onChange={(e) => setBorrowerSearch(e.target.value)}
+                      placeholder="Filter borrower names..."
+                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                    />
+                  </div>
+                )}
+
+                {borrowerOptions.length === 0 ? (
+                  <div className="text-xs text-slate-500 py-2">
+                    No borrowers found yet. Add a loan entry first to assign specific borrowers to an Operator.
+                  </div>
+                ) : filteredBorrowerOptions.length === 0 ? (
+                  <div className="text-xs text-slate-500 py-2">
+                    No borrower names match &ldquo;{borrowerSearch}&rdquo;.
+                  </div>
+                ) : (
+                  <div className="max-h-40 overflow-y-auto bg-white border border-slate-200 rounded-md divide-y divide-slate-100">
+                    {filteredBorrowerOptions.map((opt) => {
+                      const checked = userForm.allowedBorrowers.some(
+                        (b) => b.toLowerCase() === opt.name.toLowerCase(),
+                      );
+                      return (
+                        <label
+                          key={opt.name.toLowerCase()}
+                          className={`flex items-center justify-between gap-3 px-3 py-2 text-xs cursor-pointer hover:bg-slate-50 ${
+                            checked ? 'bg-emerald-50/70' : ''
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleAllowedBorrower(opt.name)}
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                            />
+                            <span className="font-medium text-slate-800 truncate">{opt.name}</span>
+                          </span>
+                          <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+                            {opt.loanCount === 0
+                              ? 'Expenses only'
+                              : `${opt.loanCount} ${opt.loanCount === 1 ? 'loan' : 'loans'}`}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="text-[11px] font-medium text-slate-600">
+                  {userForm.allowedBorrowers.length === 0
+                    ? userForm.allowedClients.length > 0
+                      ? 'Borrower scope: Linked to selected clients only'
+                      : 'Borrower scope: All borrowers'
+                    : `Selected (${userForm.allowedBorrowers.length}/${BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedBorrowers}): ${userForm.allowedBorrowers.join(', ')}`}
+                </div>
+              </div>
             </div>
           ) : (
             <div className="rounded-md border border-indigo-100 bg-indigo-50/50 px-3 py-2 text-[11px] text-indigo-900">
-              Administrators automatically have full access to all clients, projects, and workspace settings.
+              Administrators automatically have full access to all clients, projects, borrowers, and workspace settings.
             </div>
           )}
 

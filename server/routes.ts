@@ -45,6 +45,7 @@ import { coerceCircleName, computeSdWithdrawalReminder } from '../src/lib/sdRemi
 import {
   filterOperationsByAllowedClients,
   isClientRestrictedOperator,
+  normalizeAllowedBorrowers,
   normalizeAllowedClients,
 } from '../src/lib/clientAccess.ts';
 import type {
@@ -594,6 +595,10 @@ async function ensureUserTotpColumns(pool: Pool): Promise<void> {
           'ALTER TABLE users ADD COLUMN allowed_clients TEXT NULL AFTER role',
         ],
         [
+          'allowed_borrowers',
+          'ALTER TABLE users ADD COLUMN allowed_borrowers TEXT NULL AFTER allowed_clients',
+        ],
+        [
           'totp_enabled',
           'ALTER TABLE users ADD COLUMN totp_enabled TINYINT(1) NOT NULL DEFAULT 0 AFTER email_verified',
         ],
@@ -921,6 +926,7 @@ export function createApiRouter(): Router {
         workspaceOwnerId: uid,
         role: 'Administrator' as UserRole,
         allowedClients: [] as string[],
+        allowedBorrowers: [] as string[],
         fullName: '',
       };
       const token = signAuthToken(user);
@@ -941,7 +947,7 @@ export function createApiRouter(): Router {
       }
 
       const [rows] = await pool.query<RowDataPacket[]>(
-        'SELECT id, email, password_hash, email_verified, workspace_owner_id, role, allowed_clients, full_name, totp_enabled, totp_secret FROM users WHERE LOWER(email) = ? LIMIT 1',
+        'SELECT id, email, password_hash, email_verified, workspace_owner_id, role, allowed_clients, allowed_borrowers, full_name, totp_enabled, totp_secret FROM users WHERE LOWER(email) = ? LIMIT 1',
         [email],
       );
       const userRow = rows[0];
@@ -956,6 +962,8 @@ export function createApiRouter(): Router {
         uid === workspaceOwnerId ? 'Administrator' : coerceUserRole(userRow.role);
       const allowedClients =
         role === 'Operator' ? normalizeAllowedClients(userRow.allowed_clients) : [];
+      const allowedBorrowers =
+        role === 'Operator' ? normalizeAllowedBorrowers(userRow.allowed_borrowers) : [];
       const user = {
         uid,
         email: String(userRow.email),
@@ -964,6 +972,7 @@ export function createApiRouter(): Router {
         role,
         fullName: String(userRow.full_name ?? ''),
         allowedClients,
+        allowedBorrowers,
       };
 
       const totpEnabled = Number(userRow.totp_enabled) === 1;
@@ -1001,7 +1010,7 @@ export function createApiRouter(): Router {
       }
 
       const [rows] = await pool.query<RowDataPacket[]>(
-        'SELECT id, email, email_verified, workspace_owner_id, role, allowed_clients, full_name, totp_enabled, totp_secret FROM users WHERE id = ? LIMIT 1',
+        'SELECT id, email, email_verified, workspace_owner_id, role, allowed_clients, allowed_borrowers, full_name, totp_enabled, totp_secret FROM users WHERE id = ? LIMIT 1',
         [challengeUser.uid],
       );
       const userRow = rows[0];
@@ -1025,6 +1034,8 @@ export function createApiRouter(): Router {
         uid === workspaceOwnerId ? 'Administrator' : coerceUserRole(userRow.role);
       const allowedClients =
         role === 'Operator' ? normalizeAllowedClients(userRow.allowed_clients) : [];
+      const allowedBorrowers =
+        role === 'Operator' ? normalizeAllowedBorrowers(userRow.allowed_borrowers) : [];
       const user = {
         uid,
         email: String(userRow.email),
@@ -1033,6 +1044,7 @@ export function createApiRouter(): Router {
         role,
         fullName: String(userRow.full_name ?? ''),
         allowedClients,
+        allowedBorrowers,
       };
       const token = signAuthToken(user);
       setSessionCookie(req, res, token);
@@ -1055,7 +1067,7 @@ export function createApiRouter(): Router {
     }
     await ensureUserTotpColumns(pool);
     const [rows] = await pool.query<RowDataPacket[]>(
-      'SELECT id, email, email_verified, workspace_owner_id, role, allowed_clients, full_name FROM users WHERE id = ? LIMIT 1',
+      'SELECT id, email, email_verified, workspace_owner_id, role, allowed_clients, allowed_borrowers, full_name FROM users WHERE id = ? LIMIT 1',
       [req.authUser.uid],
     );
     const row = rows[0];
@@ -1069,6 +1081,8 @@ export function createApiRouter(): Router {
       uid === workspaceOwnerId ? 'Administrator' : coerceUserRole(row.role);
     const allowedClients =
       role === 'Operator' ? normalizeAllowedClients(row.allowed_clients) : [];
+    const allowedBorrowers =
+      role === 'Operator' ? normalizeAllowedBorrowers(row.allowed_borrowers) : [];
     req.authUser = {
       uid,
       email: String(row.email || req.authUser.email),
@@ -1077,6 +1091,7 @@ export function createApiRouter(): Router {
       role,
       fullName: String(row.full_name ?? ''),
       allowedClients,
+      allowedBorrowers,
     };
     next();
   });
@@ -1401,7 +1416,11 @@ export function createApiRouter(): Router {
       return;
     }
     // Operators may only read workspace operations; client-restricted operators cannot access company-wide firm documents
-    const restrictedOperator = isClientRestrictedOperator(authed.role, authed.allowedClients);
+    const restrictedOperator = isClientRestrictedOperator(
+      authed.role,
+      authed.allowedClients,
+      authed.allowedBorrowers,
+    );
     const isAllowedOperatorRead =
       req.method === 'GET' &&
       (req.path === '/operations' ||
@@ -1427,7 +1446,7 @@ export function createApiRouter(): Router {
       await ensureUserTotpColumns(pool);
       const workspaceOwnerId = req.authUser!.workspaceOwnerId;
       const [rows] = await pool.query<RowDataPacket[]>(
-        `SELECT id, email, full_name, address, phone, role, allowed_clients, workspace_owner_id, totp_enabled, created_at
+        `SELECT id, email, full_name, address, phone, role, allowed_clients, allowed_borrowers, workspace_owner_id, totp_enabled, created_at
          FROM users
          WHERE workspace_owner_id = ? OR id = ?
          ORDER BY (id = ?) DESC, created_at ASC, email ASC`,
@@ -1446,6 +1465,8 @@ export function createApiRouter(): Router {
           email: String(row.email ?? ''),
           role,
           allowedClients: role === 'Operator' ? normalizeAllowedClients(row.allowed_clients) : [],
+          allowedBorrowers:
+            role === 'Operator' ? normalizeAllowedBorrowers(row.allowed_borrowers) : [],
           isPrimaryOwner,
           totpEnabled: Number(row.totp_enabled) === 1,
         };
@@ -1480,6 +1501,8 @@ export function createApiRouter(): Router {
       const rawRole = String(b.role ?? '').trim();
       const allowedClients =
         rawRole === 'Operator' ? normalizeAllowedClients(b.allowedClients) : [];
+      const allowedBorrowers =
+        rawRole === 'Operator' ? normalizeAllowedBorrowers(b.allowedBorrowers) : [];
       const password = String(b.password ?? '');
 
       if (!name) {
@@ -1512,8 +1535,8 @@ export function createApiRouter(): Router {
       const passwordHash = hashPassword(password);
       await pool.query(
         `INSERT INTO users
-         (id, email, password_hash, email_verified, workspace_owner_id, full_name, address, phone, role, allowed_clients)
-         VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+         (id, email, password_hash, email_verified, workspace_owner_id, full_name, address, phone, role, allowed_clients, allowed_borrowers)
+         VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           email,
@@ -1524,6 +1547,7 @@ export function createApiRouter(): Router {
           phone,
           rawRole,
           JSON.stringify(allowedClients),
+          JSON.stringify(allowedBorrowers),
         ],
       );
 
@@ -1536,6 +1560,7 @@ export function createApiRouter(): Router {
         email,
         role: rawRole,
         allowedClients,
+        allowedBorrowers,
         isPrimaryOwner: false,
         totpEnabled: false,
       };
@@ -1565,6 +1590,8 @@ export function createApiRouter(): Router {
       const rawRole = String(b.role ?? '').trim();
       const allowedClients =
         rawRole === 'Operator' ? normalizeAllowedClients(b.allowedClients) : [];
+      const allowedBorrowers =
+        rawRole === 'Operator' ? normalizeAllowedBorrowers(b.allowedBorrowers) : [];
       const newPassword = String(b.password ?? '');
 
       if (!name) {
@@ -1600,21 +1627,30 @@ export function createApiRouter(): Router {
 
       if (newPassword) {
         await pool.query(
-          'UPDATE users SET full_name = ?, address = ?, phone = ?, role = ?, allowed_clients = ?, password_hash = ? WHERE id = ?',
+          'UPDATE users SET full_name = ?, address = ?, phone = ?, role = ?, allowed_clients = ?, allowed_borrowers = ?, password_hash = ? WHERE id = ?',
           [
             name,
             address,
             phone,
             rawRole,
             JSON.stringify(allowedClients),
+            JSON.stringify(allowedBorrowers),
             hashPassword(newPassword),
             targetId,
           ],
         );
       } else {
         await pool.query(
-          'UPDATE users SET full_name = ?, address = ?, phone = ?, role = ?, allowed_clients = ? WHERE id = ?',
-          [name, address, phone, rawRole, JSON.stringify(allowedClients), targetId],
+          'UPDATE users SET full_name = ?, address = ?, phone = ?, role = ?, allowed_clients = ?, allowed_borrowers = ? WHERE id = ?',
+          [
+            name,
+            address,
+            phone,
+            rawRole,
+            JSON.stringify(allowedClients),
+            JSON.stringify(allowedBorrowers),
+            targetId,
+          ],
         );
       }
       res.json({ ok: true });
@@ -2051,8 +2087,13 @@ export function createApiRouter(): Router {
       const scopedPayload = isClientRestrictedOperator(
         req.authUser!.role,
         req.authUser!.allowedClients,
+        req.authUser!.allowedBorrowers,
       )
-        ? filterOperationsByAllowedClients(payload, req.authUser!.allowedClients)
+        ? filterOperationsByAllowedClients(
+            payload,
+            req.authUser!.allowedClients,
+            req.authUser!.allowedBorrowers,
+          )
         : payload;
       res.setHeader('Cache-Control', 'no-store');
       res.json(scopedPayload);
