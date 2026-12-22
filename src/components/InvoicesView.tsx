@@ -295,6 +295,7 @@ function ApdclBillCalculationTable({
   status,
   gstHoldStatus,
   gstHoldAmount,
+  gstReleasedDate,
 }: {
   totalTaxableAmount: number;
   totalCgstAmount: number;
@@ -305,6 +306,7 @@ function ApdclBillCalculationTable({
   status?: InvoiceStatus;
   gstHoldStatus?: InvoiceGstHoldStatus;
   gstHoldAmount?: number;
+  gstReleasedDate?: string;
 }) {
   const calc = computeApdclBillCalculation({
     totalTaxableAmount,
@@ -323,7 +325,7 @@ function ApdclBillCalculationTable({
       : calc.gstOnHoldAmount;
   const withoutGst = Math.max(0, round2(calc.sayAmount - effectiveGstHold));
   const isGstReleased = gstHoldStatus === 'Released';
-  const isPrePaidReleased = !isPaid && isGstReleased;
+  const wasReleasedAfterHold = isPaid && isGstReleased && Boolean(gstReleasedDate);
 
   return (
     <div className="border border-slate-800 rounded overflow-hidden bg-white">
@@ -429,25 +431,25 @@ function ApdclBillCalculationTable({
                 {fmtPlainInr(calc.sayAmount)}
               </td>
             </tr>
-            {isPrePaidReleased ? (
-              <>
-                <tr>
-                  <td className="px-3 py-1.5 text-emerald-800 border-r border-slate-300">
-                    GST Hold / Release <span className="text-[11px] text-slate-500">(CGST + SGST)</span>
-                  </td>
-                  <td className="px-3 py-1.5 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
-                    GST Release ({fmtPlainInr(effectiveGstHold)})
-                  </td>
-                </tr>
-                <tr className="bg-blue-50 font-bold">
-                  <td className="px-3 py-2 border-r border-slate-300 text-blue-900">
-                    Actual Amount To Be Received (Incl. GST)
-                  </td>
-                  <td className="px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap text-blue-800">
-                    {fmtPlainInr(calc.sayAmount)}
-                  </td>
-                </tr>
-              </>
+            {isGstReleased && !wasReleasedAfterHold ? (
+              <tr className={isPaid ? 'bg-emerald-50 font-bold' : 'bg-blue-50 font-bold'}>
+                <td
+                  className={`px-3 py-2 border-r border-slate-300 ${
+                    isPaid ? 'text-emerald-900' : 'text-blue-900'
+                  }`}
+                >
+                  {isPaid
+                    ? 'Amount Received (Incl. GST Release)'
+                    : 'Actual Amount To Be Received (Incl. GST Release)'}
+                </td>
+                <td
+                  className={`px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap ${
+                    isPaid ? 'text-emerald-800' : 'text-blue-800'
+                  }`}
+                >
+                  {fmtPlainInr(calc.sayAmount)}
+                </td>
+              </tr>
             ) : (
               <>
                 <tr>
@@ -476,7 +478,7 @@ function ApdclBillCalculationTable({
                     {fmtPlainInr(withoutGst)}
                   </td>
                 </tr>
-                {isPaid && isGstReleased && (
+                {wasReleasedAfterHold && (
                   <>
                     <tr className="bg-emerald-50/70 font-semibold">
                       <td className="px-3 py-1.5 text-emerald-800 border-r border-slate-300">
@@ -1393,85 +1395,104 @@ export function InvoicesView({
   return (
     <div className="space-y-5">
       {/* KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-        <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
-          <div className="text-xs font-medium text-slate-500">Total Invoices</div>
-          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {metrics.totalCount}
-          </div>
-          <div className="mt-1 text-xs text-slate-500">
-            GST Collected: <span className="font-mono tabular-nums font-medium">{formatCurrency(metrics.totalGst, currency)}</span>
-          </div>
-        </div>
-        <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
-          <div className="text-xs font-medium text-slate-500">Total Billed Value</div>
-          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-            {formatCurrency(metrics.totalBilled, currency)}
-          </div>
-          <div className="mt-1 text-xs text-slate-500">Excluding cancelled invoices</div>
-        </div>
-        <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
-          <div className="text-xs font-medium text-slate-500">Paid Invoices</div>
-          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
-            {formatCurrency(metrics.paidValue, currency)}
-          </div>
-          <div className="mt-1 text-xs text-slate-500">
-            {metrics.paidCount} invoice(s) settled
-          </div>
-        </div>
-        <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
-          <div className="text-xs font-medium text-slate-500">Draft & Issued Value</div>
-          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-blue-700">
-            {formatCurrency(metrics.pendingValue, currency)}
-          </div>
-          <div className="mt-1 text-xs text-slate-500">
-            {metrics.pendingCount} awaiting settlement
-          </div>
-        </div>
-        {metrics.pendingCount === 0 && metrics.paidCount > 0 ? (
-          <div className="bg-white/95 border border-emerald-200 rounded-lg p-4">
-            <div className="text-xs font-medium text-emerald-700">Amount Received</div>
-            <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
-              {formatCurrency(metrics.paidNetReceived, currency)}
+      {(() => {
+        const hasAnyGstOnHold =
+          metrics.totalGstOnHold > 0 || metrics.heldPaidCount > 0 || metrics.pendingGstHold > 0;
+        return (
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 ${
+              hasAnyGstOnHold ? 'xl:grid-cols-6' : 'xl:grid-cols-5'
+            } gap-4`}
+          >
+            <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
+              <div className="text-xs font-medium text-slate-500">Total Invoices</div>
+              <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
+                {metrics.totalCount}
+              </div>
+              <div className="mt-1 text-xs text-slate-500">
+                GST Collected:{' '}
+                <span className="font-mono tabular-nums font-medium">
+                  {formatCurrency(metrics.totalGst, currency)}
+                </span>
+              </div>
             </div>
-            <div className="mt-1 text-xs text-slate-500">
-              {metrics.heldPaidCount > 0
-                ? 'Without GST credited (incl. released GST)'
-                : `After APDCL deductions (${metrics.paidCount} paid)`}
+            <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
+              <div className="text-xs font-medium text-slate-500">Total Billed Value</div>
+              <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
+                {formatCurrency(metrics.totalBilled, currency)}
+              </div>
+              <div className="mt-1 text-xs text-slate-500">Excluding cancelled invoices</div>
             </div>
-          </div>
-        ) : (
-          <div className="bg-white/95 border border-indigo-200 rounded-lg p-4">
-            <div className="text-xs font-medium text-indigo-700">Actual Amount To Be Received</div>
-            <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-indigo-700">
-              {formatCurrency(metrics.pendingNetReceivable, currency)}
+            <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
+              <div className="text-xs font-medium text-slate-500">Paid Invoices</div>
+              <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
+                {formatCurrency(metrics.paidValue, currency)}
+              </div>
+              <div className="mt-1 text-xs text-slate-500">
+                {metrics.paidCount} invoice(s) settled
+              </div>
             </div>
-            <div className="mt-1 text-xs text-slate-500">
-              Excl. GST on Hold &amp; deductions
-              {metrics.paidCount > 0
-                ? ` · Received: ${formatCurrency(metrics.paidNetReceived, currency)}`
-                : ''}
+            <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
+              <div className="text-xs font-medium text-slate-500">Draft & Issued Value</div>
+              <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-blue-700">
+                {formatCurrency(metrics.pendingValue, currency)}
+              </div>
+              <div className="mt-1 text-xs text-slate-500">
+                {metrics.pendingCount} awaiting settlement
+              </div>
             </div>
+            {metrics.pendingCount === 0 && metrics.paidCount > 0 ? (
+              <div className="bg-white/95 border border-emerald-200 rounded-lg p-4">
+                <div className="text-xs font-medium text-emerald-700">Amount Received</div>
+                <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
+                  {formatCurrency(metrics.paidNetReceived, currency)}
+                </div>
+                <div className="mt-1 text-xs text-slate-500">
+                  {metrics.heldPaidCount > 0
+                    ? 'Without GST credited (incl. released GST)'
+                    : `After APDCL deductions (${metrics.paidCount} paid)`}
+                </div>
+              </div>
+            ) : (
+              <div className="bg-white/95 border border-indigo-200 rounded-lg p-4">
+                <div className="text-xs font-medium text-indigo-700">
+                  Actual Amount To Be Received
+                </div>
+                <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-indigo-700">
+                  {formatCurrency(metrics.pendingNetReceivable, currency)}
+                </div>
+                <div className="mt-1 text-xs text-slate-500">
+                  {hasAnyGstOnHold
+                    ? 'Excl. GST on Hold & deductions'
+                    : 'After APDCL deductions'}
+                  {metrics.paidCount > 0
+                    ? ` · Received: ${formatCurrency(metrics.paidNetReceived, currency)}`
+                    : ''}
+                </div>
+              </div>
+            )}
+            {hasAnyGstOnHold && (
+              <div className="bg-white/95 border border-amber-200 rounded-lg p-4">
+                <div className="text-xs font-medium text-amber-800">GST on Hold</div>
+                <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
+                  {formatCurrency(metrics.totalGstOnHold, currency)}
+                </div>
+                <div className="mt-1 text-xs text-slate-500">
+                  {metrics.heldPaidCount > 0
+                    ? `Paid Held: ${formatCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
+                    : 'No paid GST held'}
+                  {metrics.pendingGstHold > 0
+                    ? ` · Pending: ${formatCurrency(metrics.pendingGstHold, currency)}`
+                    : ''}
+                  {metrics.releasedGstCount > 0
+                    ? ` · Released: ${formatCurrency(metrics.releasedGstTotal, currency)}`
+                    : ''}
+                </div>
+              </div>
+            )}
           </div>
-        )}
-        <div className="bg-white/95 border border-amber-200 rounded-lg p-4">
-          <div className="text-xs font-medium text-amber-800">GST on Hold</div>
-          <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
-            {formatCurrency(metrics.totalGstOnHold, currency)}
-          </div>
-          <div className="mt-1 text-xs text-slate-500">
-            {metrics.heldPaidCount > 0
-              ? `Paid Held: ${formatCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
-              : 'No paid GST held'}
-            {metrics.pendingGstHold > 0
-              ? ` · Pending: ${formatCurrency(metrics.pendingGstHold, currency)}`
-              : ''}
-            {metrics.releasedGstCount > 0
-              ? ` · Released: ${formatCurrency(metrics.releasedGstTotal, currency)}`
-              : ''}
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {actionError && (
         <div className="bg-rose-50 border border-rose-200 rounded-md px-4 py-2.5 text-xs text-rose-800">
@@ -2125,31 +2146,115 @@ export function InvoicesView({
                   <option value="GEC-II">GEC-II</option>
                 </select>
               </div>
-              <div className="md:col-span-2">
+              <div className="md:col-span-3">
                 <label className={labelCls}>GST Hold / Release *</label>
-                <select
-                  required
-                  value={form.gstHoldOption}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      gstHoldOption: e.target.value as '' | 'Held' | 'Released',
-                    }))
-                  }
-                  className={inputCls}
-                >
-                  <option value="">Select GST Hold or Release...</option>
-                  <option value="Held">GST Hold</option>
-                  <option value="Released">GST Release</option>
-                </select>
-                {form.gstHoldOption && (
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    {form.gstHoldOption === 'Held'
-                      ? 'GST amount stays on hold separately until released later.'
-                      : 'GST amount is released and included in Actual Amount To Be Received / Bank Credit.'}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((p) => ({
+                        ...p,
+                        gstHoldOption: 'Held',
+                      }))
+                    }
+                    className={`px-3 py-2 rounded-md border text-xs font-semibold text-left transition-colors cursor-pointer flex items-center justify-between ${
+                      form.gstHoldOption === 'Held'
+                        ? 'bg-amber-50 border-amber-600 text-amber-900 ring-1 ring-amber-600'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>GST Hold</span>
+                    <span
+                      className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${
+                        form.gstHoldOption === 'Held'
+                          ? 'border-amber-700 bg-amber-600'
+                          : 'border-slate-400 bg-white'
+                      }`}
+                    >
+                      {form.gstHoldOption === 'Held' && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                      )}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((p) => ({
+                        ...p,
+                        gstHoldOption: 'Released',
+                      }))
+                    }
+                    className={`px-3 py-2 rounded-md border text-xs font-semibold text-left transition-colors cursor-pointer flex items-center justify-between ${
+                      form.gstHoldOption === 'Released'
+                        ? 'bg-emerald-50 border-emerald-600 text-emerald-900 ring-1 ring-emerald-600'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>GST Release</span>
+                    <span
+                      className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${
+                        form.gstHoldOption === 'Released'
+                          ? 'border-emerald-700 bg-emerald-600'
+                          : 'border-slate-400 bg-white'
+                      }`}
+                    >
+                      {form.gstHoldOption === 'Released' && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                      )}
+                    </span>
+                  </button>
+                </div>
+                {!form.gstHoldOption && (
+                  <p className="text-[11px] text-rose-600 mt-1">
+                    Required: Click GST Hold or GST Release before saving.
                   </p>
                 )}
               </div>
+
+              {form.gstHoldOption === 'Held' && (() => {
+                const holdPreviewCalc = computeApdclBillCalculation({
+                  totalTaxableAmount: computedTotals.totalTaxableAmount,
+                  totalCgstAmount: computedTotals.totalCgstAmount,
+                  totalSgstAmount: computedTotals.totalSgstAmount,
+                  totalAmount: computedTotals.roundedOffTotal,
+                });
+                return (
+                  <div className="md:col-span-4 bg-amber-50/80 border border-amber-300 rounded-md p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <span className="text-xs font-bold text-amber-900 uppercase tracking-wide">
+                        GST on Hold
+                      </span>
+                      <span className="text-[11px] text-amber-800">
+                        GST stays on hold until released separately
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div className="bg-white/90 border border-amber-200 rounded px-3 py-2">
+                        <div className="text-[11px] text-amber-800 font-medium">GST on Hold (CGST + SGST)</div>
+                        <div className="font-mono font-bold text-amber-700 mt-0.5">
+                          {formatCurrency(holdPreviewCalc.gstOnHoldAmount, currency)}
+                        </div>
+                      </div>
+                      <div className="bg-white/90 border border-amber-200 rounded px-3 py-2">
+                        <div className="text-[11px] text-slate-600 font-medium">
+                          {form.status === 'Paid'
+                            ? 'Without GST Credited to Bank'
+                            : 'Actual Amount To Be Received (Excl. GST)'}
+                        </div>
+                        <div className="font-mono font-bold text-indigo-700 mt-0.5">
+                          {formatCurrency(holdPreviewCalc.withoutGstAmount, currency)}
+                        </div>
+                      </div>
+                      <div className="bg-white/90 border border-amber-200 rounded px-3 py-2">
+                        <div className="text-[11px] text-slate-600 font-medium">Net After APDCL Deductions (SAY)</div>
+                        <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                          {formatCurrency(holdPreviewCalc.sayAmount, currency)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
@@ -3055,6 +3160,7 @@ export function InvoicesView({
               status={calcInvoice.status}
               gstHoldStatus={calcInvoice.gstHoldStatus}
               gstHoldAmount={calcInvoice.gstHoldAmount}
+              gstReleasedDate={calcInvoice.gstReleasedDate}
             />
             <div className="flex justify-end">
               <button
