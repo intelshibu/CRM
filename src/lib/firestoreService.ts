@@ -580,6 +580,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         repayments.length > 0 ? repayments[repayments.length - 1].paidDate : legacyPaidDate;
       const paymentMode =
         repayments.length > 0 ? repayments[repayments.length - 1].paymentMode : legacyMode;
+      const bankAccountId = String(d.bankAccountId ?? '');
+      const bankAccountName = String(d.bankAccountName ?? '');
       return {
         id,
         ownerId: String(d.ownerId ?? ''),
@@ -591,6 +593,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         paidAmount,
         paidDate,
         paymentMode,
+        ...(bankAccountId ? { bankAccountId } : {}),
+        ...(bankAccountName ? { bankAccountName } : {}),
         repayments,
         paymentDetails: String(d.paymentDetails ?? ''),
         status: (d.status as LoanStatus) ?? 'Pending',
@@ -2090,6 +2094,9 @@ export async function createLoan(
   if (!isValidOptionalDateStr(paidDate)) {
     throw new Error('Paid Date must use YYYY-MM-DD format.');
   }
+  const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId ? clampString(String(input.bankAccountName ?? ''), 160) : '';
+  const finalPaymentMode = coerceLoanPaymentMode(input.paymentMode);
   try {
     await setDoc(doc(db, 'loans', id), {
       ownerId: uid,
@@ -2100,7 +2107,9 @@ export async function createLoan(
       customFieldValue: clampString(input.customFieldValue, BLUEPRINT_LIMITS.Loan.customFieldValue.maxLength),
       paidAmount,
       paidDate,
-      paymentMode,
+      paymentMode: finalPaymentMode,
+      ...(bankAccountId ? { bankAccountId } : {}),
+      ...(bankAccountName ? { bankAccountName } : {}),
       repayments,
       paymentDetails: clampString(input.paymentDetails, BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
       status,
@@ -2134,6 +2143,9 @@ export async function updateLoan(
   if (!isValidOptionalDateStr(paidDate)) {
     throw new Error('Paid Date must use YYYY-MM-DD format.');
   }
+  const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId ? clampString(String(input.bankAccountName ?? ''), 160) : '';
+  const finalPaymentMode = coerceLoanPaymentMode(input.paymentMode);
   try {
     await updateDoc(doc(db, 'loans', id), {
       borrowerName: clampString(input.borrowerName, BLUEPRINT_LIMITS.Loan.borrowerName.maxLength),
@@ -2143,7 +2155,9 @@ export async function updateLoan(
       customFieldValue: clampString(input.customFieldValue, BLUEPRINT_LIMITS.Loan.customFieldValue.maxLength),
       paidAmount,
       paidDate,
-      paymentMode,
+      paymentMode: finalPaymentMode,
+      ...(bankAccountId ? { bankAccountId } : {}),
+      ...(bankAccountName ? { bankAccountName } : {}),
       repayments,
       paymentDetails: clampString(input.paymentDetails, BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
       status,

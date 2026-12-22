@@ -97,6 +97,8 @@ export function LoansView({
     borrowerName: '',
     loanAmount: '',
     loanDate: todayIsoDate(),
+    paymentMode: 'Bank Transfer' as PaymentMode,
+    bankAccountId: '',
     repayments: [] as RepaymentDraft[],
     paymentDetails: '',
   });
@@ -340,6 +342,8 @@ export function LoansView({
       borrowerName: '',
       loanAmount: '',
       loanDate: todayIsoDate(),
+      paymentMode: 'Bank Transfer',
+      bankAccountId: activeBankAccounts[0]?.id ?? '',
       repayments: [],
       paymentDetails: '',
     });
@@ -360,6 +364,8 @@ export function LoansView({
       borrowerName: loan.borrowerName,
       loanAmount: String(loan.loanAmount),
       loanDate: loan.loanDate,
+      paymentMode: loan.paymentMode || 'Bank Transfer',
+      bankAccountId: loan.bankAccountId || '',
       repayments: loan.repayments.map((r) => ({
         amount: String(r.amount),
         paidDate: r.paidDate,
@@ -533,6 +539,12 @@ export function LoansView({
         ? parsedRepayments[parsedRepayments.length - 1].paymentMode
         : 'Bank Transfer';
 
+    const selectedBank = form.bankAccountId
+      ? bankAccounts.find((b) => b.id === form.bankAccountId)
+      : undefined;
+    const loanBankAccountId = selectedBank ? selectedBank.id : '';
+    const loanBankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
+
     const payload = {
       borrowerName: form.borrowerName,
       loanAmount,
@@ -541,11 +553,20 @@ export function LoansView({
       customFieldValue: '',
       paidAmount,
       paidDate: latestPaidDate,
-      paymentMode: latestMode,
+      paymentMode: form.paymentMode,
+      bankAccountId: loanBankAccountId,
+      bankAccountName: loanBankAccountName,
       repayments: parsedRepayments,
       paymentDetails: form.paymentDetails,
       status: derivedStatus,
     };
+
+    const oldLoanReceiptDelta = editingLoan?.bankAccountId && editingLoan.loanAmount > 0
+      ? [{ bankAccountId: editingLoan.bankAccountId, delta: -editingLoan.loanAmount }]
+      : [];
+    const newLoanReceiptDelta = loanBankAccountId && loanAmount > 0
+      ? [{ bankAccountId: loanBankAccountId, delta: loanAmount }]
+      : [];
 
     const oldDeltas = editingLoan ? collectRepaymentBankDeltas(editingLoan.repayments, 1) : [];
     const newDeltas = collectRepaymentBankDeltas(parsedRepayments, -1);
@@ -554,7 +575,7 @@ export function LoansView({
     try {
       await applyBankBalanceAdjustments(
         bankAccounts,
-        [...oldDeltas, ...newDeltas],
+        [...oldLoanReceiptDelta, ...newLoanReceiptDelta, ...oldDeltas, ...newDeltas],
         updateBankAccount,
       );
       if (editingLoan) {
@@ -572,12 +593,19 @@ export function LoansView({
 
   const handleDeleteLoan = async (loan: Loan) => {
     setLoanActionError(null);
-    const refunds = collectRepaymentBankDeltas(loan.repayments, 1);
+    const repaymentRefunds = collectRepaymentBankDeltas(loan.repayments, 1);
+    const loanReceiptRefund = loan.bankAccountId && loan.loanAmount > 0
+      ? [{ bankAccountId: loan.bankAccountId, delta: -loan.loanAmount }]
+      : [];
     try {
-      await deleteLoan(loan.id);
-      if (refunds.length > 0) {
-        await applyBankBalanceAdjustments(bankAccounts, refunds, updateBankAccount);
+      if (repaymentRefunds.length > 0 || loanReceiptRefund.length > 0) {
+        await applyBankBalanceAdjustments(
+          bankAccounts,
+          [...loanReceiptRefund, ...repaymentRefunds],
+          updateBankAccount,
+        );
       }
+      await deleteLoan(loan.id);
     } catch (err) {
       setLoanActionError(err instanceof Error ? err.message : 'Failed to delete loan record.');
     }
@@ -955,7 +983,11 @@ export function LoansView({
                           {loan.loanDate}
                         </td>
                         <td className="py-3 px-4 font-medium text-slate-900">
-                          {loan.borrowerName}
+                          <div>{loan.borrowerName}</div>
+                          <div className="text-[11px] text-slate-500 font-normal">
+                            {loan.paymentMode || 'Bank Transfer'}
+                            {loan.bankAccountName ? ` · ${loan.bankAccountName}` : ''}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-xs whitespace-nowrap">
                           <span
@@ -1468,6 +1500,43 @@ export function LoansView({
                 onChange={(e) => setForm({ ...form, loanDate: e.target.value })}
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
               />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Payment Mode (Loan Received) *
+              </label>
+              <select
+                value={form.paymentMode}
+                onChange={(e) => setForm({ ...form, paymentMode: e.target.value as PaymentMode })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                {BLUEPRINT_LIMITS.Loan.paymentModes.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {mode}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Bank Account (Credit Loan Received)
+              </label>
+              <select
+                value={form.bankAccountId}
+                onChange={(e) => setForm({ ...form, bankAccountId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">None (Cash / No Bank Credit)</option>
+                {activeBankAccounts.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 

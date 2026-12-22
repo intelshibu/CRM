@@ -237,6 +237,8 @@ export interface Loan {
   paidAmount: number;
   paidDate: string;
   paymentMode: LoanPaymentMode;
+  bankAccountId?: string;
+  bankAccountName?: string;
   repayments: LoanRepaymentEntry[];
   paymentDetails: string;
   status: LoanStatus;

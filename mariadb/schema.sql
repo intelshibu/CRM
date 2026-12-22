@@ -241,6 +241,8 @@ CREATE TABLE IF NOT EXISTS loans (
   paid_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
   paid_date VARCHAR(10) NOT NULL DEFAULT '',
   payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+  bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+  bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
   repayments LONGTEXT NOT NULL,
   payment_details VARCHAR(300) NOT NULL DEFAULT '',
   status VARCHAR(32) NOT NULL DEFAULT 'Pending',
