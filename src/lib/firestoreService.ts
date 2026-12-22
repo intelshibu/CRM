@@ -2860,6 +2860,31 @@ function buildSanitizedInvoiceFields(input: InvoiceInput) {
     totalAmount: totals.roundedOffTotal,
   });
 
+  const requestedHoldStatus = String(input.gstHoldStatus ?? '');
+  const gstHoldStatus: InvoiceGstHoldStatus =
+    input.status === 'Cancelled'
+      ? 'None'
+      : requestedHoldStatus === 'Held' || requestedHoldStatus === 'Released'
+        ? (requestedHoldStatus as InvoiceGstHoldStatus)
+        : input.status === 'Paid' && calc.gstOnHoldAmount > 0
+          ? 'Held'
+          : 'None';
+  const gstHoldAmount =
+    input.status === 'Cancelled' || gstHoldStatus === 'None' ? 0 : calc.gstOnHoldAmount;
+  const rawReleasedDate = String(input.gstReleasedDate ?? '');
+  const gstReleasedDate =
+    input.status === 'Paid' && gstHoldStatus === 'Released' && isValidOptionalDateStr(rawReleasedDate)
+      ? rawReleasedDate
+      : '';
+  const gstReleasedBankAccountId =
+    input.status === 'Paid' && gstHoldStatus === 'Released'
+      ? clampString(String(input.gstReleasedBankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength)
+      : '';
+  const gstReleasedBankName =
+    input.status === 'Paid' && gstHoldStatus === 'Released' && gstReleasedBankAccountId
+      ? clampString(String(input.gstReleasedBankName ?? ''), 160)
+      : '';
+
   return {
     workOrderId,
     workOrderNo,
@@ -2898,13 +2923,11 @@ function buildSanitizedInvoiceFields(input: InvoiceInput) {
     jurisdictionNote: clampString(input.jurisdictionNote, BLUEPRINT_LIMITS.Invoice.jurisdictionNote.maxLength),
     certificationNote: clampString(input.certificationNote, BLUEPRINT_LIMITS.Invoice.certificationNote.maxLength),
     status: input.status,
-    gstHoldStatus: (
-      input.status === 'Paid' && calc.gstOnHoldAmount > 0 ? 'Held' : 'None'
-    ) as InvoiceGstHoldStatus,
-    gstHoldAmount: input.status === 'Paid' ? calc.gstOnHoldAmount : 0,
-    gstReleasedDate: '',
-    gstReleasedBankAccountId: '',
-    gstReleasedBankName: '',
+    gstHoldStatus,
+    gstHoldAmount,
+    gstReleasedDate,
+    gstReleasedBankAccountId,
+    gstReleasedBankName,
   };
 }
 

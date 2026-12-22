@@ -325,6 +325,7 @@ function ApdclBillCalculationTable({
       : calc.gstOnHoldAmount;
   const withoutGst = Math.max(0, round2(calc.sayAmount - effectiveGstHold));
   const isGstReleased = gstHoldStatus === 'Released';
+  const isGstNotHeld = gstHoldStatus === 'None';
   const wasReleasedAfterHold = isPaid && isGstReleased && Boolean(gstReleasedDate);
 
   return (
@@ -431,16 +432,20 @@ function ApdclBillCalculationTable({
                 {fmtPlainInr(calc.sayAmount)}
               </td>
             </tr>
-            {isGstReleased && !wasReleasedAfterHold ? (
+            {(isGstReleased || isGstNotHeld) && !wasReleasedAfterHold ? (
               <tr className={isPaid ? 'bg-emerald-50 font-bold' : 'bg-blue-50 font-bold'}>
                 <td
                   className={`px-3 py-2 border-r border-slate-300 ${
                     isPaid ? 'text-emerald-900' : 'text-blue-900'
                   }`}
                 >
-                  {isPaid
-                    ? 'Amount Received (Incl. GST Release)'
-                    : 'Actual Amount To Be Received (Incl. GST Release)'}
+                  {isGstReleased
+                    ? isPaid
+                      ? 'Amount Received (Incl. GST Release)'
+                      : 'Actual Amount To Be Received (Incl. GST Release)'
+                    : isPaid
+                      ? 'Amount Received'
+                      : 'Actual Amount To Be Received'}
                 </td>
                 <td
                   className={`px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap ${
@@ -2146,11 +2151,12 @@ export function InvoicesView({
                   <option value="GEC-II">GEC-II</option>
                 </select>
               </div>
-              <div className="md:col-span-3">
+              <div className="md:col-span-4">
                 <label className={labelCls}>GST Hold / Release *</label>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
+                    aria-pressed={form.gstHoldOption === 'Held'}
                     onClick={() =>
                       setForm((p) => ({
                         ...p,
@@ -2178,6 +2184,7 @@ export function InvoicesView({
                   </button>
                   <button
                     type="button"
+                    aria-pressed={form.gstHoldOption === 'Released'}
                     onClick={() =>
                       setForm((p) => ({
                         ...p,
@@ -2630,7 +2637,7 @@ export function InvoicesView({
               cgstRateLabel={formatRateSummary(computedItems.map((i) => i.cgstRate))}
               sgstRateLabel={formatRateSummary(computedItems.map((i) => i.sgstRate))}
               status={form.status}
-              gstHoldStatus={form.gstHoldOption || undefined}
+              gstHoldStatus={form.gstHoldOption || 'None'}
             />
           </div>
 
