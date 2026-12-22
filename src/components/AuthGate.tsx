@@ -392,7 +392,7 @@ export function AuthGate() {
               <button
                 type="submit"
                 disabled={completingReset}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#1649f0] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
               >
                 <span>{completingReset ? 'Updating password...' : 'Reset Password'}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -450,7 +450,7 @@ export function AuthGate() {
               <button
                 type="submit"
                 disabled={verifying2fa || totpCode.length < 6}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#1649f0] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
               >
                 <span>{verifying2fa ? 'Verifying...' : 'Verify & Sign In'}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -568,7 +568,7 @@ export function AuthGate() {
               <button
                 type="submit"
                 disabled={signingIn}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#1649f0] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
               >
                 <span>
                   {signingIn
