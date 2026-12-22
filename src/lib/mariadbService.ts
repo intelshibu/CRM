@@ -722,7 +722,13 @@ export async function updateInvoiceMaria(id: string, input: InvoiceInput): Promi
 export async function updateInvoiceStatusMaria(
   id: string,
   status: InvoiceStatus,
-  gstHold?: { gstHoldStatus: 'None' | 'Held' | 'Released'; gstHoldAmount: number },
+  gstHold?: {
+    gstHoldStatus: 'None' | 'Held' | 'Released';
+    gstHoldAmount: number;
+    releasedDate?: string;
+    bankAccountId?: string;
+    bankAccountName?: string;
+  },
 ): Promise<void> {
   await apiRequest(`/api/invoices/${encodeURIComponent(id)}/status`, {
     method: 'PATCH',

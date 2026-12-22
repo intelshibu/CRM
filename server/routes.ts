@@ -344,9 +344,30 @@ function buildSanitizedInvoiceFields(input: Record<string, unknown>) {
     totalSgstAmount: totals.totalSgstAmount,
     totalAmount: totals.roundedOffTotal,
   });
+  const requestedHoldStatus = String(input.gstHoldStatus ?? '');
   const gstHoldStatus: InvoiceGstHoldStatus =
-    status === 'Paid' ? (calc.gstOnHoldAmount > 0 ? 'Held' : 'None') : 'None';
-  const gstHoldAmount = status === 'Paid' ? calc.gstOnHoldAmount : 0;
+    status === 'Cancelled'
+      ? 'None'
+      : requestedHoldStatus === 'Held' || requestedHoldStatus === 'Released'
+        ? (requestedHoldStatus as InvoiceGstHoldStatus)
+        : status === 'Paid' && calc.gstOnHoldAmount > 0
+          ? 'Held'
+          : 'None';
+  const gstHoldAmount =
+    status === 'Cancelled' || gstHoldStatus === 'None' ? 0 : calc.gstOnHoldAmount;
+  const rawReleasedDate = String(input.gstReleasedDate ?? '');
+  const gstReleasedDate =
+    status === 'Paid' && gstHoldStatus === 'Released' && isValidDateStr(rawReleasedDate)
+      ? rawReleasedDate
+      : '';
+  const gstReleasedBankAccountId =
+    status === 'Paid' && gstHoldStatus === 'Released'
+      ? clampString(String(input.gstReleasedBankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength)
+      : '';
+  const gstReleasedBankName =
+    status === 'Paid' && gstHoldStatus === 'Released' && gstReleasedBankAccountId
+      ? clampString(String(input.gstReleasedBankName ?? ''), 160)
+      : '';
 
   return {
     workOrderId,
@@ -433,9 +454,9 @@ function buildSanitizedInvoiceFields(input: Record<string, unknown>) {
     status,
     gstHoldStatus,
     gstHoldAmount,
-    gstReleasedDate: '',
-    gstReleasedBankAccountId: '',
-    gstReleasedBankName: '',
+    gstReleasedDate,
+    gstReleasedBankAccountId,
+    gstReleasedBankName,
   };
 }
 
@@ -4087,7 +4108,7 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       const uid = req.authUser!.workspaceOwnerId;
       const [existing] = await pool.query<RowDataPacket[]>(
-        'SELECT status, total_taxable_amount, total_cgst_amount, total_sgst_amount, rounded_off_total FROM invoices WHERE id = ? AND owner_id = ? LIMIT 1',
+        'SELECT status, gst_hold_status, total_taxable_amount, total_cgst_amount, total_sgst_amount, rounded_off_total FROM invoices WHERE id = ? AND owner_id = ? LIMIT 1',
         [req.params.id, uid],
       );
       if (!existing[0]) {
@@ -4108,18 +4129,57 @@ export function createApiRouter(): Router {
         totalSgstAmount: Number(existing[0].total_sgst_amount ?? 0),
         totalAmount: Number(existing[0].rounded_off_total ?? 0),
       });
+      const existingHold = String(existing[0].gst_hold_status ?? 'None');
+      const requestedHold = String(req.body?.gstHoldStatus ?? '');
       const gstHoldStatus: InvoiceGstHoldStatus =
-        nextStatus === 'Paid' ? (calc.gstOnHoldAmount > 0 ? 'Held' : 'None') : 'None';
+        nextStatus === 'Cancelled'
+          ? 'None'
+          : requestedHold === 'Held' || requestedHold === 'Released'
+            ? (requestedHold as InvoiceGstHoldStatus)
+            : existingHold === 'Held' || existingHold === 'Released'
+              ? (existingHold as InvoiceGstHoldStatus)
+              : nextStatus === 'Paid' && calc.gstOnHoldAmount > 0
+                ? 'Held'
+                : 'None';
       const gstHoldAmount =
-        nextStatus === 'Paid'
-          ? toNonNegNumber(
+        nextStatus === 'Cancelled' || gstHoldStatus === 'None'
+          ? 0
+          : toNonNegNumber(
               req.body?.gstHoldAmount !== undefined ? req.body.gstHoldAmount : calc.gstOnHoldAmount,
-            )
-          : 0;
+            );
+      const rawReleasedDate = String(req.body?.releasedDate ?? '');
+      const gstReleasedDate =
+        nextStatus === 'Paid' && gstHoldStatus === 'Released' && isValidDateStr(rawReleasedDate)
+          ? rawReleasedDate
+          : '';
+      const gstReleasedBankAccountId =
+        nextStatus === 'Paid' && gstHoldStatus === 'Released'
+          ? clampString(String(req.body?.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength)
+          : '';
+      const gstReleasedBankName =
+        nextStatus === 'Paid' && gstHoldStatus === 'Released' && gstReleasedBankAccountId
+          ? clampString(String(req.body?.bankAccountName ?? ''), 160)
+          : '';
 
       await pool.query(
-        'UPDATE invoices SET status = ?, gst_hold_status = ?, gst_hold_amount = ? WHERE id = ? AND owner_id = ?',
-        [nextStatus, gstHoldStatus, gstHoldAmount, req.params.id, uid],
+        `UPDATE invoices
+         SET status = ?,
+             gst_hold_status = ?,
+             gst_hold_amount = ?,
+             gst_released_date = ?,
+             gst_released_bank_account_id = ?,
+             gst_released_bank_name = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          nextStatus,
+          gstHoldStatus,
+          gstHoldAmount,
+          gstReleasedDate,
+          gstReleasedBankAccountId,
+          gstReleasedBankName,
+          req.params.id,
+          uid,
+        ],
       );
       res.json({ ok: true });
     }),

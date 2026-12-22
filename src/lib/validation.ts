@@ -460,6 +460,29 @@ export function resolveInvoiceGstHold(inv: {
     };
   }
 
+  if (inv.gstHoldStatus === 'Released') {
+    if (calc.gstOnHoldAmount <= 0) {
+      return {
+        calc,
+        holdState: 'None',
+        gstOnHold: 0,
+        gstTotalAmount: 0,
+        withoutGstAmount: calc.sayAmount,
+        amountToBeReceived: calc.sayAmount,
+        amountReceived: 0,
+      };
+    }
+    return {
+      calc,
+      holdState: 'Released',
+      gstOnHold: 0,
+      gstTotalAmount: storedGstHold,
+      withoutGstAmount: Math.max(0, round2(calc.sayAmount - storedGstHold)),
+      amountToBeReceived: calc.sayAmount,
+      amountReceived: 0,
+    };
+  }
+
   return {
     calc,
     holdState: calc.gstOnHoldAmount > 0 ? 'Pending' : 'None',

@@ -2805,6 +2805,10 @@ export interface InvoiceInput {
   jurisdictionNote: string;
   certificationNote: string;
   status: InvoiceStatus;
+  gstHoldStatus?: InvoiceGstHoldStatus;
+  gstReleasedDate?: string;
+  gstReleasedBankAccountId?: string;
+  gstReleasedBankName?: string;
 }
 
 function buildSanitizedInvoiceFields(input: InvoiceInput) {
@@ -3252,7 +3256,13 @@ export async function updateInvoice(id: string, input: InvoiceInput): Promise<vo
 export async function updateInvoiceStatus(
   id: string,
   status: InvoiceStatus,
-  gstHold?: { gstHoldStatus: InvoiceGstHoldStatus; gstHoldAmount: number },
+  gstHold?: {
+    gstHoldStatus: InvoiceGstHoldStatus;
+    gstHoldAmount: number;
+    releasedDate?: string;
+    bankAccountId?: string;
+    bankAccountName?: string;
+  },
 ): Promise<void> {
   assertAdminAccess();
   if (IS_MARIADB_MODE) {
@@ -3279,21 +3289,42 @@ export async function updateInvoiceStatus(
     totalSgstAmount: Number(existingData.totalSgstAmount ?? 0),
     totalAmount: Number(existingData.roundedOffTotal ?? existingData.totalInvoiceValue ?? 0),
   });
+  const existingHoldStatus: InvoiceGstHoldStatus | undefined =
+    existingData.gstHoldStatus === 'Held' || existingData.gstHoldStatus === 'Released'
+      ? (existingData.gstHoldStatus as InvoiceGstHoldStatus)
+      : undefined;
   const gstHoldStatus: InvoiceGstHoldStatus =
-    status === 'Paid'
-      ? gstHold?.gstHoldStatus ?? (calc.gstOnHoldAmount > 0 ? 'Held' : 'None')
-      : 'None';
+    status === 'Cancelled'
+      ? 'None'
+      : gstHold?.gstHoldStatus ??
+        existingHoldStatus ??
+        (status === 'Paid' && calc.gstOnHoldAmount > 0 ? 'Held' : 'None');
   const gstHoldAmount =
-    status === 'Paid' ? toNonNegNumber(gstHold?.gstHoldAmount ?? calc.gstOnHoldAmount) : 0;
+    status === 'Cancelled' || gstHoldStatus === 'None'
+      ? 0
+      : toNonNegNumber(gstHold?.gstHoldAmount ?? calc.gstOnHoldAmount);
+  const rawReleasedDate = String(gstHold?.releasedDate ?? '');
+  const gstReleasedDate =
+    status === 'Paid' && gstHoldStatus === 'Released' && isValidOptionalDateStr(rawReleasedDate)
+      ? rawReleasedDate
+      : '';
+  const gstReleasedBankAccountId =
+    status === 'Paid' && gstHoldStatus === 'Released'
+      ? clampString(String(gstHold?.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength)
+      : '';
+  const gstReleasedBankName =
+    status === 'Paid' && gstHoldStatus === 'Released' && gstReleasedBankAccountId
+      ? clampString(String(gstHold?.bankAccountName ?? ''), 160)
+      : '';
 
   try {
     await updateDoc(doc(db, 'invoices', id), {
       status,
       gstHoldStatus,
       gstHoldAmount,
-      gstReleasedDate: '',
-      gstReleasedBankAccountId: '',
-      gstReleasedBankName: '',
+      gstReleasedDate,
+      gstReleasedBankAccountId,
+      gstReleasedBankName,
       ...cleanup,
       ...(needsCreatedAt ? { createdAt: serverTimestamp() } : {}),
       updatedAt: serverTimestamp(),
