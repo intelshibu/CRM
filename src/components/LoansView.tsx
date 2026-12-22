@@ -257,6 +257,27 @@ export function LoansView({
     };
   }, [loans, expLoanFilter, expenseStatsByLoan, filteredExpenses]);
 
+  const remainingByBorrower = useMemo(() => {
+    const relevantLoans =
+      expLoanFilter === 'ALL' ? loans : loans.filter((l) => l.id === expLoanFilter);
+    const map = new Map<string, { borrowerName: string; remaining: number }>();
+    for (const l of relevantLoans) {
+      const spent = expenseStatsByLoan.get(l.id)?.totalSpent ?? 0;
+      const rem = Math.round((l.loanAmount - spent) * 100) / 100;
+      const key = l.borrowerName.trim().toLowerCase() || l.id;
+      const existing = map.get(key);
+      if (existing) {
+        existing.remaining = Math.round((existing.remaining + rem) * 100) / 100;
+      } else {
+        map.set(key, {
+          borrowerName: l.borrowerName.trim() || 'Unnamed Borrower',
+          remaining: rem,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [loans, expLoanFilter, expenseStatsByLoan]);
+
   const selectedExpenseLoan = loanById.get(expenseForm.loanId) ?? null;
   const expenseLoanSpentExcludingEditing = useMemo(() => {
     if (!expenseForm.loanId) return 0;
@@ -583,6 +604,8 @@ export function LoansView({
     }
   };
 
+  const NO_CLIENT_VALUE = '__NONE__';
+
   const openCreateExpenseModal = (presetLoanId?: string) => {
     setEditingExpense(null);
     setExpenseForm({
@@ -600,12 +623,14 @@ export function LoansView({
 
   const openEditExpenseModal = (exp: LoanExpense) => {
     setEditingExpense(exp);
-    const matchedWo =
-      workOrders.find((w) => w.id === exp.workOrderId) ||
-      workOrders.find((w) => (w.clientName || w.title) === exp.clientName);
+    const isNoClient = !exp.workOrderId && exp.clientName.trim().toLowerCase() === 'none';
+    const matchedWo = isNoClient
+      ? undefined
+      : workOrders.find((w) => w.id === exp.workOrderId) ||
+        workOrders.find((w) => (w.clientName || w.title) === exp.clientName);
     setExpenseForm({
       loanId: exp.loanId,
-      workOrderId: matchedWo?.id ?? exp.workOrderId,
+      workOrderId: isNoClient ? NO_CLIENT_VALUE : (matchedWo?.id ?? exp.workOrderId),
       expenseDate: exp.expenseDate,
       expenseType: exp.expenseType,
       amount: String(exp.amount),
@@ -625,8 +650,11 @@ export function LoansView({
       setExpenseError('Please select a Loan / Borrower.');
       return;
     }
-    const wo = workOrders.find((w) => w.id === expenseForm.workOrderId);
-    if (!wo) {
+    const isNoClient = expenseForm.workOrderId === NO_CLIENT_VALUE;
+    const wo = isNoClient
+      ? undefined
+      : workOrders.find((w) => w.id === expenseForm.workOrderId);
+    if (!isNoClient && !wo) {
       setExpenseError('Client Name is required.');
       return;
     }
@@ -655,9 +683,9 @@ export function LoansView({
     const payload = {
       loanId: loan.id,
       borrowerName: loan.borrowerName,
-      workOrderId: wo.id,
-      workOrderNo: wo.workOrderNo,
-      clientName: wo.clientName || wo.title,
+      workOrderId: isNoClient ? '' : wo!.id,
+      workOrderNo: isNoClient ? '' : wo!.workOrderNo,
+      clientName: isNoClient ? 'None' : (wo!.clientName || wo!.title),
       expenseDate: expenseForm.expenseDate,
       expenseType: expenseForm.expenseType,
       amount,
@@ -1020,7 +1048,7 @@ export function LoansView({
               <button
                 type="button"
                 onClick={() => openCreateExpenseModal()}
-                disabled={loans.length === 0 || workOrders.length === 0}
+                disabled={loans.length === 0}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-black hover:bg-red-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1031,7 +1059,7 @@ export function LoansView({
         </div>
 
         {/* Expense Summary Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <div className="bg-white border border-slate-200 rounded-lg p-4">
             <div className="text-xs text-slate-500">
               {expLoanFilter === 'ALL' ? 'Total Loan Amount Pool' : 'Selected Loan Amount'}
@@ -1060,6 +1088,35 @@ export function LoansView({
             >
               {formatCurrency(expenseTotals.remainingPool, currency)}
             </div>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-lg p-4 min-w-0">
+            <div className="text-xs text-slate-500">Remaining Balance by Borrower</div>
+            {remainingByBorrower.length === 0 ? (
+              <div className="text-xs text-slate-400 mt-2">No loans recorded yet.</div>
+            ) : (
+              <div className="mt-2 space-y-1.5 max-h-28 overflow-y-auto pr-1">
+                {remainingByBorrower.map((item) => (
+                  <div
+                    key={item.borrowerName.toLowerCase()}
+                    className="flex items-center justify-between gap-2 text-xs min-w-0"
+                  >
+                    <span
+                      className="text-slate-700 font-medium truncate"
+                      title={item.borrowerName}
+                    >
+                      {item.borrowerName}
+                    </span>
+                    <span
+                      className={`font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                        item.remaining < 0 ? 'text-red-700' : 'text-blue-700'
+                      }`}
+                    >
+                      {formatCurrency(item.remaining, currency)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1682,6 +1739,7 @@ export function LoansView({
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
                 <option value="">Select Client Name</option>
+                <option value={NO_CLIENT_VALUE}>None</option>
                 {workOrders.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.clientName || w.title}
