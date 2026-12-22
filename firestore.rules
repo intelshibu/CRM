@@ -670,11 +670,11 @@ service cloud.firestore {
         && data.jurisdictionNote is string && data.jurisdictionNote.size() <= 200
         && data.certificationNote is string && data.certificationNote.size() <= 240
         && isValidInvoiceStatus(data.status)
-        && (!('gstHoldStatus' in data) || data.gstHoldStatus in ['None', 'Held', 'Released'])
-        && (!('gstHoldAmount' in data) || isNonNegNumber(data.gstHoldAmount))
-        && (!('gstReleasedDate' in data) || isValidOptionalDateString(data.gstReleasedDate))
-        && (!('gstReleasedBankAccountId' in data) || isValidOptionalId(data.gstReleasedBankAccountId))
-        && (!('gstReleasedBankName' in data) || (data.gstReleasedBankName is string && data.gstReleasedBankName.size() <= 160));
+        && data.gstHoldStatus in ['None', 'Held', 'Released']
+        && isNonNegNumber(data.gstHoldAmount)
+        && isValidOptionalDateString(data.gstReleasedDate)
+        && isValidOptionalId(data.gstReleasedBankAccountId)
+        && data.gstReleasedBankName is string && data.gstReleasedBankName.size() <= 160;
     }
 
     function isValidInvoiceStatus(status) {
