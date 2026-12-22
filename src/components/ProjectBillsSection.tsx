@@ -81,6 +81,28 @@ function formatWorkOrderDate(raw: string): string {
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
+function resolveBillWorkOrderDisplay(
+  bill: ProjectBill,
+  invoices: Invoice[],
+  workOrders: WorkOrder[],
+): string {
+  const woNo = bill.workOrderNo.trim();
+  if (!woNo) return '-';
+  if (/\bdated\b/i.test(woNo)) return woNo;
+  const matchedWo =
+    workOrders.find(
+      (w) =>
+        (bill.workOrderId && w.id === bill.workOrderId) ||
+        (w.workOrderNo.trim() && w.workOrderNo.trim() === woNo),
+    ) ?? null;
+  const matchedInv =
+    invoices.find((i) => i.invoiceNo.trim() && i.invoiceNo.trim() === bill.billNo.trim()) ?? null;
+  const formattedDate = formatWorkOrderDate(
+    matchedWo?.workOrderDate || matchedInv?.buyersOrderDate || '',
+  );
+  return formattedDate ? `${woNo} Dated - ${formattedDate}` : woNo;
+}
+
 function emptyBillItem(slNo: string): BillLineItemDraft {
   return {
     slNo,
@@ -225,7 +247,7 @@ function usesSharedMeasurementBook(bill: ProjectBill): boolean {
 /**
  * Landscape Bill Portal Print — NO letterhead header, NO page footer, A4 Landscape.
  */
-function printProjectBillViaPortal(bill: ProjectBill): void {
+function printProjectBillViaPortal(bill: ProjectBill, workOrderDisplay?: string): void {
   const existingRoot = document.getElementById('bill-print-portal-root');
   const existingStyle = document.getElementById('bill-print-portal-style');
   existingRoot?.remove();
@@ -414,7 +436,7 @@ function printProjectBillViaPortal(bill: ProjectBill): void {
       <div class="bill-title">BILL</div>
       <div class="bill-meta-line">Name of Work : ${escapeHtml(bill.nameOfWork)}</div>
       <div class="bill-meta-line">Name of Contractor : ${escapeHtml(bill.contractorName)}</div>
-      <div class="bill-meta-line">Work Order No : ${escapeHtml(bill.workOrderNo || '-')}</div>
+      <div class="bill-meta-line">Work Order No : ${escapeHtml(workOrderDisplay || bill.workOrderNo || '-')}</div>
       <div class="bill-meta-row">
         <span>GST NO : ${escapeHtml(bill.gstNo)}</span>
         <span style="margin-right: 12%;">BILL NO : ${escapeHtml(bill.billNo)}</span>
@@ -563,6 +585,14 @@ export function ProjectBillsSection({
     () => [...projectBills].sort((a, b) => b.billNo.localeCompare(a.billNo)),
     [projectBills],
   );
+
+  const workOrderDisplayByBillId = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const bill of projectBills) {
+      map[bill.id] = resolveBillWorkOrderDisplay(bill, invoices, workOrders);
+    }
+    return map;
+  }, [projectBills, invoices, workOrders]);
 
   const filteredBills = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -807,7 +837,9 @@ export function ProjectBillsSection({
           <button
             type="button"
             disabled={filteredBills.length === 0}
-            onClick={() => exportProjectBillsExcel(workspace, filteredBills)}
+            onClick={() =>
+              exportProjectBillsExcel(workspace, filteredBills, workOrderDisplayByBillId)
+            }
             className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
@@ -889,7 +921,7 @@ export function ProjectBillsSection({
                         {bill.nameOfWork}
                       </div>
                       <div className="text-slate-500 mt-0.5 font-mono text-[11px]">
-                        WO: {bill.workOrderNo || '-'}
+                        WO: {workOrderDisplayByBillId[bill.id] || bill.workOrderNo || '-'}
                       </div>
                     </td>
                     <td className="px-4 py-3 align-top whitespace-nowrap">
@@ -933,7 +965,7 @@ export function ProjectBillsSection({
                         <button
                           type="button"
                           onClick={() => {
-                            void exportProjectBillPdf(bill);
+                            void exportProjectBillPdf(bill, workOrderDisplayByBillId[bill.id]);
                           }}
                           title="Download Landscape Bill PDF"
                           className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
@@ -1408,7 +1440,9 @@ export function ProjectBillsSection({
             <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => printProjectBillViaPortal(previewBill)}
+                onClick={() =>
+                  printProjectBillViaPortal(previewBill, workOrderDisplayByBillId[previewBill.id])
+                }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-md cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -1417,7 +1451,7 @@ export function ProjectBillsSection({
               <button
                 type="button"
                 onClick={() => {
-                  void exportProjectBillPdf(previewBill);
+                  void exportProjectBillPdf(previewBill, workOrderDisplayByBillId[previewBill.id]);
                 }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-black hover:bg-red-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
               >
@@ -1436,7 +1470,7 @@ export function ProjectBillsSection({
                     Name of Contractor : {previewBill.contractorName}
                   </div>
                   <div className="font-bold mt-1">
-                    Work Order No : {previewBill.workOrderNo || '-'}
+                    Work Order No : {workOrderDisplayByBillId[previewBill.id] || previewBill.workOrderNo || '-'}
                   </div>
                   <div className="font-bold mt-1 flex items-center justify-between gap-4">
                     <span>GST NO : {previewBill.gstNo}</span>

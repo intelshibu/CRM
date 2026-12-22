@@ -2359,7 +2359,10 @@ function formatBillWords(amount: number, customWords?: string): string {
   return source;
 }
 
-export async function exportProjectBillPdf(bill: ProjectBill): Promise<void> {
+export async function exportProjectBillPdf(
+  bill: ProjectBill,
+  workOrderDisplay?: string,
+): Promise<void> {
   // Landscape A4 with NO letterhead header and NO page footer
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth(); // 841.89
@@ -2396,7 +2399,7 @@ export async function exportProjectBillPdf(bill: ProjectBill): Promise<void> {
 
   drawLabelValueLine('Name of Work :', bill.nameOfWork || '-', contentW - 12);
   drawLabelValueLine('Name of Contractor :', bill.contractorName || '-', contentW - 12);
-  drawLabelValueLine('Work Order No :', bill.workOrderNo || '-', contentW - 12);
+  drawLabelValueLine('Work Order No :', workOrderDisplay || bill.workOrderNo || '-', contentW - 12);
 
   // Split line: GST NO on left, BILL NO on right
   const splitRowY = cy;

@@ -1129,6 +1129,7 @@ export function exportGstReportExcel(
 export function exportProjectBillsExcel(
   _workspace: WorkspaceProfile | null,
   bills: ProjectBill[],
+  workOrderDisplayMap?: Record<string, string>,
 ): void {
   const registerRows: (string | number)[][] = [
     [
@@ -1147,7 +1148,7 @@ export function exportProjectBillsExcel(
     ],
     ...bills.map((b) => [
       b.billNo,
-      b.workOrderNo,
+      workOrderDisplayMap?.[b.id] || b.workOrderNo,
       b.poNo,
       b.nameOfWork,
       b.bookNo,
