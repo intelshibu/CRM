@@ -705,16 +705,16 @@ export function LoansView({
       </div>
 
       {/* Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      <div className="bg-white border border-slate-200 rounded-lg p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-4 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full xl:w-auto min-w-0">
+          <div className="relative w-full sm:w-64 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search borrower, payment type, mode..."
-              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-64"
+              className="w-full pl-9 pr-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md min-w-0"
             />
           </div>
 
@@ -722,7 +722,7 @@ export function LoansView({
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             aria-label="Filter loan status"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="w-full sm:w-auto min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Statuses</option>
             {BLUEPRINT_LIMITS.Loan.statuses.map((s) => (
@@ -733,12 +733,12 @@ export function LoansView({
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full xl:w-auto xl:shrink-0">
           <button
             type="button"
             onClick={() => exportLoansExcel(workspace, filtered)}
             disabled={filtered.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
+            className="flex-1 sm:flex-initial justify-center inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
             <span>Export Excel</span>
@@ -1064,15 +1064,15 @@ export function LoansView({
         </div>
 
         {/* Expense Filter Toolbar */}
-        <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-center gap-3">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="bg-white border border-slate-200 rounded-lg p-3.5 sm:p-4 grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="relative w-full sm:w-60 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={expSearch}
               onChange={(e) => setExpSearch(e.target.value)}
               placeholder="Search borrower, client, type..."
-              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-60"
+              className="w-full pl-9 pr-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md min-w-0"
             />
           </div>
 
@@ -1080,7 +1080,7 @@ export function LoansView({
             value={expLoanFilter}
             onChange={(e) => setExpLoanFilter(e.target.value)}
             aria-label="Filter expenses by Loan"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="w-full sm:w-auto sm:max-w-[240px] min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Loans</option>
             {loans.map((l) => (
@@ -1094,7 +1094,7 @@ export function LoansView({
             value={expClientFilter}
             onChange={(e) => setExpClientFilter(e.target.value)}
             aria-label="Filter expenses by Client Name"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="w-full sm:w-auto sm:max-w-[240px] min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Clients</option>
             {uniqueExpenseClients.map((client) => (
@@ -1108,7 +1108,7 @@ export function LoansView({
             value={expTypeFilter}
             onChange={(e) => setExpTypeFilter(e.target.value)}
             aria-label="Filter expenses by Payment Type"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="w-full sm:w-auto min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Payment Types</option>
             {BLUEPRINT_LIMITS.LoanExpense.expenseTypes.map((t) => (

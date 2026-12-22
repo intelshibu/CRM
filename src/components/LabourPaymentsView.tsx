@@ -415,23 +415,23 @@ export function LabourPaymentsView({
       </div>
 
       {/* Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      <div className="bg-white border border-slate-200 rounded-lg p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-4 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full xl:w-auto min-w-0">
+          <div className="relative w-full sm:w-56 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search worker, trade, voucher..."
-              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-56"
+              className="w-full pl-9 pr-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md min-w-0"
             />
           </div>
           <select
             value={woFilter}
             onChange={(e) => setWoFilter(e.target.value)}
             aria-label="Filter by Work Order"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="w-full sm:w-auto sm:max-w-[240px] min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Work Orders</option>
             {workOrders.map((w) => (
@@ -440,21 +440,25 @@ export function LabourPaymentsView({
               </option>
             ))}
           </select>
-          <div className="flex items-center gap-2 text-xs text-slate-600">
-            <span>From</span>
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="px-2 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
-            />
-            <span>To</span>
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="px-2 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
-            />
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 text-xs text-slate-600 w-full sm:w-auto min-w-0">
+            <label className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 min-w-0">
+              <span className="shrink-0">From</span>
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="w-full min-w-0 px-2 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
+              />
+            </label>
+            <label className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 min-w-0">
+              <span className="shrink-0">To</span>
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="w-full min-w-0 px-2 py-1.5 text-xs font-mono border border-slate-200 rounded-md"
+              />
+            </label>
           </div>
         </div>
 

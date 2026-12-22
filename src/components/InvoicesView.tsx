@@ -890,7 +890,7 @@ export function InvoicesView({
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-2 text-xs border border-slate-300 rounded-md bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              className="w-full sm:w-auto min-w-0 px-3 py-2 text-xs border border-slate-300 rounded-md bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
             >
               <option value="ALL">All Statuses</option>
               {BLUEPRINT_LIMITS.Invoice.statuses.map((s) => (
@@ -902,7 +902,7 @@ export function InvoicesView({
             <select
               value={woFilter}
               onChange={(e) => setWoFilter(e.target.value)}
-              className="px-3 py-2 text-xs border border-slate-300 rounded-md bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 max-w-[220px]"
+              className="w-full sm:w-auto sm:max-w-[220px] min-w-0 px-3 py-2 text-xs border border-slate-300 rounded-md bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
             >
               <option value="ALL">All Projects</option>
               <option value="UNLINKED">Unlinked / Standalone</option>

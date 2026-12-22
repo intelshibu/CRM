@@ -373,7 +373,7 @@ export function CostAnalysisBarChart({
               setHoveredId(null);
             }}
             aria-label="Filter cost analysis by client"
-            className="px-3 py-1.5 text-xs border border-slate-200 rounded-md bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 max-w-[240px]"
+            className="w-full sm:w-auto sm:max-w-[240px] min-w-0 px-3 py-1.5 text-xs border border-slate-200 rounded-md bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
           >
             <option value="ALL">All Clients / Projects</option>
             {workOrders.map((wo) => (

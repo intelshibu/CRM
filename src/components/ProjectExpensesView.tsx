@@ -242,16 +242,16 @@ export function ProjectExpensesView({
       </div>
 
       {/* Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      <div className="bg-white border border-slate-200 rounded-lg p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-4 min-w-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 w-full xl:w-auto min-w-0">
+          <div className="relative col-span-2 w-full sm:w-60 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search client, expense, payee..."
-              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-60"
+              className="w-full pl-9 pr-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md min-w-0"
             />
           </div>
 
@@ -259,7 +259,7 @@ export function ProjectExpensesView({
             value={woFilter}
             onChange={(e) => setWoFilter(e.target.value)}
             aria-label="Filter by Client Name"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="col-span-2 w-full sm:w-auto sm:max-w-[240px] min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Clients</option>
             <option value="GENERAL">General Overhead (Unlinked)</option>
@@ -274,7 +274,7 @@ export function ProjectExpensesView({
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
             aria-label="Filter by Category"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="w-full sm:w-auto min-w-0 px-2.5 sm:px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Categories</option>
             {BLUEPRINT_LIMITS.ProjectExpense.categories.map((cat) => (
@@ -288,7 +288,7 @@ export function ProjectExpensesView({
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'ALL' | ProjectExpenseStatus)}
             aria-label="Filter by Status"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="w-full sm:w-auto min-w-0 px-2.5 sm:px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Statuses</option>
             <option value="Paid">Paid</option>

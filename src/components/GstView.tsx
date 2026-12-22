@@ -302,15 +302,15 @@ export function GstView({
 
       {/* Toolbar */}
       <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full xl:w-auto min-w-0">
+          <div className="relative w-full sm:w-60 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search project, invoice, challan..."
-              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-60"
+              className="w-full pl-9 pr-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md min-w-0"
             />
           </div>
 
@@ -318,7 +318,7 @@ export function GstView({
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
             aria-label="Filter by project"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700 max-w-xs"
+            className="w-full sm:w-auto sm:max-w-xs min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Projects ({projectOptions.length})</option>
             {projectOptions.map((p) => (
@@ -328,7 +328,7 @@ export function GstView({
             ))}
           </select>
 
-          <div className="inline-flex items-center p-1 bg-slate-100 rounded-md">
+          <div className="inline-flex items-center p-1 bg-slate-100 rounded-md w-full sm:w-auto overflow-x-auto">
             {(
               [
                 { id: 'ACTIVE', label: 'All Active Invoices' },
@@ -339,7 +339,7 @@ export function GstView({
                 key={opt.id}
                 type="button"
                 onClick={() => setInvoiceScope(opt.id)}
-                className={`px-3 py-1 text-xs font-medium rounded cursor-pointer whitespace-nowrap ${
+                className={`flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 text-xs font-medium rounded cursor-pointer whitespace-nowrap ${
                   invoiceScope === opt.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                 }`}
               >

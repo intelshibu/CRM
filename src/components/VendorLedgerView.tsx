@@ -417,16 +417,16 @@ export function VendorLedgerView({
       </div>
 
       {/* Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      <div className="bg-white border border-slate-200 rounded-lg p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-4 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full xl:w-auto min-w-0">
+          <div className="relative w-full sm:w-60 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search vendor, bill no, ref..."
-              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-60"
+              className="w-full pl-9 pr-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md min-w-0"
             />
           </div>
 
@@ -434,7 +434,7 @@ export function VendorLedgerView({
             value={selectedVendorId}
             onChange={(e) => setSelectedVendorId(e.target.value)}
             aria-label="Filter by vendor"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="w-full sm:w-auto sm:max-w-[260px] min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Vendors ({vendors.length})</option>
             {vendors.map((v) => (

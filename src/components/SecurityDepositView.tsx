@@ -619,16 +619,16 @@ export function SecurityDepositView({
       )}
 
       {/* Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      <div className="bg-white border border-slate-200 rounded-lg p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-4 min-w-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 w-full xl:w-auto min-w-0">
+          <div className="relative col-span-2 w-full sm:w-64 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search client, WO, Circle, P.O., C.B..."
-              className="pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md w-64"
+              className="w-full pl-9 pr-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md min-w-0"
             />
           </div>
 
@@ -636,7 +636,7 @@ export function SecurityDepositView({
             value={woFilter}
             onChange={(e) => setWoFilter(e.target.value)}
             aria-label="Filter by Work Order"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="col-span-2 w-full sm:w-auto sm:max-w-[260px] min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Work Orders</option>
             {workOrders.map((w) => (
@@ -650,7 +650,7 @@ export function SecurityDepositView({
             value={circleFilter}
             onChange={(e) => setCircleFilter(e.target.value)}
             aria-label="Filter by Circle Name"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="w-full sm:w-auto min-w-0 px-2.5 sm:px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Circles</option>
             <option value="GEC-I">GEC-I (1 Yr)</option>
@@ -662,7 +662,7 @@ export function SecurityDepositView({
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             aria-label="Filter SD Money status"
-            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+            className="w-full sm:w-auto min-w-0 px-2.5 sm:px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Statuses</option>
             {BLUEPRINT_LIMITS.SecurityDeposit.statuses.map((s) => (
@@ -673,12 +673,12 @@ export function SecurityDepositView({
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full xl:w-auto xl:shrink-0">
           <button
             type="button"
             onClick={() => exportSecurityDepositsExcel(workspace, filteredEntriesOnly, invoices)}
             disabled={filtered.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
+            className="flex-1 sm:flex-initial justify-center inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
             <span>Export Excel</span>
@@ -689,7 +689,7 @@ export function SecurityDepositView({
               exportSecurityDepositsPdf(workspace, filteredEntriesOnly, undefined, invoices)
             }
             disabled={filtered.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
+            className="flex-1 sm:flex-initial justify-center inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
           >
             <FileDown className="w-3.5 h-3.5" />
             <span>Export PDF</span>
@@ -699,7 +699,7 @@ export function SecurityDepositView({
               type="button"
               onClick={openCreateModal}
               disabled={workOrders.length === 0 && purchaseOrders.length === 0}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+              className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Record SD Money</span>
@@ -728,7 +728,7 @@ export function SecurityDepositView({
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={readOnly ? 8 : 9} className="py-12 px-4 text-center text-slate-500">
+                  <td colSpan={readOnly ? 8 : 9} className="py-10 px-4 text-left sm:text-center text-slate-500">
                     {workOrders.length === 0 && purchaseOrders.length === 0
                       ? readOnly
                         ? 'No SD Money entries recorded yet.'

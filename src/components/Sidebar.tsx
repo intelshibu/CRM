@@ -95,7 +95,7 @@ export function Sidebar({
       );
 
   const navContent = (
-    <div className="flex flex-col h-full bg-slate-900 text-slate-100 w-64 shrink-0">
+    <div className="flex flex-col h-full bg-slate-900 text-slate-100 w-72 max-w-[85vw] lg:w-64 shrink-0 shadow-xl lg:shadow-none">
       <div className="px-4 py-4 border-b border-slate-800 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-full bg-white p-0.5 shrink-0 flex items-center justify-center shadow-sm">
@@ -118,14 +118,17 @@ export function Sidebar({
         <button
           type="button"
           onClick={onCloseMobile}
-          className="lg:hidden p-1.5 text-slate-400 hover:text-white rounded-md"
+          className="lg:hidden p-2 text-slate-300 hover:text-white hover:bg-slate-800 rounded-md cursor-pointer shrink-0"
           aria-label="Close navigation"
         >
-          <X className="w-4 h-4" />
+          <X className="w-5 h-5" />
         </button>
       </div>
 
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto" aria-label="Primary navigation">
+      <nav
+        className="flex-1 px-3 py-3 space-y-1 overflow-y-auto overscroll-contain"
+        aria-label="Primary navigation"
+      >
         {visibleNavItems.map((item) => {
           const Icon = item.icon;
           const isActive = active === item.id;
@@ -162,7 +165,7 @@ export function Sidebar({
         })}
       </nav>
 
-      <div className="p-4 border-t border-slate-800 space-y-3">
+      <div className="p-4 pb-6 lg:pb-4 border-t border-slate-800 space-y-3 shrink-0">
         <div className="min-w-0">
           {user.fullName.trim() ? (
             <>
@@ -195,7 +198,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={onSignOut}
-          className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors cursor-pointer"
+          className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" />
           <span>Sign Out</span>
@@ -209,8 +212,8 @@ export function Sidebar({
       <aside className="hidden lg:block h-screen sticky top-0">{navContent}</aside>
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-slate-900/60" onClick={onCloseMobile} />
-          <div className="relative z-10 h-full">{navContent}</div>
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-[1px]" onClick={onCloseMobile} />
+          <div className="relative z-10 h-[100dvh]">{navContent}</div>
         </div>
       )}
     </>
