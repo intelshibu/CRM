@@ -2940,6 +2940,21 @@ export async function createInvoice(uid: string, input: InvoiceInput): Promise<s
   const path = `invoices/${id}`;
   const fields = buildSanitizedInvoiceFields(input);
 
+  let tokenEmailVerified: unknown;
+  if (auth.currentUser) {
+    try {
+      let tokenResult = await auth.currentUser.getIdTokenResult();
+      tokenEmailVerified = tokenResult.claims.email_verified;
+      if (auth.currentUser.emailVerified && tokenEmailVerified !== true) {
+        await auth.currentUser.getIdToken(true);
+        tokenResult = await auth.currentUser.getIdTokenResult();
+        tokenEmailVerified = tokenResult.claims.email_verified;
+      }
+    } catch {
+      tokenEmailVerified = 'err';
+    }
+  }
+
   try {
     await setDoc(doc(db, 'invoices', id), {
       ownerId: uid,
@@ -2950,8 +2965,28 @@ export async function createInvoice(uid: string, input: InvoiceInput): Promise<s
     notifyFirebaseRefresh('invoices');
     return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-    throw error;
+    const errorCode =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : 'unknown';
+    let woOwnerMatch = 'na';
+    if (fields.workOrderId) {
+      try {
+        const woSnap = await getDoc(doc(db, 'workOrders', fields.workOrderId));
+        woOwnerMatch = woSnap.exists()
+          ? String(woSnap.data()?.ownerId === uid)
+          : 'missing';
+      } catch {
+        woOwnerMatch = 'read-err';
+      }
+    }
+    const diag = `diag[method=setDoc,code=${errorCode},tokEv=${String(tokenEmailVerified)},ownerMatch=${String(auth.currentUser?.uid === uid)},wo=${fields.workOrderId || 'empty'},woOwner=${woOwnerMatch},status=${fields.status},gstHold=${fields.gstHoldStatus},gstAmt=${fields.gstHoldAmount},relDate=${fields.gstReleasedDate || 'empty'},relBank=${fields.gstReleasedBankAccountId || 'empty'}]`;
+    const wrapped =
+      error instanceof Error
+        ? new Error(`${error.message} (${diag})`)
+        : new Error(`${String(error)} (${diag})`);
+    handleFirestoreError(wrapped, OperationType.CREATE, path);
+    throw wrapped;
   }
 }
 
