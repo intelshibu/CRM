@@ -145,7 +145,7 @@ export function GstView({
   const selectedProjectLabel =
     projectFilter === 'ALL'
       ? 'All Projects'
-      : (projectOptions.find((p) => p.key === projectFilter)?.label ?? projectFilter);
+      : (projectOptions.find((p) => p.key === projectFilter)?.clientLabel ?? projectFilter);
 
   const exportSubtitle = `${selectedProjectLabel} · ${
     invoiceScope === 'ISSUED_PAID' ? 'Issued & Paid Invoices' : 'All Active Invoices (Excl. Cancelled)'
@@ -323,7 +323,7 @@ export function GstView({
             <option value="ALL">All Projects ({projectOptions.length})</option>
             {projectOptions.map((p) => (
               <option key={p.key} value={p.key}>
-                {p.label}
+                {p.clientLabel}
               </option>
             ))}
           </select>
@@ -372,7 +372,7 @@ export function GstView({
             <button
               type="button"
               onClick={() => openNewPayment()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-black hover:bg-red-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Record GST Payment</span>

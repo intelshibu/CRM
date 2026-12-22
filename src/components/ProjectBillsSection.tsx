@@ -765,7 +765,7 @@ export function ProjectBillsSection({
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-md cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-black hover:bg-red-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Create Bill</span>
@@ -1102,7 +1102,7 @@ export function ProjectBillsSection({
                 type="button"
                 onClick={handleAddItem}
                 disabled={form.items.length >= BLUEPRINT_LIMITS.ProjectBill.maxItems}
-                className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-medium rounded cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 bg-black hover:bg-red-600 disabled:opacity-40 text-white text-xs font-medium rounded transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Row</span>

@@ -486,7 +486,7 @@ export function LabourPaymentsView({
               type="button"
               onClick={openCreate}
               disabled={workOrders.length === 0}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-black hover:bg-red-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Record Labour Payment</span>
@@ -760,7 +760,7 @@ export function LabourPaymentsView({
                     setModalOpen(false);
                     openPayModal(target);
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-700 hover:bg-blue-600 text-white text-xs font-medium rounded-md cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-black hover:bg-red-600 text-white text-xs font-medium rounded-md transition-colors cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Pay</span>
