@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
+import { normalizeAllowedClients } from '../src/lib/clientAccess.ts';
 
 export type AuthUserRole = 'Administrator' | 'Operator';
 
@@ -10,6 +11,7 @@ export interface AuthUserPayload {
   workspaceOwnerId: string;
   role: AuthUserRole;
   fullName: string;
+  allowedClients: string[];
 }
 
 export interface AuthedRequest extends Request {
@@ -53,13 +55,15 @@ const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours max token lifetime; idle t
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes to complete Google Authenticator 2FA step
 
 export function signAuthToken(user: AuthUserPayload): string {
+  const role: AuthUserRole = user.role === 'Operator' ? 'Operator' : 'Administrator';
   const payload = {
     uid: user.uid,
     email: user.email,
     emailVerified: Boolean(user.emailVerified),
     workspaceOwnerId: user.workspaceOwnerId || user.uid,
-    role: user.role === 'Operator' ? 'Operator' : 'Administrator',
+    role,
     fullName: user.fullName || '',
+    allowedClients: role === 'Operator' ? normalizeAllowedClients(user.allowedClients) : [],
     purpose: 'session',
     exp: Date.now() + TOKEN_TTL_MS,
   };
@@ -78,6 +82,7 @@ function verifySignedPayload(token: string): {
   workspaceOwnerId: string;
   role: AuthUserRole;
   fullName: string;
+  allowedClients: string[];
   purpose: string;
 } | null {
   const parts = token.split('.');
@@ -102,6 +107,7 @@ function verifySignedPayload(token: string): {
       workspaceOwnerId?: unknown;
       role?: unknown;
       fullName?: unknown;
+      allowedClients?: unknown;
       purpose?: unknown;
       exp?: unknown;
     };
@@ -109,6 +115,7 @@ function verifySignedPayload(token: string): {
     if (typeof raw.uid !== 'string' || !raw.uid) return null;
     if (typeof raw.email !== 'string' || !raw.email) return null;
 
+    const role: AuthUserRole = raw.role === 'Operator' ? 'Operator' : 'Administrator';
     return {
       uid: raw.uid,
       email: raw.email,
@@ -117,8 +124,9 @@ function verifySignedPayload(token: string): {
         typeof raw.workspaceOwnerId === 'string' && raw.workspaceOwnerId
           ? raw.workspaceOwnerId
           : raw.uid,
-      role: raw.role === 'Operator' ? 'Operator' : 'Administrator',
+      role,
       fullName: typeof raw.fullName === 'string' ? raw.fullName : '',
+      allowedClients: role === 'Operator' ? normalizeAllowedClients(raw.allowedClients) : [],
       purpose: typeof raw.purpose === 'string' ? raw.purpose : 'session',
     };
   } catch {
@@ -136,17 +144,20 @@ export function verifyAuthToken(token: string): AuthUserPayload | null {
     workspaceOwnerId: payload.workspaceOwnerId,
     role: payload.role,
     fullName: payload.fullName,
+    allowedClients: payload.allowedClients,
   };
 }
 
 export function sign2faChallengeToken(user: AuthUserPayload): string {
+  const role: AuthUserRole = user.role === 'Operator' ? 'Operator' : 'Administrator';
   const payload = {
     uid: user.uid,
     email: user.email,
     emailVerified: Boolean(user.emailVerified),
     workspaceOwnerId: user.workspaceOwnerId || user.uid,
-    role: user.role === 'Operator' ? 'Operator' : 'Administrator',
+    role,
     fullName: user.fullName || '',
+    allowedClients: role === 'Operator' ? normalizeAllowedClients(user.allowedClients) : [],
     purpose: '2fa_challenge',
     exp: Date.now() + CHALLENGE_TTL_MS,
   };
@@ -168,6 +179,7 @@ export function verify2faChallengeToken(token: string): AuthUserPayload | null {
     workspaceOwnerId: payload.workspaceOwnerId,
     role: payload.role,
     fullName: payload.fullName,
+    allowedClients: payload.allowedClients,
   };
 }
 

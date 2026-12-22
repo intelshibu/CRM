@@ -1539,6 +1539,16 @@
           "type": "string",
           "enum": ["Administrator", "Operator"]
         },
+        "allowedClients": {
+          "type": "array",
+          "description": "Optional list of client names this Operator is restricted to viewing (empty means all clients).",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
         "createdByUid": {
           "type": "string",
           "minLength": 1,

@@ -21,6 +21,7 @@ export interface WorkspaceMember {
   phone: string;
   email: string;
   role: UserRole;
+  allowedClients?: string[];
   isPrimaryOwner?: boolean;
   totpEnabled?: boolean;
 }

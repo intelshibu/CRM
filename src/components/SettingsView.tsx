@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
   Lock,
   Pencil,
   QrCode,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
@@ -25,18 +26,26 @@ import {
   type AppUser,
 } from '../lib/authSession';
 import { IS_MARIADB_MODE } from '../lib/backendConfig';
+import { normalizeAllowedClients } from '../lib/clientAccess';
 import { upsertWorkspaceProfile } from '../lib/firestoreService';
 import { formatSecretForDisplay, generateQrDataUrl } from '../lib/totpClient';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
-import type { CurrencyCode, UserRole, WorkspaceMember, WorkspaceProfile } from '../types/domain';
+import type {
+  CurrencyCode,
+  UserRole,
+  WorkOrder,
+  WorkspaceMember,
+  WorkspaceProfile,
+} from '../types/domain';
 import { Modal } from './Modal';
 
 interface SettingsViewProps {
   user: AppUser;
   workspace: WorkspaceProfile | null;
+  workOrders: WorkOrder[];
 }
 
-export function SettingsView({ user, workspace }: SettingsViewProps) {
+export function SettingsView({ user, workspace, workOrders }: SettingsViewProps) {
   const uid = user.workspaceOwnerId || user.uid;
   const userEmail = user.email;
   const emailVerified = user.emailVerified;
@@ -83,12 +92,64 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
     phone: '',
     address: '',
     role: 'Operator' as UserRole,
+    allowedClients: [] as string[],
     password: '',
   });
+  const [clientSearch, setClientSearch] = useState('');
   const [userSaving, setUserSaving] = useState(false);
   const [userFormError, setUserFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceMember | null>(null);
   const [deletingMember, setDeletingMember] = useState(false);
+
+  const clientOptions = useMemo(() => {
+    const map = new Map<string, { name: string; projectCount: number }>();
+    for (const wo of workOrders) {
+      const name = String(wo.clientName ?? '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.projectCount += 1;
+      } else {
+        map.set(key, { name, projectCount: 1 });
+      }
+    }
+    for (const assigned of userForm.allowedClients) {
+      const name = assigned.trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { name, projectCount: 0 });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [workOrders, userForm.allowedClients]);
+
+  const filteredClientOptions = useMemo(() => {
+    const q = clientSearch.trim().toLowerCase();
+    if (!q) return clientOptions;
+    return clientOptions.filter((c) => c.name.toLowerCase().includes(q));
+  }, [clientOptions, clientSearch]);
+
+  const toggleAllowedClient = (clientName: string) => {
+    const key = clientName.trim().toLowerCase();
+    setUserForm((prev) => {
+      const exists = prev.allowedClients.some((c) => c.toLowerCase() === key);
+      if (exists) {
+        return {
+          ...prev,
+          allowedClients: prev.allowedClients.filter((c) => c.toLowerCase() !== key),
+        };
+      }
+      if (prev.allowedClients.length >= BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedClients) {
+        return prev;
+      }
+      return {
+        ...prev,
+        allowedClients: [...prev.allowedClients, clientName.trim()],
+      };
+    });
+  };
 
   useEffect(() => {
     if (workspace) {
@@ -143,8 +204,10 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
       phone: '',
       address: '',
       role: 'Operator',
+      allowedClients: [],
       password: '',
     });
+    setClientSearch('');
     setUserFormError(null);
     setUserModalOpen(true);
   };
@@ -157,8 +220,11 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
       phone: member.phone,
       address: member.address,
       role: member.role,
+      allowedClients:
+        member.role === 'Operator' ? normalizeAllowedClients(member.allowedClients) : [],
       password: '',
     });
+    setClientSearch('');
     setUserFormError(null);
     setUserModalOpen(true);
   };
@@ -185,6 +251,9 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
       return;
     }
 
+    const allowedClients =
+      userForm.role === 'Operator' ? normalizeAllowedClients(userForm.allowedClients) : [];
+
     setUserSaving(true);
     try {
       if (editingMember) {
@@ -193,6 +262,7 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
           address: userForm.address,
           phone: userForm.phone,
           role: userForm.role,
+          allowedClients,
           password: IS_MARIADB_MODE ? userForm.password : undefined,
         });
         setMembersNotice(`Updated user ${userForm.name.trim()} (${userForm.role}).`);
@@ -203,6 +273,7 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
           phone: userForm.phone,
           email: userForm.email,
           role: userForm.role,
+          allowedClients,
           password: userForm.password,
         });
         setMembersNotice(`Added ${created.name} (${created.email}) as ${created.role}.`);
@@ -874,19 +945,20 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
                   <th className="py-2.5 px-3.5 whitespace-nowrap">Phone No</th>
                   <th className="py-2.5 px-3.5">Address</th>
                   <th className="py-2.5 px-3.5">Role</th>
+                  <th className="py-2.5 px-3.5">Client Access</th>
                   <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {membersLoading ? (
                   <tr>
-                    <td colSpan={5} className="py-6 px-4 text-center text-slate-500">
+                    <td colSpan={6} className="py-6 px-4 text-center text-slate-500">
                       Loading workspace users...
                     </td>
                   </tr>
                 ) : members.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-6 px-4 text-center text-slate-500">
+                    <td colSpan={6} className="py-6 px-4 text-center text-slate-500">
                       No additional workspace users configured yet.
                     </td>
                   </tr>
@@ -895,6 +967,10 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
                     const isSelf = member.id === user.uid;
                     const canEdit = !(member.isPrimaryOwner && !IS_MARIADB_MODE);
                     const canDelete = !member.isPrimaryOwner && !isSelf;
+                    const assignedClients =
+                      member.role === 'Operator'
+                        ? normalizeAllowedClients(member.allowedClients)
+                        : [];
 
                     return (
                       <tr key={member.id} className="hover:bg-slate-50/70">
@@ -921,7 +997,7 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
                         <td className="py-3 px-3.5 font-mono text-slate-700 whitespace-nowrap">
                           {member.phone || '—'}
                         </td>
-                        <td className="py-3 px-3.5 text-slate-600 max-w-[220px] truncate" title={member.address || ''}>
+                        <td className="py-3 px-3.5 text-slate-600 max-w-[200px] truncate" title={member.address || ''}>
                           {member.address || '—'}
                         </td>
                         <td className="py-3 px-3.5 whitespace-nowrap">
@@ -934,6 +1010,20 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
                           >
                             {member.role}
                           </span>
+                        </td>
+                        <td className="py-3 px-3.5 max-w-[220px]">
+                          {member.role === 'Administrator' || assignedClients.length === 0 ? (
+                            <span className="text-[11px] text-slate-500">All Clients</span>
+                          ) : (
+                            <div
+                              className="text-[11px] font-medium text-blue-800 leading-snug"
+                              title={assignedClients.join(', ')}
+                            >
+                              {assignedClients.length <= 2
+                                ? assignedClients.join(', ')
+                                : `${assignedClients.slice(0, 2).join(', ')} +${assignedClients.length - 2} more`}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-3.5 text-right whitespace-nowrap">
                           {canEdit || canDelete ? (
@@ -1060,9 +1150,14 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
                 disabled={Boolean(
                   editingMember && (editingMember.isPrimaryOwner || editingMember.id === user.uid),
                 )}
-                onChange={(e) =>
-                  setUserForm((f) => ({ ...f, role: e.target.value as UserRole }))
-                }
+                onChange={(e) => {
+                  const nextRole = e.target.value as UserRole;
+                  setUserForm((f) => ({
+                    ...f,
+                    role: nextRole,
+                    allowedClients: nextRole === 'Administrator' ? [] : f.allowedClients,
+                  }));
+                }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100 disabled:text-slate-500"
               >
                 <option value="Operator">Operator (View Data &amp; Export Reports Only)</option>
@@ -1088,6 +1183,111 @@ export function SettingsView({ user, workspace }: SettingsViewProps) {
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
             />
           </div>
+
+          {userForm.role === 'Operator' ? (
+            <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50/80 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800">
+                    Client Name Access (Multi-Select)
+                  </label>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Select one or more clients to restrict this Operator to only those projects and all associated data. Leave empty for all clients.
+                  </p>
+                </div>
+                {clientOptions.length > 0 && (
+                  <div className="flex items-center gap-2 text-[11px] shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setUserForm((f) => ({
+                          ...f,
+                          allowedClients: clientOptions
+                            .slice(0, BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedClients)
+                            .map((c) => c.name),
+                        }))
+                      }
+                      className="font-medium text-blue-700 hover:underline cursor-pointer"
+                    >
+                      Select All
+                    </button>
+                    <span className="text-slate-300">|</span>
+                    <button
+                      type="button"
+                      onClick={() => setUserForm((f) => ({ ...f, allowedClients: [] }))}
+                      className="font-medium text-slate-600 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {clientOptions.length > 5 && (
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={clientSearch}
+                    onChange={(e) => setClientSearch(e.target.value)}
+                    placeholder="Filter client names..."
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                  />
+                </div>
+              )}
+
+              {clientOptions.length === 0 ? (
+                <div className="text-xs text-slate-500 py-2">
+                  No clients found yet. Create a Work Order first to assign specific clients to an Operator.
+                </div>
+              ) : filteredClientOptions.length === 0 ? (
+                <div className="text-xs text-slate-500 py-2">
+                  No client names match &ldquo;{clientSearch}&rdquo;.
+                </div>
+              ) : (
+                <div className="max-h-40 overflow-y-auto bg-white border border-slate-200 rounded-md divide-y divide-slate-100">
+                  {filteredClientOptions.map((opt) => {
+                    const checked = userForm.allowedClients.some(
+                      (c) => c.toLowerCase() === opt.name.toLowerCase(),
+                    );
+                    return (
+                      <label
+                        key={opt.name.toLowerCase()}
+                        className={`flex items-center justify-between gap-3 px-3 py-2 text-xs cursor-pointer hover:bg-slate-50 ${
+                          checked ? 'bg-blue-50/70' : ''
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleAllowedClient(opt.name)}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                          />
+                          <span className="font-medium text-slate-800 truncate">{opt.name}</span>
+                        </span>
+                        <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+                          {opt.projectCount === 0
+                            ? 'Unlinked'
+                            : `${opt.projectCount} ${opt.projectCount === 1 ? 'project' : 'projects'}`}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="text-[11px] font-medium text-slate-600">
+                {userForm.allowedClients.length === 0
+                  ? 'Access scope: All clients and projects'
+                  : `Selected (${userForm.allowedClients.length}/${BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedClients}): ${userForm.allowedClients.join(', ')}`}
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-md border border-indigo-100 bg-indigo-50/50 px-3 py-2 text-[11px] text-indigo-900">
+              Administrators automatically have full access to all clients, projects, and workspace settings.
+            </div>
+          )}
 
           {!editingMember ? (
             <div>

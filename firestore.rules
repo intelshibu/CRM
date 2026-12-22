@@ -129,7 +129,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'memberUid', 'workspaceOwnerId', 'name', 'address', 'phone',
-          'email', 'role', 'createdByUid', 'createdAt', 'updatedAt'
+          'email', 'role', 'allowedClients', 'createdByUid', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.memberUid)
         && isValidId(data.workspaceOwnerId)
@@ -138,6 +138,15 @@ service cloud.firestore {
         && data.phone is string && data.phone.size() <= 32
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 255
         && data.role in ['Administrator', 'Operator']
+        && (!('allowedClients' in data) || (
+          data.allowedClients is list
+          && data.allowedClients.size() <= 50
+          && (data.allowedClients.size() == 0 || (
+            data.allowedClients[0] is string
+            && data.allowedClients[0].size() >= 1
+            && data.allowedClients[0].size() <= 120
+          ))
+        ))
         && isValidId(data.createdByUid);
     }
 
@@ -771,7 +780,7 @@ service cloud.firestore {
         && incoming().createdByUid == existing().createdByUid
         && incoming().email == existing().email
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'address', 'phone', 'role', 'updatedAt'
+          'name', 'address', 'phone', 'role', 'allowedClients', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(memberUid)
         && canWriteWorkspace(existing().workspaceOwnerId)

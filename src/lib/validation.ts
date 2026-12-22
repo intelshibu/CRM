@@ -14,6 +14,8 @@ export const BLUEPRINT_LIMITS = {
     phone: { minLength: 0, maxLength: 32 },
     email: { minLength: 3, maxLength: 255 },
     roles: ['Administrator', 'Operator'] as const,
+    maxAllowedClients: 50,
+    clientNameMaxLength: 120,
   },
   WorkOrder: {
     workOrderNo: { minLength: 1, maxLength: 64 },

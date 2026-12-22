@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
   address VARCHAR(240) NOT NULL DEFAULT '',
   phone VARCHAR(32) NOT NULL DEFAULT '',
   role VARCHAR(24) NOT NULL DEFAULT 'Administrator',
+  allowed_clients TEXT NULL,
   email_verified TINYINT(1) NOT NULL DEFAULT 1,
   totp_enabled TINYINT(1) NOT NULL DEFAULT 0,
   totp_secret VARCHAR(128) NOT NULL DEFAULT '',

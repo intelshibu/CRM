@@ -8,6 +8,10 @@ import {
   type AppUser,
 } from './lib/authSession';
 import { IS_MARIADB_MODE } from './lib/backendConfig';
+import {
+  filterOperationsByAllowedClients,
+  isClientRestrictedOperator,
+} from './lib/clientAccess';
 import { useOperationsData } from './lib/firestoreService';
 import { formatCurrency, formatDisplayDate } from './lib/format';
 import { exportExecutiveFinancialPdf } from './lib/pdfExport';
@@ -140,14 +144,25 @@ function DashboardShell() {
 
   const workspaceUid = user?.workspaceOwnerId || user?.uid;
   const isAdmin = user?.role === 'Administrator';
+  const isRestrictedOperator = isClientRestrictedOperator(user?.role, user?.allowedClients);
 
   useEffect(() => {
-    if (user && !isAdmin && (activeSection === 'database' || activeSection === 'settings')) {
+    if (
+      user &&
+      ((!isAdmin && (activeSection === 'database' || activeSection === 'settings')) ||
+        (isRestrictedOperator && activeSection === 'documents'))
+    ) {
       setActiveSection('overview');
     }
-  }, [user, isAdmin, activeSection]);
+  }, [user, isAdmin, isRestrictedOperator, activeSection]);
 
-  const ops = useOperationsData(authReady, workspaceUid);
+  const rawOps = useOperationsData(authReady, workspaceUid);
+  const ops = useMemo(() => {
+    if (isRestrictedOperator && user) {
+      return filterOperationsByAllowedClients(rawOps, user.allowedClients);
+    }
+    return rawOps;
+  }, [rawOps, isRestrictedOperator, user]);
 
   const vendorSummaries: VendorBalanceSummary[] = useMemo(() => {
     return ops.vendors
@@ -291,6 +306,12 @@ function DashboardShell() {
         </header>
 
         <main className="flex-1 p-6 max-w-[1440px] w-full mx-auto space-y-5">
+          {isRestrictedOperator && (
+            <div className="bg-blue-50/90 border border-blue-200 rounded-lg px-4 py-2.5 text-xs text-blue-950">
+              <span className="font-semibold">Client-Scoped View:</span> Showing records for{' '}
+              <span className="font-semibold">{user.allowedClients.join(', ')}</span> only.
+            </div>
+          )}
           {!IS_MARIADB_MODE && !user.emailVerified && isAdmin && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 text-xs text-amber-900">
@@ -558,6 +579,7 @@ function DashboardShell() {
             <SettingsView
               user={user}
               workspace={ops.workspace}
+              workOrders={rawOps.workOrders}
             />
           )}
         </main>

@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AppUser } from '../lib/authSession';
+import { isClientRestrictedOperator } from '../lib/clientAccess';
 
 export type NavSection =
   | 'overview'
@@ -79,9 +80,15 @@ export function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const isAdmin = user.role === 'Administrator';
+  const isRestrictedOperator = isClientRestrictedOperator(user.role, user.allowedClients);
   const visibleNavItems = isAdmin
     ? NAV_ITEMS
-    : NAV_ITEMS.filter((item) => item.id !== 'database' && item.id !== 'settings');
+    : NAV_ITEMS.filter(
+        (item) =>
+          item.id !== 'database' &&
+          item.id !== 'settings' &&
+          !(isRestrictedOperator && item.id === 'documents'),
+      );
 
   const navContent = (
     <div className="flex flex-col h-full bg-slate-900 text-slate-100 w-64 shrink-0">
@@ -165,7 +172,11 @@ export function Sidebar({
             </>
           )}
           <p className="text-[11px] text-slate-400 mt-0.5 truncate">
-            {isAdmin ? 'Administrator · Full Access' : 'Operator · View & Export'}
+            {isAdmin
+              ? 'Administrator · Full Access'
+              : isRestrictedOperator
+                ? `Operator · ${user.allowedClients.length} assigned ${user.allowedClients.length === 1 ? 'client' : 'clients'}`
+                : 'Operator · View & Export'}
           </p>
         </div>
         <button
