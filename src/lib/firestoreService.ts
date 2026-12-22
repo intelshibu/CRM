@@ -2873,15 +2873,15 @@ function buildSanitizedInvoiceFields(input: InvoiceInput) {
     input.status === 'Cancelled' || gstHoldStatus === 'None' ? 0 : calc.gstOnHoldAmount;
   const rawReleasedDate = String(input.gstReleasedDate ?? '');
   const gstReleasedDate =
-    input.status === 'Paid' && gstHoldStatus === 'Released' && isValidOptionalDateStr(rawReleasedDate)
+    gstHoldStatus === 'Released' && isValidOptionalDateStr(rawReleasedDate)
       ? rawReleasedDate
       : '';
   const gstReleasedBankAccountId =
-    input.status === 'Paid' && gstHoldStatus === 'Released'
+    gstHoldStatus === 'Released'
       ? clampString(String(input.gstReleasedBankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength)
       : '';
   const gstReleasedBankName =
-    input.status === 'Paid' && gstHoldStatus === 'Released' && gstReleasedBankAccountId
+    gstHoldStatus === 'Released' && gstReleasedBankAccountId
       ? clampString(String(input.gstReleasedBankName ?? ''), 160)
       : '';
 
