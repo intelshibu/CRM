@@ -2980,7 +2980,60 @@ export async function createInvoice(uid: string, input: InvoiceInput): Promise<s
         woOwnerMatch = 'read-err';
       }
     }
-    const diag = `diag[method=setDoc,code=${errorCode},tokEv=${String(tokenEmailVerified)},ownerMatch=${String(auth.currentUser?.uid === uid)},wo=${fields.workOrderId || 'empty'},woOwner=${woOwnerMatch},status=${fields.status},gstHold=${fields.gstHoldStatus},gstAmt=${fields.gstHoldAmount},relDate=${fields.gstReleasedDate || 'empty'},relBank=${fields.gstReleasedBankAccountId || 'empty'}]`;
+    const issues: string[] = [];
+    if (!auth.currentUser?.uid) issues.push('no-uid');
+    if (tokenEmailVerified !== true) issues.push(`tok-ev(${String(tokenEmailVerified)})`);
+    if (!BLUEPRINT_LIMITS.id.pattern.test(id)) issues.push('bad-doc-id');
+    if (!BLUEPRINT_LIMITS.id.pattern.test(uid)) issues.push('bad-owner-id');
+    const allKeys = ['ownerId', ...Object.keys(fields), 'createdAt', 'updatedAt'];
+    const extraKeys = allKeys.filter((k) => !ALLOWED_INVOICE_DOC_KEYS.has(k));
+    if (extraKeys.length > 0) issues.push(`extra(${extraKeys.join('|')})`);
+    if (fields.workOrderId && !BLUEPRINT_LIMITS.id.pattern.test(fields.workOrderId)) issues.push('bad-wo-id');
+    if (fields.workOrderNo.length > 64) issues.push('bad-workOrderNo');
+    if (!fields.invoiceNo || fields.invoiceNo.length > 64) issues.push('bad-invoiceNo');
+    if (!isValidDateStr(fields.invoiceDate)) issues.push('bad-invoiceDate');
+    if (!fields.supplierName || fields.supplierName.length > 160) issues.push('bad-supplierName');
+    if (fields.supplierAddress.length > 300) issues.push('bad-supplierAddress');
+    if (fields.supplierGstin.length > 32) issues.push('bad-supplierGstin');
+    if (fields.supplierPan.length > 20) issues.push('bad-supplierPan');
+    if (fields.supplierState.length > 64) issues.push('bad-supplierState');
+    if (fields.supplierStateCode.length > 8) issues.push('bad-supplierStateCode');
+    if (fields.supplierContact.length > 32) issues.push('bad-supplierContact');
+    if (!fields.billedToName || fields.billedToName.length > 200) issues.push('bad-billedToName');
+    if (fields.billedToAddress.length > 400) issues.push('bad-billedToAddress');
+    if (fields.billedToGstin.length > 32) issues.push('bad-billedToGstin');
+    if (fields.billedToPan.length > 20) issues.push('bad-billedToPan');
+    if (fields.buyersOrderNo.length > 120) issues.push('bad-buyersOrderNo');
+    if (!isValidOptionalDateStr(fields.buyersOrderDate)) issues.push(`bad-buyersOrderDate(${fields.buyersOrderDate})`);
+    if (fields.mbNo.length > 64) issues.push('bad-mbNo');
+    if (fields.pageNo.length > 64) issues.push('bad-pageNo');
+    if (fields.receiptVoucherNo.length > 64) issues.push('bad-receiptVoucherNo');
+    if (!isValidOptionalDateStr(fields.receiptVoucherDate)) issues.push(`bad-rvDate(${fields.receiptVoucherDate})`);
+    if (!isValidOptionalDateStr(fields.dateOfCompletion)) issues.push(`bad-docDate(${fields.dateOfCompletion})`);
+    if (fields.poNo.length > 64) issues.push('bad-poNo');
+    if (!isValidOptionalDateStr(fields.poDate)) issues.push(`bad-poDate(${fields.poDate})`);
+    if (fields.items.length < 1 || fields.items.length > 25) issues.push(`bad-items-len(${fields.items.length})`);
+    const item0 = fields.items[0] as Record<string, unknown> | undefined;
+    if (!item0) {
+      issues.push('missing-item0');
+    } else {
+      const desc = item0.description;
+      const sac = item0.sac;
+      if (typeof desc !== 'string' || !desc || desc.length > 1000) issues.push('bad-item0-desc');
+      if (typeof sac !== 'string' || sac.length > 24) issues.push('bad-item0-sac');
+      for (const nk of ['taxableAmount', 'cgstRate', 'cgstAmount', 'sgstRate', 'sgstAmount', 'lineTotal']) {
+        if (!isFiniteNonNeg(item0[nk])) issues.push(`bad-item0-${nk}`);
+      }
+    }
+    if (!['None', 'Held', 'Released'].includes(fields.gstHoldStatus)) issues.push(`bad-gstHold(${fields.gstHoldStatus})`);
+    if (!isFiniteNonNeg(fields.gstHoldAmount)) issues.push(`bad-gstHoldAmt(${String(fields.gstHoldAmount)})`);
+    if (!isValidOptionalDateStr(fields.gstReleasedDate)) issues.push(`bad-relDate(${fields.gstReleasedDate})`);
+    if (fields.gstReleasedBankAccountId && !BLUEPRINT_LIMITS.id.pattern.test(fields.gstReleasedBankAccountId)) {
+      issues.push('bad-relBankId');
+    }
+    if (fields.gstReleasedBankName.length > 160) issues.push('bad-relBankName');
+
+    const diag = `diag[method=setDoc,code=${errorCode},issues=${issues.length ? issues.join(',') : 'none'},tokEv=${String(tokenEmailVerified)},ownerMatch=${String(auth.currentUser?.uid === uid)},wo=${fields.workOrderId || 'empty'},woOwner=${woOwnerMatch},status=${fields.status},gstHold=${fields.gstHoldStatus},gstAmt=${fields.gstHoldAmount}]`;
     const wrapped =
       error instanceof Error
         ? new Error(`${error.message} (${diag})`)
