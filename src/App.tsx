@@ -13,6 +13,7 @@ import {
   isClientRestrictedOperator,
 } from './lib/clientAccess';
 import { useOperationsData } from './lib/firestoreService';
+import { notifyOperationsRefresh } from './lib/mariadbClient';
 import { formatCurrency, formatDisplayDate } from './lib/format';
 import { exportExecutiveFinancialPdf } from './lib/pdfExport';
 import { computeSdWithdrawalReminder } from './lib/sdReminder';
@@ -159,6 +160,12 @@ function DashboardShell() {
       setActiveSection('overview');
     }
   }, [user, isAdmin, isRestrictedOperator, activeSection]);
+
+  useEffect(() => {
+    if (IS_MARIADB_MODE && authReady && workspaceUid) {
+      notifyOperationsRefresh();
+    }
+  }, [activeSection, authReady, workspaceUid]);
 
   const rawOps = useOperationsData(authReady, workspaceUid);
   const ops = useMemo(() => {
@@ -315,24 +322,6 @@ function DashboardShell() {
         </header>
 
         <main className="flex-1 p-3.5 sm:p-6 max-w-[1440px] w-full min-w-0 mx-auto space-y-4 sm:space-y-5">
-          {isRestrictedOperator && (
-            <div className="bg-blue-50/90 border border-blue-200 rounded-lg px-4 py-2.5 text-xs text-blue-950">
-              <span className="font-semibold">Scoped View:</span> Showing records for{' '}
-              {user.allowedClients.length > 0 && (
-                <>
-                  clients <span className="font-semibold">{user.allowedClients.join(', ')}</span>
-                </>
-              )}
-              {user.allowedClients.length > 0 && user.allowedBorrowers.length > 0 && ' and '}
-              {user.allowedBorrowers.length > 0 && (
-                <>
-                  borrowers{' '}
-                  <span className="font-semibold">{user.allowedBorrowers.join(', ')}</span>
-                </>
-              )}{' '}
-              only.
-            </div>
-          )}
           {!IS_MARIADB_MODE && !user.emailVerified && isAdmin && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 text-xs text-amber-900">

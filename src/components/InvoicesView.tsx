@@ -987,6 +987,7 @@ export function InvoicesView({
                         <div className="text-slate-500 mt-0.5">
                           {inv.poNo ? `P.O.: ${inv.poNo}` : 'P.O.: -'}
                           {inv.mbNo ? ` · M.B.: ${inv.mbNo}` : ''}
+                          {inv.pageNo ? ` · Page: ${inv.pageNo}` : ''}
                         </div>
                       </td>
                       <td className="px-4 py-3 align-top">

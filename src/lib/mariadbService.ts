@@ -101,8 +101,15 @@ export function useMariaOperationsData(
 
     let cancelled = false;
     let initialLoad = true;
+    let inFlight = false;
+    let lastFetchAt = 0;
 
-    const load = async () => {
+    const load = async (force = false) => {
+      const now = Date.now();
+      if (inFlight) return;
+      if (!force && !initialLoad && now - lastFetchAt < 1500) return;
+      inFlight = true;
+      lastFetchAt = now;
       if (initialLoad) {
         setLoading(true);
       }
@@ -114,6 +121,7 @@ export function useMariaOperationsData(
       } catch (err) {
         console.error('Failed to load MariaDB operations snapshot:', err);
       } finally {
+        inFlight = false;
         if (!cancelled) {
           setLoading(false);
           initialLoad = false;
@@ -121,14 +129,27 @@ export function useMariaOperationsData(
       }
     };
 
-    void load();
+    const handleFocus = () => {
+      void load(false);
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void load(false);
+      }
+    };
+
+    void load(true);
     const unsub = subscribeOperationsRefresh(() => {
-      void load();
+      void load(true);
     });
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       cancelled = true;
       unsub();
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [enabled, authReady, uid]);
 

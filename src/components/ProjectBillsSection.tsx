@@ -178,8 +178,8 @@ function formFromBill(
     ),
     poNo: bill.poNo,
     billNo: asDuplicate ? suggestNextBillNo(existing) : bill.billNo,
-    bookNo: bill.bookNo,
-    pageNo: bill.pageNo,
+    bookNo: matchedInvoice?.mbNo?.trim() || bill.bookNo,
+    pageNo: matchedInvoice?.pageNo?.trim() || bill.pageNo,
     cgstRate: String(bill.cgstRate ?? DEFAULT_BILL_PROFILE.defaultCgstRate),
     sgstRate: String(bill.sgstRate ?? DEFAULT_BILL_PROFILE.defaultSgstRate),
     items:
@@ -581,10 +581,24 @@ export function ProjectBillsSection({
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const sortedBills = useMemo(
-    () => [...projectBills].sort((a, b) => b.billNo.localeCompare(a.billNo)),
-    [projectBills],
-  );
+  const sortedBills = useMemo(() => {
+    const synced = projectBills.map((bill) => {
+      const matchedInvoice =
+        invoices.find((i) => i.invoiceNo.trim() && i.invoiceNo.trim() === bill.billNo.trim()) ??
+        null;
+      const syncedBookNo = matchedInvoice?.mbNo?.trim() || bill.bookNo;
+      const syncedPageNo = matchedInvoice?.pageNo?.trim() || bill.pageNo;
+      if (syncedBookNo === bill.bookNo && syncedPageNo === bill.pageNo) {
+        return bill;
+      }
+      return {
+        ...bill,
+        bookNo: syncedBookNo,
+        pageNo: syncedPageNo,
+      };
+    });
+    return synced.sort((a, b) => b.billNo.localeCompare(a.billNo));
+  }, [projectBills, invoices]);
 
   const workOrderDisplayByBillId = useMemo(() => {
     const map: Record<string, string> = {};
