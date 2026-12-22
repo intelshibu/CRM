@@ -61,6 +61,7 @@ interface BillFormState {
   workOrderId: string;
   nameOfWork: string;
   workOrderNo: string;
+  workOrderDate: string;
   poNo: string;
   billNo: string;
   bookNo: string;
@@ -70,6 +71,14 @@ interface BillFormState {
   items: BillLineItemDraft[];
   amountInWords: string;
   customWords: boolean;
+}
+
+function formatWorkOrderDate(raw: string): string {
+  const value = raw.trim();
+  if (!value) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return value;
+  return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
 function emptyBillItem(slNo: string): BillLineItemDraft {
@@ -102,14 +111,15 @@ function suggestNextBillNo(existing: ProjectBill[]): string {
   return `${prefix}${String(maxSeq + 1).padStart(2, '0')}`;
 }
 
-function buildInitialBillForm(existing: ProjectBill[]): BillFormState {
+function buildInitialBillForm(): BillFormState {
   return {
     invoiceId: '',
     workOrderId: '',
     nameOfWork: '',
     workOrderNo: '',
+    workOrderDate: '',
     poNo: '',
-    billNo: suggestNextBillNo(existing),
+    billNo: '',
     bookNo: '',
     pageNo: '',
     cgstRate: String(DEFAULT_BILL_PROFILE.defaultCgstRate),
@@ -124,12 +134,26 @@ function formFromBill(
   bill: ProjectBill,
   asDuplicate: boolean,
   existing: ProjectBill[],
+  invoices: Invoice[],
+  workOrders: WorkOrder[],
 ): BillFormState {
+  const matchedInvoice =
+    invoices.find((i) => i.invoiceNo.trim() && i.invoiceNo.trim() === bill.billNo.trim()) ?? null;
+  const matchedWorkOrder =
+    workOrders.find(
+      (w) =>
+        (bill.workOrderId && w.id === bill.workOrderId) ||
+        (bill.workOrderNo.trim() && w.workOrderNo.trim() === bill.workOrderNo.trim()),
+    ) ?? null;
+
   return {
-    invoiceId: '',
+    invoiceId: asDuplicate ? '' : (matchedInvoice?.id ?? ''),
     workOrderId: bill.workOrderId,
     nameOfWork: bill.nameOfWork,
     workOrderNo: bill.workOrderNo,
+    workOrderDate: formatWorkOrderDate(
+      matchedWorkOrder?.workOrderDate || matchedInvoice?.buyersOrderDate || '',
+    ),
     poNo: bill.poNo,
     billNo: asDuplicate ? suggestNextBillNo(existing) : bill.billNo,
     bookNo: bill.bookNo,
@@ -526,7 +550,7 @@ export function ProjectBillsSection({
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingBill, setEditingBill] = useState<ProjectBill | null>(null);
-  const [form, setForm] = useState<BillFormState>(() => buildInitialBillForm(projectBills));
+  const [form, setForm] = useState<BillFormState>(() => buildInitialBillForm());
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -585,57 +609,79 @@ export function ProjectBillsSection({
 
   const openCreateModal = () => {
     setEditingBill(null);
-    setForm(buildInitialBillForm(projectBills));
+    setForm(buildInitialBillForm());
     setFormError(null);
     setModalOpen(true);
   };
 
   const openEditModal = (bill: ProjectBill) => {
     setEditingBill(bill);
-    setForm(formFromBill(bill, false, projectBills));
+    setForm(formFromBill(bill, false, projectBills, invoices, workOrders));
     setFormError(null);
     setModalOpen(true);
   };
 
   const openDuplicateModal = (bill: ProjectBill) => {
     setEditingBill(null);
-    setForm(formFromBill(bill, true, projectBills));
+    setForm(formFromBill(bill, true, projectBills, invoices, workOrders));
     setFormError(null);
     setModalOpen(true);
   };
 
-  const handlePrefillInvoice = (invId: string) => {
+  const handleSelectInvoice = (invId: string) => {
     if (!invId) {
       setForm((prev) => ({
         ...prev,
         invoiceId: '',
+        workOrderId: '',
+        nameOfWork: '',
+        workOrderNo: '',
+        workOrderDate: '',
+        poNo: '',
+        billNo: '',
+        bookNo: '',
+        pageNo: '',
+        cgstRate: String(DEFAULT_BILL_PROFILE.defaultCgstRate),
+        sgstRate: String(DEFAULT_BILL_PROFILE.defaultSgstRate),
+        amountInWords: '',
+        customWords: false,
       }));
       return;
     }
     const inv = invoices.find((i) => i.id === invId);
     if (!inv) return;
-    const nameOfWorkText = inv.items[0]?.description || inv.workOrderNo || 'Project Bill';
+    const matchedWo =
+      workOrders.find(
+        (w) =>
+          (inv.workOrderId && w.id === inv.workOrderId) ||
+          (inv.workOrderNo.trim() && w.workOrderNo.trim() === inv.workOrderNo.trim()),
+      ) ?? null;
+    const nameOfWorkText =
+      inv.items[0]?.description || matchedWo?.title || inv.workOrderNo || 'Project Bill';
+    const firstItem = inv.items[0];
     setForm((prev) => ({
       ...prev,
       invoiceId: inv.id,
-      workOrderId: inv.workOrderId,
+      workOrderId: inv.workOrderId || matchedWo?.id || '',
       nameOfWork: nameOfWorkText,
-      workOrderNo: inv.workOrderNo,
-      poNo: inv.poNo,
+      workOrderNo: inv.workOrderNo || matchedWo?.workOrderNo || inv.buyersOrderNo || '',
+      workOrderDate: formatWorkOrderDate(matchedWo?.workOrderDate || inv.buyersOrderDate || ''),
+      poNo: inv.poNo || matchedWo?.poNumber || '',
       billNo: inv.invoiceNo,
       bookNo: inv.mbNo,
       pageNo: inv.pageNo,
-    }));
-  };
-
-  const handlePrefillWorkOrder = (woId: string) => {
-    const selected = workOrders.find((w) => w.id === woId);
-    setForm((prev) => ({
-      ...prev,
-      workOrderId: woId,
-      workOrderNo: selected ? selected.workOrderNo : prev.workOrderNo,
-      poNo: selected ? selected.poNumber : prev.poNo,
-      nameOfWork: selected && !prev.nameOfWork.trim() ? selected.title : prev.nameOfWork,
+      cgstRate: String(
+        firstItem && Number.isFinite(firstItem.cgstRate)
+          ? firstItem.cgstRate
+          : DEFAULT_BILL_PROFILE.defaultCgstRate,
+      ),
+      sgstRate: String(
+        firstItem && Number.isFinite(firstItem.sgstRate)
+          ? firstItem.sgstRate
+          : DEFAULT_BILL_PROFILE.defaultSgstRate,
+      ),
+      amountInWords: '',
+      customWords: false,
     }));
   };
 
@@ -677,6 +723,10 @@ export function ProjectBillsSection({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (!form.billNo.trim() || !form.nameOfWork.trim()) {
+      setFormError('Please select an Invoice No to auto-fill bill details.');
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -734,6 +784,8 @@ export function ProjectBillsSection({
 
   const inputCls =
     'w-full px-3 py-2 text-xs border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600';
+  const lockedInputCls =
+    'w-full px-3 py-2 text-xs border border-slate-200 rounded-md bg-slate-100 text-slate-700 cursor-not-allowed focus:outline-none';
   const compactInputCls =
     'w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 focus:border-blue-600';
   const labelCls = 'block text-xs font-medium text-slate-700 mb-1';
@@ -932,7 +984,7 @@ export function ProjectBillsSection({
         onClose={() => setModalOpen(false)}
         maxWidth="max-w-6xl"
         title={editingBill ? `Edit Bill — ${editingBill.billNo}` : 'Create Bill'}
-        subtitle="Landscape Supply & Erection Bill with editable Work, Order, M.B., Supply & Erection rates, and automatic VI/VIII/GST/SAY formulas."
+        subtitle="Select an Invoice No to auto-fill bill header details. Edit work items below with automatic VI/VIII/GST/SAY formulas."
       >
         <form onSubmit={handleSave} className="max-h-[78vh] overflow-y-auto pr-1 space-y-5">
           {formError && (
@@ -941,148 +993,138 @@ export function ProjectBillsSection({
             </div>
           )}
 
-          {/* Prefill from Tax Invoice (Optional) & Work Order */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3.5">
-            <div>
-              <label className={labelCls}>Prefill from Tax Invoice (Optional)</label>
-              <select
-                value={form.invoiceId}
-                onChange={(e) => handlePrefillInvoice(e.target.value)}
-                className={inputCls}
-              >
-                <option value="">Manual entry / Custom bill...</option>
-                {invoices.map((inv) => (
-                  <option key={inv.id} value={inv.id}>
-                    {inv.invoiceNo} — {inv.billedToName || inv.workOrderNo} ({formatCurrency(inv.roundedOffTotal, currency)})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className={labelCls}>Prefill from Work Order (Optional)</label>
-              <select
-                value={form.workOrderId}
-                onChange={(e) => handlePrefillWorkOrder(e.target.value)}
-                disabled={Boolean(form.invoiceId)}
-                className={`${inputCls} ${form.invoiceId ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : ''}`}
-              >
-                <option value="">Manual entry / Custom work...</option>
-                {workOrders.map((wo) => (
-                  <option key={wo.id} value={wo.id}>
-                    {wo.workOrderNo} — {wo.clientName || wo.title}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {/* Invoice No Selector */}
+          <div className="bg-slate-50 border border-slate-200 rounded-md p-3.5">
+            <label className={labelCls}>Invoice No *</label>
+            <select
+              required={!editingBill}
+              value={form.invoiceId}
+              onChange={(e) => handleSelectInvoice(e.target.value)}
+              className={inputCls}
+            >
+              <option value="">
+                {invoices.length === 0 ? 'No Tax Invoices available' : 'Select Invoice No...'}
+              </option>
+              {invoices.map((inv) => (
+                <option key={inv.id} value={inv.id}>
+                  {inv.invoiceNo} — {inv.billedToName || inv.workOrderNo} ({formatCurrency(inv.roundedOffTotal, currency)})
+                </option>
+              ))}
+            </select>
           </div>
 
-          {/* Header Fields (Non-editable if prefilled from invoice) */}
+          {/* Locked Header Fields (Auto-filled from selected Invoice No) */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="md:col-span-4">
               <label className={`${labelCls} flex items-center justify-between`}>
                 <span>Name of Work *</span>
-                {Boolean(form.invoiceId) && (
-                  <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 font-normal">
-                    <Lock className="w-2.5 h-2.5" /> Locked from Tax Invoice
-                  </span>
-                )}
+                <Lock className="w-2.5 h-2.5 text-slate-400" />
               </label>
               <textarea
                 rows={2}
                 required
-                readOnly={Boolean(form.invoiceId)}
-                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
+                readOnly
+                tabIndex={-1}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.nameOfWork.maxLength}
                 value={form.nameOfWork}
-                onChange={(e) => setForm((p) => ({ ...p, nameOfWork: e.target.value }))}
-                placeholder="e.g. Construction of 11KV line and 11/0.4KV, 1x200KVA Substation..."
-                className={Boolean(form.invoiceId) ? `${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : inputCls}
+                placeholder="Auto-filled from selected Invoice No"
+                className={lockedInputCls}
               />
             </div>
 
             <div className="md:col-span-2">
               <label className={`${labelCls} flex items-center justify-between`}>
                 <span>Work Order No</span>
-                {Boolean(form.invoiceId) && <Lock className="w-2.5 h-2.5 text-slate-400" />}
+                <Lock className="w-2.5 h-2.5 text-slate-400" />
               </label>
               <input
                 type="text"
-                readOnly={Boolean(form.invoiceId)}
-                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
+                readOnly
+                tabIndex={-1}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.workOrderNo.maxLength}
                 value={form.workOrderNo}
-                onChange={(e) => setForm((p) => ({ ...p, workOrderNo: e.target.value }))}
-                placeholder="CEO/GEC-1/Acctt-62/2025-26/2403 Dated - 07/07/2026"
-                className={Boolean(form.invoiceId) ? `${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : `${inputCls} font-mono`}
+                placeholder="Auto-filled from selected Invoice No"
+                className={`${lockedInputCls} font-mono`}
+              />
+            </div>
+
+            <div>
+              <label className={`${labelCls} flex items-center justify-between`}>
+                <span>Work Order Date</span>
+                <Lock className="w-2.5 h-2.5 text-slate-400" />
+              </label>
+              <input
+                type="text"
+                readOnly
+                tabIndex={-1}
+                value={form.workOrderDate}
+                placeholder="Auto-filled"
+                className={`${lockedInputCls} font-mono`}
               />
             </div>
 
             <div>
               <label className={`${labelCls} flex items-center justify-between`}>
                 <span>P.O No</span>
-                {Boolean(form.invoiceId) && <Lock className="w-2.5 h-2.5 text-slate-400" />}
+                <Lock className="w-2.5 h-2.5 text-slate-400" />
               </label>
               <input
                 type="text"
-                readOnly={Boolean(form.invoiceId)}
-                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
+                readOnly
+                tabIndex={-1}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.poNo.maxLength}
                 value={form.poNo}
-                onChange={(e) => setForm((p) => ({ ...p, poNo: e.target.value }))}
-                placeholder="5600022179"
-                className={Boolean(form.invoiceId) ? `${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : `${inputCls} font-mono`}
+                placeholder="Auto-filled"
+                className={`${lockedInputCls} font-mono`}
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className={`${labelCls} flex items-center justify-between`}>
+                <span>Bill No *</span>
+                <Lock className="w-2.5 h-2.5 text-slate-400" />
+              </label>
+              <input
+                type="text"
+                required
+                readOnly
+                tabIndex={-1}
+                maxLength={BLUEPRINT_LIMITS.ProjectBill.billNo.maxLength}
+                value={form.billNo}
+                placeholder="Auto-filled from selected Invoice No"
+                className={`${lockedInputCls} font-mono`}
               />
             </div>
 
             <div>
               <label className={`${labelCls} flex items-center justify-between`}>
-                <span>Bill No *</span>
-                {Boolean(form.invoiceId) && <Lock className="w-2.5 h-2.5 text-slate-400" />}
+                <span>MB No</span>
+                <Lock className="w-2.5 h-2.5 text-slate-400" />
               </label>
               <input
                 type="text"
-                required
-                readOnly={Boolean(form.invoiceId)}
-                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
-                maxLength={BLUEPRINT_LIMITS.ProjectBill.billNo.maxLength}
-                value={form.billNo}
-                onChange={(e) => setForm((p) => ({ ...p, billNo: e.target.value }))}
-                placeholder="SE/26-27/01"
-                className={Boolean(form.invoiceId) ? `${inputCls} font-mono bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : `${inputCls} font-mono`}
-              />
-            </div>
-
-            <div className="md:col-span-2">
-              <label className={`${labelCls} flex items-center justify-between`}>
-                <span>Book No (Measurement Book)</span>
-                {Boolean(form.invoiceId) && <Lock className="w-2.5 h-2.5 text-slate-400" />}
-              </label>
-              <input
-                type="text"
-                readOnly={Boolean(form.invoiceId)}
-                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
+                readOnly
+                tabIndex={-1}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.bookNo.maxLength}
                 value={form.bookNo}
-                onChange={(e) => setForm((p) => ({ ...p, bookNo: e.target.value }))}
-                placeholder="CESD - 455"
-                className={Boolean(form.invoiceId) ? `${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : inputCls}
+                placeholder="Auto-filled"
+                className={lockedInputCls}
               />
             </div>
 
-            <div className="md:col-span-2">
+            <div>
               <label className={`${labelCls} flex items-center justify-between`}>
-                <span>Page No (Measurement Book)</span>
-                {Boolean(form.invoiceId) && <Lock className="w-2.5 h-2.5 text-slate-400" />}
+                <span>Page No</span>
+                <Lock className="w-2.5 h-2.5 text-slate-400" />
               </label>
               <input
                 type="text"
-                readOnly={Boolean(form.invoiceId)}
-                tabIndex={Boolean(form.invoiceId) ? -1 : undefined}
+                readOnly
+                tabIndex={-1}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.pageNo.maxLength}
                 value={form.pageNo}
-                onChange={(e) => setForm((p) => ({ ...p, pageNo: e.target.value }))}
-                placeholder="Page No 74 - 81"
-                className={Boolean(form.invoiceId) ? `${inputCls} bg-slate-100 text-slate-700 cursor-not-allowed focus:ring-0 focus:border-slate-300` : inputCls}
+                placeholder="Auto-filled"
+                className={lockedInputCls}
               />
             </div>
           </div>
@@ -1095,7 +1137,7 @@ export function ProjectBillsSection({
                   Work Items ({form.items.length}/{BLUEPRINT_LIMITS.ProjectBill.maxItems})
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  Leave row Book No / Page No blank to display shared Measurement Book vertically across rows, or enter per-row values.
+                  Leave row Book No / Page No blank to display shared MB No / Page No vertically across rows, or enter per-row values.
                 </p>
               </div>
               <button
@@ -1264,24 +1306,15 @@ export function ProjectBillsSection({
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-xs font-medium text-slate-700">Rupees in Word</label>
-                {form.customWords && (
-                  <button
-                    type="button"
-                    onClick={() => setForm((p) => ({ ...p, customWords: false, amountInWords: '' }))}
-                    className="text-[11px] text-blue-700 hover:underline cursor-pointer"
-                  >
-                    Reset to Auto
-                  </button>
-                )}
+                <Lock className="w-2.5 h-2.5 text-slate-400" />
               </div>
               <textarea
                 rows={3}
+                readOnly
+                tabIndex={-1}
                 maxLength={BLUEPRINT_LIMITS.ProjectBill.amountInWords.maxLength}
                 value={effectiveAmountInWords}
-                onChange={(e) =>
-                  setForm((p) => ({ ...p, customWords: true, amountInWords: e.target.value }))
-                }
-                className={inputCls}
+                className={lockedInputCls}
               />
             </div>
 
@@ -1300,9 +1333,10 @@ export function ProjectBillsSection({
                     step="0.01"
                     min="0"
                     max="100"
+                    readOnly
+                    tabIndex={-1}
                     value={form.cgstRate}
-                    onChange={(e) => setForm((p) => ({ ...p, cgstRate: e.target.value }))}
-                    className="w-16 px-2 py-1 text-xs border border-slate-300 rounded bg-white text-right font-mono"
+                    className="w-16 px-2 py-1 text-xs border border-slate-200 rounded bg-slate-100 text-slate-700 cursor-not-allowed text-right font-mono focus:outline-none"
                   />
                 </div>
                 <span className="font-mono tabular-nums text-slate-900">
@@ -1317,9 +1351,10 @@ export function ProjectBillsSection({
                     step="0.01"
                     min="0"
                     max="100"
+                    readOnly
+                    tabIndex={-1}
                     value={form.sgstRate}
-                    onChange={(e) => setForm((p) => ({ ...p, sgstRate: e.target.value }))}
-                    className="w-16 px-2 py-1 text-xs border border-slate-300 rounded bg-white text-right font-mono"
+                    className="w-16 px-2 py-1 text-xs border border-slate-200 rounded bg-slate-100 text-slate-700 cursor-not-allowed text-right font-mono focus:outline-none"
                   />
                 </div>
                 <span className="font-mono tabular-nums text-slate-900">
@@ -1384,7 +1419,7 @@ export function ProjectBillsSection({
                 onClick={() => {
                   void exportProjectBillPdf(previewBill);
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-md cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-black hover:bg-red-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
               >
                 <FileDown className="w-3.5 h-3.5" />
                 <span>Download Landscape PDF</span>
