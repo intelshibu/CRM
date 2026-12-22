@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Calculator,
   CheckCircle2,
   Copy,
   Eye,
@@ -29,6 +30,7 @@ import {
 } from '../lib/format';
 import {
   BLUEPRINT_LIMITS,
+  computeApdclBillCalculation,
   computeInvoiceLineItem,
   computeInvoiceTotals,
   DEFAULT_INVOICE_PROFILE,
@@ -257,6 +259,158 @@ function formFromInvoice(inv: Invoice, asDuplicate = false, allInvoices: Invoice
 function formatRateSummary(rates: number[]): string {
   const unique = Array.from(new Set(rates.map((r) => Number(r.toFixed(2)))));
   return unique.length === 1 ? `${unique[0]}%` : 'Mixed';
+}
+
+function fmtPlainInr(val: number): string {
+  return new Intl.NumberFormat('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(val) ? val : 0);
+}
+
+function ApdclBillCalculationTable({
+  totalTaxableAmount,
+  totalCgstAmount,
+  totalSgstAmount,
+  totalAmount,
+  cgstRateLabel,
+  sgstRateLabel,
+  status,
+}: {
+  totalTaxableAmount: number;
+  totalCgstAmount: number;
+  totalSgstAmount: number;
+  totalAmount: number;
+  cgstRateLabel: string;
+  sgstRateLabel: string;
+  status?: InvoiceStatus;
+}) {
+  const calc = computeApdclBillCalculation({
+    totalTaxableAmount,
+    totalCgstAmount,
+    totalSgstAmount,
+    totalAmount,
+  });
+  const isPaid = status === 'Paid';
+  const netLabel = isPaid ? 'Amount Received (SAY)' : 'SAY (Actual Amount To Be Received)';
+
+  return (
+    <div className="border border-slate-800 rounded overflow-hidden bg-white">
+      <div className="px-3 py-2 bg-slate-100 border-b border-slate-800 text-center text-xs font-bold text-slate-900 tracking-wide">
+        APDCL Bill Calculation Format
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs border-collapse">
+          <tbody className="divide-y divide-slate-300">
+            <tr>
+              <td className="px-3 py-1.5 text-slate-800 font-medium border-r border-slate-300">
+                Total Work Order Amount
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                {fmtPlainInr(calc.totalAmount)}
+              </td>
+            </tr>
+            <tr>
+              <td className="px-3 py-1.5 text-slate-800 border-r border-slate-300">
+                Total Work Order Amount without GST
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                {fmtPlainInr(calc.taxableAmount)}
+              </td>
+            </tr>
+            <tr>
+              <td className="px-3 py-1.5 text-slate-800 border-r border-slate-300">
+                Add CGST {cgstRateLabel}
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                {fmtPlainInr(calc.cgstAmount)}
+              </td>
+            </tr>
+            <tr>
+              <td className="px-3 py-1.5 text-slate-800 border-r border-slate-300">
+                Add SGST {sgstRateLabel}
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                {fmtPlainInr(calc.sgstAmount)}
+              </td>
+            </tr>
+            <tr className="bg-slate-50 font-semibold">
+              <td className="px-3 py-1.5 text-slate-900 border-r border-slate-300">
+                Total Amount
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                {fmtPlainInr(calc.totalAmount)}
+              </td>
+            </tr>
+            <tr>
+              <td className="px-3 py-1.5 text-slate-700 border-r border-slate-300">
+                Less 10% S.D Money <span className="text-[11px] text-slate-400">(on Total)</span>
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
+                {fmtPlainInr(calc.sdMoney)}
+              </td>
+            </tr>
+            <tr>
+              <td className="px-3 py-1.5 text-slate-700 border-r border-slate-300">
+                Less 2% I.T <span className="text-[11px] text-slate-400">(on w/o GST)</span>
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
+                {fmtPlainInr(calc.incomeTax)}
+              </td>
+            </tr>
+            <tr>
+              <td className="px-3 py-1.5 text-slate-700 border-r border-slate-300">
+                Less 1% L Cess <span className="text-[11px] text-slate-400">(on Total)</span>
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
+                {fmtPlainInr(calc.labourCess)}
+              </td>
+            </tr>
+            <tr>
+              <td className="px-3 py-1.5 text-slate-700 border-r border-slate-300">
+                Less 1% CGST <span className="text-[11px] text-slate-400">(on w/o GST)</span>
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
+                {fmtPlainInr(calc.cgstTds)}
+              </td>
+            </tr>
+            <tr>
+              <td className="px-3 py-1.5 text-slate-700 border-r border-slate-300">
+                Less 1% SGST <span className="text-[11px] text-slate-400">(on w/o GST)</span>
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
+                {fmtPlainInr(calc.sgstTds)}
+              </td>
+            </tr>
+            <tr className="bg-slate-50 font-semibold border-t border-slate-400">
+              <td className="px-3 py-1.5 text-slate-900 border-r border-slate-300">
+                Net Payable Amount
+              </td>
+              <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                {fmtPlainInr(calc.netPayableAmount)}
+              </td>
+            </tr>
+            <tr className={isPaid ? 'bg-emerald-50 font-bold' : 'bg-blue-50 font-bold'}>
+              <td
+                className={`px-3 py-2 border-r border-slate-300 ${
+                  isPaid ? 'text-emerald-900' : 'text-blue-900'
+                }`}
+              >
+                {status ? netLabel : 'SAY'}
+              </td>
+              <td
+                className={`px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap ${
+                  isPaid ? 'text-emerald-800' : 'text-blue-800'
+                }`}
+              >
+                {fmtPlainInr(calc.sayAmount)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 function escapeHtml(str: string): string {
@@ -606,6 +760,7 @@ export function InvoicesView({
   const [formError, setFormError] = useState<string | null>(null);
 
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
+  const [calcInvoice, setCalcInvoice] = useState<Invoice | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Invoice | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -641,15 +796,45 @@ export function InvoicesView({
 
   const metrics = useMemo(() => {
     const active = invoices.filter((i) => i.status !== 'Cancelled');
+    const paid = invoices.filter((i) => i.status === 'Paid');
+    const pending = invoices.filter((i) => i.status === 'Issued' || i.status === 'Draft');
     const totalBilled = active.reduce((s, i) => s + i.roundedOffTotal, 0);
-    const paidValue = invoices
-      .filter((i) => i.status === 'Paid')
-      .reduce((s, i) => s + i.roundedOffTotal, 0);
-    const pendingValue = invoices
-      .filter((i) => i.status === 'Issued' || i.status === 'Draft')
-      .reduce((s, i) => s + i.roundedOffTotal, 0);
+    const paidValue = paid.reduce((s, i) => s + i.roundedOffTotal, 0);
+    const pendingValue = pending.reduce((s, i) => s + i.roundedOffTotal, 0);
     const totalGst = active.reduce((s, i) => s + i.totalCgstAmount + i.totalSgstAmount, 0);
-    return { totalCount: invoices.length, totalBilled, paidValue, pendingValue, totalGst };
+    const pendingNetReceivable = pending.reduce(
+      (s, i) =>
+        s +
+        computeApdclBillCalculation({
+          totalTaxableAmount: i.totalTaxableAmount,
+          totalCgstAmount: i.totalCgstAmount,
+          totalSgstAmount: i.totalSgstAmount,
+          totalAmount: i.roundedOffTotal,
+        }).sayAmount,
+      0,
+    );
+    const paidNetReceived = paid.reduce(
+      (s, i) =>
+        s +
+        computeApdclBillCalculation({
+          totalTaxableAmount: i.totalTaxableAmount,
+          totalCgstAmount: i.totalCgstAmount,
+          totalSgstAmount: i.totalSgstAmount,
+          totalAmount: i.roundedOffTotal,
+        }).sayAmount,
+      0,
+    );
+    return {
+      totalCount: invoices.length,
+      paidCount: paid.length,
+      pendingCount: pending.length,
+      totalBilled,
+      paidValue,
+      pendingValue,
+      totalGst,
+      pendingNetReceivable,
+      paidNetReceived,
+    };
   }, [invoices]);
 
   // Live computed line items & totals in the form
@@ -830,7 +1015,7 @@ export function InvoicesView({
   return (
     <div className="space-y-5">
       {/* KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
           <div className="text-xs font-medium text-slate-500">Total Invoices</div>
           <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
@@ -853,7 +1038,7 @@ export function InvoicesView({
             {formatCurrency(metrics.paidValue, currency)}
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            {invoices.filter((i) => i.status === 'Paid').length} invoice(s) settled
+            {metrics.paidCount} invoice(s) settled
           </div>
         </div>
         <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
@@ -862,9 +1047,33 @@ export function InvoicesView({
             {formatCurrency(metrics.pendingValue, currency)}
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            {invoices.filter((i) => i.status === 'Issued' || i.status === 'Draft').length} awaiting settlement
+            {metrics.pendingCount} awaiting settlement
           </div>
         </div>
+        {metrics.pendingCount === 0 && metrics.paidCount > 0 ? (
+          <div className="bg-white/95 border border-emerald-200 rounded-lg p-4">
+            <div className="text-xs font-medium text-emerald-700">Amount Received</div>
+            <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
+              {formatCurrency(metrics.paidNetReceived, currency)}
+            </div>
+            <div className="mt-1 text-xs text-slate-500">
+              After APDCL deductions ({metrics.paidCount} paid)
+            </div>
+          </div>
+        ) : (
+          <div className="bg-white/95 border border-indigo-200 rounded-lg p-4">
+            <div className="text-xs font-medium text-indigo-700">Actual Amount To Be Received</div>
+            <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-indigo-700">
+              {formatCurrency(metrics.pendingNetReceivable, currency)}
+            </div>
+            <div className="mt-1 text-xs text-slate-500">
+              After APDCL deductions
+              {metrics.paidCount > 0
+                ? ` · Received: ${formatCurrency(metrics.paidNetReceived, currency)}`
+                : ''}
+            </div>
+          </div>
+        )}
       </div>
 
       {actionError && (
@@ -955,6 +1164,7 @@ export function InvoicesView({
                 <th className="px-4 py-3">Billed To</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">Taxable / GST</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">Rounded Total</th>
+                <th className="px-4 py-3 text-right whitespace-nowrap">Receivable / Received</th>
                 <th className="px-4 py-3 whitespace-nowrap">Status</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>
               </tr>
@@ -962,7 +1172,7 @@ export function InvoicesView({
             <tbody className="divide-y divide-slate-200 text-xs">
               {filteredInvoices.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
                     {invoices.length === 0
                       ? readOnly
                         ? 'No tax invoices created yet.'
@@ -974,6 +1184,12 @@ export function InvoicesView({
                 filteredInvoices.map((inv) => {
                   const isLocked = inv.status === 'Paid' || inv.status === 'Cancelled';
                   const gstTotal = inv.totalCgstAmount + inv.totalSgstAmount;
+                  const billCalc = computeApdclBillCalculation({
+                    totalTaxableAmount: inv.totalTaxableAmount,
+                    totalCgstAmount: inv.totalCgstAmount,
+                    totalSgstAmount: inv.totalSgstAmount,
+                    totalAmount: inv.roundedOffTotal,
+                  });
                   return (
                     <tr key={inv.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="px-4 py-3 align-top whitespace-nowrap">
@@ -1012,6 +1228,33 @@ export function InvoicesView({
                           {inv.items.length} item{inv.items.length === 1 ? '' : 's'}
                         </div>
                       </td>
+                      <td className="px-4 py-3 align-top text-right whitespace-nowrap">
+                        {inv.status === 'Cancelled' ? (
+                          <span className="text-slate-400">—</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setCalcInvoice(inv)}
+                            title="View APDCL deduction calculation"
+                            className="text-right cursor-pointer hover:underline"
+                          >
+                            <div
+                              className={`font-bold font-mono tabular-nums ${
+                                inv.status === 'Paid' ? 'text-emerald-700' : 'text-indigo-700'
+                              }`}
+                            >
+                              {formatCurrency(billCalc.sayAmount, currency)}
+                            </div>
+                            <div
+                              className={`text-[11px] mt-0.5 font-medium ${
+                                inv.status === 'Paid' ? 'text-emerald-600' : 'text-slate-500'
+                              }`}
+                            >
+                              {inv.status === 'Paid' ? 'Amount Received' : 'To Be Received'}
+                            </div>
+                          </button>
+                        )}
+                      </td>
                       <td className="px-4 py-3 align-top whitespace-nowrap">
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-xs font-medium ${STATUS_BADGE_CLASS[inv.status]}`}
@@ -1022,6 +1265,14 @@ export function InvoicesView({
                       </td>
                       <td className="px-4 py-3 align-top text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setCalcInvoice(inv)}
+                            title="APDCL Bill Calculation"
+                            className="p-1.5 text-indigo-700 hover:bg-indigo-50 rounded cursor-pointer"
+                          >
+                            <Calculator className="w-3.5 h-3.5" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => setPreviewInvoice(inv)}
@@ -1688,6 +1939,16 @@ export function InvoicesView({
                 </div>
               </div>
             </div>
+
+            <ApdclBillCalculationTable
+              totalTaxableAmount={computedTotals.totalTaxableAmount}
+              totalCgstAmount={computedTotals.totalCgstAmount}
+              totalSgstAmount={computedTotals.totalSgstAmount}
+              totalAmount={computedTotals.roundedOffTotal}
+              cgstRateLabel={formatRateSummary(computedItems.map((i) => i.cgstRate))}
+              sgstRateLabel={formatRateSummary(computedItems.map((i) => i.sgstRate))}
+              status={form.status}
+            />
           </div>
 
           {/* Section 5: Bank Details & Declarations */}
@@ -2187,6 +2448,52 @@ export function InvoicesView({
                 <div className="w-[24%] bg-red-700" />
                 <div className="w-[76%] bg-slate-900" />
               </div>
+            </div>
+
+            <ApdclBillCalculationTable
+              totalTaxableAmount={previewInvoice.totalTaxableAmount}
+              totalCgstAmount={previewInvoice.totalCgstAmount}
+              totalSgstAmount={previewInvoice.totalSgstAmount}
+              totalAmount={previewInvoice.roundedOffTotal}
+              cgstRateLabel={formatRateSummary(previewInvoice.items.map((i) => i.cgstRate))}
+              sgstRateLabel={formatRateSummary(previewInvoice.items.map((i) => i.sgstRate))}
+              status={previewInvoice.status}
+            />
+          </div>
+        )}
+      </Modal>
+
+      {/* APDCL Bill Calculation Modal */}
+      <Modal
+        open={Boolean(calcInvoice)}
+        onClose={() => setCalcInvoice(null)}
+        maxWidth="max-w-lg"
+        title={calcInvoice ? `APDCL Bill Calculation — ${calcInvoice.invoiceNo}` : 'APDCL Bill Calculation'}
+        subtitle={
+          calcInvoice
+            ? `${calcInvoice.billedToName} · Status: ${calcInvoice.status}`
+            : undefined
+        }
+      >
+        {calcInvoice && (
+          <div className="space-y-4">
+            <ApdclBillCalculationTable
+              totalTaxableAmount={calcInvoice.totalTaxableAmount}
+              totalCgstAmount={calcInvoice.totalCgstAmount}
+              totalSgstAmount={calcInvoice.totalSgstAmount}
+              totalAmount={calcInvoice.roundedOffTotal}
+              cgstRateLabel={formatRateSummary(calcInvoice.items.map((i) => i.cgstRate))}
+              sgstRateLabel={formatRateSummary(calcInvoice.items.map((i) => i.sgstRate))}
+              status={calcInvoice.status}
+            />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setCalcInvoice(null)}
+                className="px-4 py-2 bg-black hover:bg-red-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
+              >
+                Close
+              </button>
             </div>
           </div>
         )}

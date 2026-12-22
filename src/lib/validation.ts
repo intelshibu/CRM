@@ -322,6 +322,58 @@ export function computeInvoiceTotals(
   };
 }
 
+export interface ApdclBillCalculation {
+  totalAmount: number;
+  taxableAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  sdMoney: number;
+  incomeTax: number;
+  labourCess: number;
+  cgstTds: number;
+  sgstTds: number;
+  totalDeductions: number;
+  netPayableAmount: number;
+  sayAmount: number;
+}
+
+export function computeApdclBillCalculation(input: {
+  totalTaxableAmount: number;
+  totalCgstAmount: number;
+  totalSgstAmount: number;
+  totalAmount: number;
+}): ApdclBillCalculation {
+  const totalAmount = round2(input.totalAmount);
+  const taxableAmount = round2(input.totalTaxableAmount);
+  const cgstAmount = round2(input.totalCgstAmount);
+  const sgstAmount = round2(input.totalSgstAmount);
+  // Per APDCL Bill Calculation Format:
+  // - 10% S.D Money and 1% L Cess are deducted on Total Amount (incl. GST)
+  // - 2% I.T, 1% CGST, and 1% SGST are deducted on Taxable Amount (excl. GST)
+  const sdMoney = round2(totalAmount * 0.1);
+  const incomeTax = round2(taxableAmount * 0.02);
+  const labourCess = round2(totalAmount * 0.01);
+  const cgstTds = round2(taxableAmount * 0.01);
+  const sgstTds = round2(taxableAmount * 0.01);
+  const totalDeductions = round2(sdMoney + incomeTax + labourCess + cgstTds + sgstTds);
+  const netPayableAmount = round2(totalAmount - totalDeductions);
+  const sayAmount = Math.round(netPayableAmount);
+  return {
+    totalAmount,
+    taxableAmount,
+    cgstAmount,
+    sgstAmount,
+    sdMoney,
+    incomeTax,
+    labourCess,
+    cgstTds,
+    sgstTds,
+    totalDeductions,
+    netPayableAmount,
+    sayAmount,
+  };
+}
+
 export function computeProjectBillLineItem(raw: {
   slNo: string;
   description: string;
