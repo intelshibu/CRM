@@ -450,7 +450,7 @@ export function WorkOrdersView({
             <button
               type="submit"
               disabled={woSaving}
-              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+              className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
             >
               {woSaving ? 'Saving...' : editingWo ? 'Save Changes' : 'Create Work Order'}
             </button>

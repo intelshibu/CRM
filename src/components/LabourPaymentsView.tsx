@@ -859,7 +859,7 @@ export function LabourPaymentsView({
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+              className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
             >
               {saving ? 'Saving...' : 'Save Labour Payment'}
             </button>
@@ -1060,7 +1060,7 @@ export function LabourPaymentsView({
               <button
                 type="submit"
                 disabled={paySaving || reachedMaxInstallments || enteredPayAmount <= 0 || balanceAfterPay < -0.009}
-                className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-50 text-white text-xs font-semibold rounded-md cursor-pointer"
+                className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-50 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
               >
                 {paySaving ? 'Saving...' : 'Record Payment'}
               </button>

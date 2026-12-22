@@ -231,7 +231,7 @@ export function DatabaseView({ uid, ops }: DatabaseViewProps) {
             type="button"
             onClick={handleExport}
             disabled={exporting || ops.loading}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
           >
             {exporting ? (
               <>

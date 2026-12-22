@@ -1458,7 +1458,7 @@ export function LoansView({
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+              className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
             >
               {saving ? 'Saving...' : editingLoan ? 'Save Changes' : 'Save Loan'}
             </button>
@@ -1620,7 +1620,7 @@ export function LoansView({
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+              className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
             >
               {saving ? 'Updating...' : 'Confirm Repayment'}
             </button>
@@ -1822,7 +1822,7 @@ export function LoansView({
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+              className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
             >
               {saving ? 'Saving...' : editingExpense ? 'Save Changes' : 'Save Loan Expense'}
             </button>

@@ -829,7 +829,7 @@ export function OfficialDocumentsView({
                 type="file"
                 accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
                 onChange={handleFileChange}
-                className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-blue-700 file:text-white hover:file:bg-blue-600 cursor-pointer"
+                className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-black file:text-white hover:file:bg-red-600 file:transition-colors file:cursor-pointer cursor-pointer"
               />
               <div className="text-[11px] text-slate-500 mt-2">
                 {selectedFile ? (
@@ -870,7 +870,7 @@ export function OfficialDocumentsView({
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+              className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
             >
               {saving
                 ? selectedFile

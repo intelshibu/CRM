@@ -899,7 +899,7 @@ export function VendorLedgerView({
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+              className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
             >
               {saving ? 'Saving...' : 'Save Vendor'}
             </button>
@@ -1249,7 +1249,7 @@ export function VendorLedgerView({
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md cursor-pointer"
+              className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
             >
               {saving ? 'Saving...' : 'Save Entry'}
             </button>

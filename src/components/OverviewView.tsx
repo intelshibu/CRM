@@ -266,7 +266,7 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={() => onNavigate('work-orders')}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-2 px-4 py-2 bg-black hover:bg-red-600 text-white text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
               >
                 <span>Create Work Order</span>
               </button>
