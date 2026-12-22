@@ -465,6 +465,31 @@ service cloud.firestore {
         && data.status in ['Pending', 'Partially Paid', 'Paid'];
     }
 
+    function isValidBankAccount(data) {
+      return data.keys().hasAll([
+          'ownerId', 'bankName', 'accountHolderName', 'accountNumber', 'ifscCode',
+          'branchName', 'accountType', 'openingBalance', 'upiId', 'status',
+          'remarks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'bankName', 'accountHolderName', 'accountNumber', 'ifscCode',
+          'branchName', 'accountType', 'openingBalance', 'upiId', 'status',
+          'remarks', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && canWriteWorkspace(data.ownerId)
+        && data.bankName is string && data.bankName.size() >= 1 && data.bankName.size() <= 120
+        && data.accountHolderName is string && data.accountHolderName.size() >= 1 && data.accountHolderName.size() <= 120
+        && data.accountNumber is string && data.accountNumber.size() >= 1 && data.accountNumber.size() <= 48
+        && data.ifscCode is string && data.ifscCode.size() >= 4 && data.ifscCode.size() <= 20
+        && data.branchName is string && data.branchName.size() <= 120
+        && data.accountType in ['Current', 'Savings', 'Overdraft', 'Cash Credit', 'Other']
+        && isNonNegNumber(data.openingBalance)
+        && data.upiId is string && data.upiId.size() <= 80
+        && data.status in ['Active', 'Inactive']
+        && data.remarks is string && data.remarks.size() <= 300;
+    }
+
     function isValidLoanExpense(data) {
       return data.keys().hasAll([
           'ownerId', 'loanId', 'borrowerName', 'workOrderId', 'workOrderNo',
@@ -1052,6 +1077,25 @@ service cloud.firestore {
           'expenseDate', 'expenseType', 'amount', 'paymentMode', 'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(expenseId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    match /bankAccounts/{bankAccountId} {
+      allow get: if isValidId(bankAccountId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
+      allow create: if isVerifiedUser() && isValidId(bankAccountId)
+        && isValidBankAccount(incoming())
+        && isValidCreateTimestamps(incoming());
+      allow update: if isVerifiedUser() && isValidId(bankAccountId)
+        && canWriteWorkspace(existing().ownerId)
+        && isValidBankAccount(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bankName', 'accountHolderName', 'accountNumber', 'ifscCode',
+          'branchName', 'accountType', 'openingBalance', 'upiId', 'status',
+          'remarks', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(bankAccountId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /firmDocuments/{docId} {

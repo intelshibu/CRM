@@ -260,6 +260,24 @@ CREATE TABLE IF NOT EXISTS loan_expenses (
   INDEX idx_loan_expenses_loan (loan_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS bank_accounts (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  owner_id VARCHAR(128) NOT NULL,
+  bank_name VARCHAR(120) NOT NULL,
+  account_holder_name VARCHAR(120) NOT NULL,
+  account_number VARCHAR(48) NOT NULL,
+  ifsc_code VARCHAR(20) NOT NULL,
+  branch_name VARCHAR(120) NOT NULL DEFAULT '',
+  account_type VARCHAR(32) NOT NULL DEFAULT 'Current',
+  opening_balance DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  upi_id VARCHAR(80) NOT NULL DEFAULT '',
+  status VARCHAR(16) NOT NULL DEFAULT 'Active',
+  remarks VARCHAR(300) NOT NULL DEFAULT '',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_bank_accounts_owner (owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS firm_documents (
   id VARCHAR(128) NOT NULL PRIMARY KEY,
   owner_id VARCHAR(128) NOT NULL,

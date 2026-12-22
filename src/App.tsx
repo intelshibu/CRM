@@ -25,6 +25,7 @@ import {
   setAutoLogoutNotice,
 } from './lib/sessionTimeout';
 import { AuthGate } from './components/AuthGate';
+import { BankAccountsView } from './components/BankAccountsView';
 import { DatabaseView } from './components/DatabaseView';
 import { EarnestMoneyView } from './components/EarnestMoneyView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -56,6 +57,7 @@ const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = 
   gst: { title: 'Input & Output GST Summary', breadcrumb: 'Workspace / GST (Input & Output)' },
   expenses: { title: 'Project Expense Ledger', breadcrumb: 'Workspace / Project Expenses' },
   loans: { title: 'Loans & Repayments', breadcrumb: 'Workspace / Loans & Repayments' },
+  'bank-accounts': { title: 'Bank Accounts', breadcrumb: 'Workspace / Bank Accounts' },
   documents: { title: 'Firm Official Documents', breadcrumb: 'Workspace / Official Documents' },
   reports: { title: 'Automated PDF & Excel Reports', breadcrumb: 'Workspace / Report Center' },
   database: { title: 'Database Backup & Restore', breadcrumb: 'Workspace / Database Backup' },
@@ -550,6 +552,15 @@ function DashboardShell() {
               workOrders={ops.workOrders}
               loans={ops.loans}
               loanExpenses={ops.loanExpenses}
+              readOnly={!isAdmin}
+            />
+          )}
+
+          {activeSection === 'bank-accounts' && (
+            <BankAccountsView
+              uid={workspaceUid || user.uid}
+              workspace={ops.workspace}
+              bankAccounts={ops.bankAccounts}
               readOnly={!isAdmin}
             />
           )}

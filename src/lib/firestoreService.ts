@@ -20,6 +20,7 @@ import { IS_MARIADB_MODE } from './backendConfig';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   adjustInventoryQuantityMaria,
+  createBankAccountMaria,
   createEarnestMoneyMaria,
   createFirmDocumentMaria,
   createGstPaymentMaria,
@@ -35,6 +36,7 @@ import {
   createVendorMaria,
   createVendorTransactionMaria,
   createWorkOrderMaria,
+  deleteBankAccountMaria,
   deleteEarnestMoneyMaria,
   deleteFirmDocumentMaria,
   deleteGstPaymentMaria,
@@ -55,6 +57,7 @@ import {
   recordLoanPaymentMaria,
   seedSampleOperationsDataMaria,
   syncLocalDocumentToMaria,
+  updateBankAccountMaria,
   updateFirmDocumentMaria,
   updateGstPaymentMaria,
   updateInventoryItemMaria,
@@ -103,6 +106,9 @@ import { numberToIndianRupeesWords, todayIsoDate } from './format';
 import { coerceCircleName } from './sdReminder';
 import type {
   BalancePaymentEntry,
+  BankAccount,
+  BankAccountStatus,
+  BankAccountType,
   CurrencyCode,
   EarnestMoney,
   EarnestMoneyStatus,
@@ -163,6 +169,7 @@ export interface OperationsState {
   projectExpenses: ProjectExpense[];
   loans: Loan[];
   loanExpenses: LoanExpense[];
+  bankAccounts: BankAccount[];
   firmDocuments: FirmDocument[];
   invoices: Invoice[];
   projectBills: ProjectBill[];
@@ -182,6 +189,7 @@ type FirebaseCollectionKey =
   | 'projectExpenses'
   | 'loans'
   | 'loanExpenses'
+  | 'bankAccounts'
   | 'firmDocuments'
   | 'invoices'
   | 'projectBills';
@@ -215,6 +223,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
   const [projectExpenses, setProjectExpenses] = useState<ProjectExpense[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
   const [loanExpenses, setLoanExpenses] = useState<LoanExpense[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [firmDocuments, setFirmDocuments] = useState<FirmDocument[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [projectBills, setProjectBills] = useState<ProjectBill[]>([]);
@@ -235,6 +244,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       setProjectExpenses([]);
       setLoans([]);
       setLoanExpenses([]);
+      setBankAccounts([]);
       setFirmDocuments([]);
       setInvoices([]);
       setProjectBills([]);
@@ -581,6 +591,29 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       remarks: String(d.remarks ?? ''),
     }));
 
+    subscribeList<BankAccount>('bankAccounts', setBankAccounts, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      bankName: String(d.bankName ?? ''),
+      accountHolderName: String(d.accountHolderName ?? ''),
+      accountNumber: String(d.accountNumber ?? ''),
+      ifscCode: String(d.ifscCode ?? ''),
+      branchName: String(d.branchName ?? ''),
+      accountType: (BLUEPRINT_LIMITS.BankAccount.accountTypes as readonly string[]).includes(
+        String(d.accountType ?? ''),
+      )
+        ? (d.accountType as BankAccountType)
+        : 'Current',
+      openingBalance: Number(d.openingBalance ?? 0),
+      upiId: String(d.upiId ?? ''),
+      status: (BLUEPRINT_LIMITS.BankAccount.statuses as readonly string[]).includes(
+        String(d.status ?? ''),
+      )
+        ? (d.status as BankAccountStatus)
+        : 'Active',
+      remarks: String(d.remarks ?? ''),
+    }));
+
     subscribeList<FirmDocument>('firmDocuments', setFirmDocuments, (id, d) => ({
       id,
       ownerId: String(d.ownerId ?? ''),
@@ -730,6 +763,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     'projectExpenses',
     'loans',
     'loanExpenses',
+    'bankAccounts',
     'firmDocuments',
     'invoices',
     'projectBills',
@@ -751,6 +785,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     projectExpenses,
     loans,
     loanExpenses,
+    bankAccounts,
     firmDocuments,
     invoices,
     projectBills,
@@ -2136,6 +2171,113 @@ export async function deleteLoanExpense(id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'loanExpenses', id));
     notifyFirebaseRefresh('loanExpenses');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Bank Account Operations
+// -----------------------------------------------------------------------------
+function sanitizeBankAccountInput(input: Omit<BankAccount, 'id' | 'ownerId'>) {
+  const bankName = clampString(input.bankName, BLUEPRINT_LIMITS.BankAccount.bankName.maxLength);
+  const accountHolderName = clampString(
+    input.accountHolderName,
+    BLUEPRINT_LIMITS.BankAccount.accountHolderName.maxLength,
+  );
+  const accountNumber = clampString(
+    input.accountNumber,
+    BLUEPRINT_LIMITS.BankAccount.accountNumber.maxLength,
+  );
+  const ifscCode = clampString(
+    input.ifscCode.toUpperCase(),
+    BLUEPRINT_LIMITS.BankAccount.ifscCode.maxLength,
+  );
+  if (!bankName) throw new Error('Bank Name is required.');
+  if (!accountHolderName) throw new Error('Account Holder Name is required.');
+  if (!accountNumber) throw new Error('Account Number is required.');
+  if (ifscCode.length < BLUEPRINT_LIMITS.BankAccount.ifscCode.minLength) {
+    throw new Error('IFSC Code must be at least 4 characters.');
+  }
+  const accountType: BankAccountType = (
+    BLUEPRINT_LIMITS.BankAccount.accountTypes as readonly string[]
+  ).includes(input.accountType)
+    ? input.accountType
+    : 'Current';
+  const status: BankAccountStatus = (
+    BLUEPRINT_LIMITS.BankAccount.statuses as readonly string[]
+  ).includes(input.status)
+    ? input.status
+    : 'Active';
+  return {
+    bankName,
+    accountHolderName,
+    accountNumber,
+    ifscCode,
+    branchName: clampString(input.branchName, BLUEPRINT_LIMITS.BankAccount.branchName.maxLength),
+    accountType,
+    openingBalance: toNonNegNumber(input.openingBalance),
+    upiId: clampString(input.upiId, BLUEPRINT_LIMITS.BankAccount.upiId.maxLength),
+    status,
+    remarks: clampString(input.remarks, BLUEPRINT_LIMITS.BankAccount.remarks.maxLength),
+  };
+}
+
+export async function createBankAccount(
+  uid: string,
+  input: Omit<BankAccount, 'id' | 'ownerId'>,
+): Promise<string> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return createBankAccountMaria(input);
+  }
+  const id = makeId('bnk');
+  const path = `bankAccounts/${id}`;
+  const fields = sanitizeBankAccountInput(input);
+  try {
+    await setDoc(doc(db, 'bankAccounts', id), {
+      ownerId: uid,
+      ...fields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('bankAccounts');
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateBankAccount(
+  id: string,
+  input: Omit<BankAccount, 'id' | 'ownerId'>,
+): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return updateBankAccountMaria(id, input);
+  }
+  const path = `bankAccounts/${id}`;
+  const fields = sanitizeBankAccountInput(input);
+  try {
+    await updateDoc(doc(db, 'bankAccounts', id), {
+      ...fields,
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('bankAccounts');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBankAccount(id: string): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return deleteBankAccountMaria(id);
+  }
+  const path = `bankAccounts/${id}`;
+  try {
+    await deleteDoc(doc(db, 'bankAccounts', id));
+    notifyFirebaseRefresh('bankAccounts');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

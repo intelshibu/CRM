@@ -37,6 +37,7 @@ function totalRecordCount(c: BackupSummaryCounts): number {
     c.gstPayments +
     c.projectExpenses +
     c.loans +
+    (c.bankAccounts ?? 0) +
     c.firmDocuments +
     c.invoices +
     (c.projectBills ?? 0)
@@ -80,6 +81,7 @@ export function DatabaseView({ uid, ops }: DatabaseViewProps) {
       { label: 'EMD & SD', count: ops.earnestMoney.length + ops.securityDeposits.length },
       { label: 'Inventory', count: ops.inventoryItems.length },
       { label: 'Loans', count: ops.loans.length },
+      { label: 'Bank Accounts', count: ops.bankAccounts.length },
       { label: 'GST Payments', count: ops.gstPayments.length },
       { label: 'Firm Documents', count: ops.firmDocuments.length },
     ],

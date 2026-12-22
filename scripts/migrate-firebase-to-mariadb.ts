@@ -192,6 +192,7 @@ async function main() {
     gstPayments,
     loans,
     loanExpenses,
+    bankAccounts,
     firmDocuments,
     invoices,
     projectBills,
@@ -208,6 +209,7 @@ async function main() {
     readCollection('gstPayments'),
     readCollection('loans'),
     readCollection('loanExpenses'),
+    readCollection('bankAccounts'),
     readCollection('firmDocuments'),
     readCollection('invoices'),
     readCollection('projectBills'),
@@ -324,6 +326,26 @@ async function main() {
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         INDEX idx_loan_expenses_owner (owner_id),
         INDEX idx_loan_expenses_loan (loan_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS bank_accounts (
+        id VARCHAR(128) NOT NULL PRIMARY KEY,
+        owner_id VARCHAR(128) NOT NULL,
+        bank_name VARCHAR(120) NOT NULL,
+        account_holder_name VARCHAR(120) NOT NULL,
+        account_number VARCHAR(48) NOT NULL,
+        ifsc_code VARCHAR(20) NOT NULL,
+        branch_name VARCHAR(120) NOT NULL DEFAULT '',
+        account_type VARCHAR(32) NOT NULL DEFAULT 'Current',
+        opening_balance DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        upi_id VARCHAR(80) NOT NULL DEFAULT '',
+        status VARCHAR(16) NOT NULL DEFAULT 'Active',
+        remarks VARCHAR(300) NOT NULL DEFAULT '',
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_bank_accounts_owner (owner_id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
@@ -846,6 +868,33 @@ async function main() {
       );
     }
 
+    for (const { id, data: d } of bankAccounts) {
+      await conn.query(
+        `INSERT INTO bank_accounts (id, owner_id, bank_name, account_holder_name, account_number, ifsc_code, branch_name, account_type, opening_balance, upi_id, status, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           bank_name = VALUES(bank_name), account_holder_name = VALUES(account_holder_name),
+           account_number = VALUES(account_number), ifsc_code = VALUES(ifsc_code),
+           branch_name = VALUES(branch_name), account_type = VALUES(account_type),
+           opening_balance = VALUES(opening_balance), upi_id = VALUES(upi_id),
+           status = VALUES(status), remarks = VALUES(remarks)`,
+        [
+          id,
+          uid,
+          String(d.bankName ?? ''),
+          String(d.accountHolderName ?? ''),
+          String(d.accountNumber ?? ''),
+          String(d.ifscCode ?? ''),
+          String(d.branchName ?? ''),
+          String(d.accountType ?? 'Current'),
+          Number(d.openingBalance ?? 0),
+          String(d.upiId ?? ''),
+          String(d.status ?? 'Active'),
+          String(d.remarks ?? ''),
+        ],
+      );
+    }
+
     for (const { id, data: d } of firmDocuments) {
       const fileEntry = docFiles.get(id);
       const hasCloudFile = Boolean(fileEntry || d.hasCloudFile);
@@ -1059,6 +1108,7 @@ async function main() {
   console.log(`  - GST Payments      : ${gstPayments.length}`);
   console.log(`  - Loans             : ${loans.length}`);
   console.log(`  - Loan Expenses     : ${loanExpenses.length}`);
+  console.log(`  - Bank Accounts     : ${bankAccounts.length}`);
   console.log(
     `  - Firm Documents    : ${firmDocuments.length} (${docFiles.size} downloaded, ${skippedFileCount} skipped/unchanged)`,
   );

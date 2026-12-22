@@ -50,6 +50,9 @@ import {
 } from '../src/lib/clientAccess.ts';
 import type {
   BalancePaymentEntry,
+  BankAccount,
+  BankAccountStatus,
+  BankAccountType,
   CurrencyCode,
   EarnestMoney,
   EarnestMoneyStatus,
@@ -546,6 +549,32 @@ export async function ensureProjectBillsTable(pool: Pool): Promise<void> {
   projectBillsTableEnsured = true;
 }
 
+let bankAccountsTableEnsured = false;
+
+export async function ensureBankAccountsTable(pool: Pool): Promise<void> {
+  if (bankAccountsTableEnsured) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS bank_accounts (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      bank_name VARCHAR(120) NOT NULL,
+      account_holder_name VARCHAR(120) NOT NULL,
+      account_number VARCHAR(48) NOT NULL,
+      ifsc_code VARCHAR(20) NOT NULL,
+      branch_name VARCHAR(120) NOT NULL DEFAULT '',
+      account_type VARCHAR(32) NOT NULL DEFAULT 'Current',
+      opening_balance DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      upi_id VARCHAR(80) NOT NULL DEFAULT '',
+      status VARCHAR(16) NOT NULL DEFAULT 'Active',
+      remarks VARCHAR(300) NOT NULL DEFAULT '',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_bank_accounts_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  bankAccountsTableEnsured = true;
+}
+
 let resetTableEnsured = false;
 
 async function ensurePasswordResetTable(pool: Pool): Promise<void> {
@@ -723,6 +752,7 @@ export function createApiRouter(): Router {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       await ensureProjectBillsTable(pool);
+      await ensureBankAccountsTable(pool);
       await ensureUserTotpColumns(pool);
     } catch (err) {
       console.warn('[MariaDB schema check] startup check skipped:', err);
@@ -1692,6 +1722,7 @@ export function createApiRouter(): Router {
       const uid = req.authUser!.workspaceOwnerId;
 
       await ensureProjectBillsTable(pool);
+      await ensureBankAccountsTable(pool);
 
       const [
         [wsRows],
@@ -1707,6 +1738,7 @@ export function createApiRouter(): Router {
         [gstRows],
         [loanRows],
         [loanExpRows],
+        [bankAccRows],
         [docRows],
         [invoiceRows],
         [billRows],
@@ -1724,6 +1756,7 @@ export function createApiRouter(): Router {
         pool.query<RowDataPacket[]>('SELECT * FROM gst_payments WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loan_expenses WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM bank_accounts WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM firm_documents WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM invoices WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM project_bills WHERE owner_id = ?', [uid]),
@@ -1954,6 +1987,29 @@ export function createApiRouter(): Router {
         remarks: String(d.remarks ?? ''),
       }));
 
+      const bankAccounts: BankAccount[] = bankAccRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        bankName: String(d.bank_name ?? ''),
+        accountHolderName: String(d.account_holder_name ?? ''),
+        accountNumber: String(d.account_number ?? ''),
+        ifscCode: String(d.ifsc_code ?? ''),
+        branchName: String(d.branch_name ?? ''),
+        accountType: (BLUEPRINT_LIMITS.BankAccount.accountTypes as readonly string[]).includes(
+          String(d.account_type ?? ''),
+        )
+          ? (d.account_type as BankAccountType)
+          : 'Current',
+        openingBalance: Number(d.opening_balance ?? 0),
+        upiId: String(d.upi_id ?? ''),
+        status: (BLUEPRINT_LIMITS.BankAccount.statuses as readonly string[]).includes(
+          String(d.status ?? ''),
+        )
+          ? (d.status as BankAccountStatus)
+          : 'Active',
+        remarks: String(d.remarks ?? ''),
+      }));
+
       const firmDocuments: FirmDocument[] = docRows.map((d) => ({
         id: String(d.id),
         ownerId: String(d.owner_id),
@@ -2080,6 +2136,7 @@ export function createApiRouter(): Router {
         projectExpenses,
         loans,
         loanExpenses,
+        bankAccounts,
         firmDocuments,
         invoices,
         projectBills,
@@ -3350,6 +3407,136 @@ export function createApiRouter(): Router {
     '/loan-expenses/:id',
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM loan_expenses WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.workspaceOwnerId,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Bank Accounts
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/bank-accounts',
+    asyncHandler(async (req, res) => {
+      await ensureBankAccountsTable(pool);
+      const uid = req.authUser!.workspaceOwnerId;
+      const b = req.body ?? {};
+      const bankName = clampString(String(b.bankName ?? ''), BLUEPRINT_LIMITS.BankAccount.bankName.maxLength);
+      const accountHolderName = clampString(
+        String(b.accountHolderName ?? ''),
+        BLUEPRINT_LIMITS.BankAccount.accountHolderName.maxLength,
+      );
+      const accountNumber = clampString(
+        String(b.accountNumber ?? ''),
+        BLUEPRINT_LIMITS.BankAccount.accountNumber.maxLength,
+      );
+      const ifscCode = clampString(
+        String(b.ifscCode ?? '').toUpperCase(),
+        BLUEPRINT_LIMITS.BankAccount.ifscCode.maxLength,
+      );
+      if (!bankName || !accountHolderName || !accountNumber || ifscCode.length < 4) {
+        res.status(400).json({ error: 'Bank Name, Account Holder, Account Number, and IFSC Code are required.' });
+        return;
+      }
+      const accountType: BankAccountType = (
+        BLUEPRINT_LIMITS.BankAccount.accountTypes as readonly string[]
+      ).includes(String(b.accountType ?? ''))
+        ? (String(b.accountType) as BankAccountType)
+        : 'Current';
+      const status: BankAccountStatus = (
+        BLUEPRINT_LIMITS.BankAccount.statuses as readonly string[]
+      ).includes(String(b.status ?? ''))
+        ? (String(b.status) as BankAccountStatus)
+        : 'Active';
+      const id = makeId('bnk');
+      await pool.query(
+        `INSERT INTO bank_accounts
+         (id, owner_id, bank_name, account_holder_name, account_number, ifsc_code, branch_name, account_type, opening_balance, upi_id, status, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          bankName,
+          accountHolderName,
+          accountNumber,
+          ifscCode,
+          clampString(String(b.branchName ?? ''), BLUEPRINT_LIMITS.BankAccount.branchName.maxLength),
+          accountType,
+          toNonNegNumber(b.openingBalance),
+          clampString(String(b.upiId ?? ''), BLUEPRINT_LIMITS.BankAccount.upiId.maxLength),
+          status,
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.BankAccount.remarks.maxLength),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/bank-accounts/:id',
+    asyncHandler(async (req, res) => {
+      await ensureBankAccountsTable(pool);
+      const uid = req.authUser!.workspaceOwnerId;
+      const b = req.body ?? {};
+      const bankName = clampString(String(b.bankName ?? ''), BLUEPRINT_LIMITS.BankAccount.bankName.maxLength);
+      const accountHolderName = clampString(
+        String(b.accountHolderName ?? ''),
+        BLUEPRINT_LIMITS.BankAccount.accountHolderName.maxLength,
+      );
+      const accountNumber = clampString(
+        String(b.accountNumber ?? ''),
+        BLUEPRINT_LIMITS.BankAccount.accountNumber.maxLength,
+      );
+      const ifscCode = clampString(
+        String(b.ifscCode ?? '').toUpperCase(),
+        BLUEPRINT_LIMITS.BankAccount.ifscCode.maxLength,
+      );
+      if (!bankName || !accountHolderName || !accountNumber || ifscCode.length < 4) {
+        res.status(400).json({ error: 'Bank Name, Account Holder, Account Number, and IFSC Code are required.' });
+        return;
+      }
+      const accountType: BankAccountType = (
+        BLUEPRINT_LIMITS.BankAccount.accountTypes as readonly string[]
+      ).includes(String(b.accountType ?? ''))
+        ? (String(b.accountType) as BankAccountType)
+        : 'Current';
+      const status: BankAccountStatus = (
+        BLUEPRINT_LIMITS.BankAccount.statuses as readonly string[]
+      ).includes(String(b.status ?? ''))
+        ? (String(b.status) as BankAccountStatus)
+        : 'Active';
+      await pool.query(
+        `UPDATE bank_accounts SET
+           bank_name = ?, account_holder_name = ?, account_number = ?, ifsc_code = ?,
+           branch_name = ?, account_type = ?, opening_balance = ?, upi_id = ?,
+           status = ?, remarks = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          bankName,
+          accountHolderName,
+          accountNumber,
+          ifscCode,
+          clampString(String(b.branchName ?? ''), BLUEPRINT_LIMITS.BankAccount.branchName.maxLength),
+          accountType,
+          toNonNegNumber(b.openingBalance),
+          clampString(String(b.upiId ?? ''), BLUEPRINT_LIMITS.BankAccount.upiId.maxLength),
+          status,
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.BankAccount.remarks.maxLength),
+          req.params.id,
+          uid,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/bank-accounts/:id',
+    asyncHandler(async (req, res) => {
+      await ensureBankAccountsTable(pool);
+      await pool.query('DELETE FROM bank_accounts WHERE id = ? AND owner_id = ?', [
         req.params.id,
         req.authUser!.workspaceOwnerId,
       ]);

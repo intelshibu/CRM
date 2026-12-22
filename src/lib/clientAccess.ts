@@ -1,5 +1,6 @@
 import { BLUEPRINT_LIMITS, clampString } from './validation.ts';
 import type {
+  BankAccount,
   EarnestMoney,
   FirmDocument,
   GstPayment,
@@ -30,6 +31,7 @@ export interface ScopableOperationsData {
   projectExpenses: ProjectExpense[];
   loans: Loan[];
   loanExpenses: LoanExpense[];
+  bankAccounts: BankAccount[];
   firmDocuments: FirmDocument[];
   invoices: Invoice[];
   projectBills: ProjectBill[];

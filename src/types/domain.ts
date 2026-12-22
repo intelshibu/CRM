@@ -256,6 +256,24 @@ export interface LoanExpense {
   remarks: string;
 }
 
+export type BankAccountType = 'Current' | 'Savings' | 'Overdraft' | 'Cash Credit' | 'Other';
+export type BankAccountStatus = 'Active' | 'Inactive';
+
+export interface BankAccount {
+  id: string;
+  ownerId: string;
+  bankName: string;
+  accountHolderName: string;
+  accountNumber: string;
+  ifscCode: string;
+  branchName: string;
+  accountType: BankAccountType;
+  openingBalance: number;
+  upiId: string;
+  status: BankAccountStatus;
+  remarks: string;
+}
+
 export interface FirmDocument {
   id: string;
   ownerId: string;

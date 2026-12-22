@@ -1,4 +1,5 @@
 import type {
+  BankAccount,
   EarnestMoney,
   FirmDocument,
   GstPayment,
@@ -43,6 +44,7 @@ export interface ErpBackupPayload {
   projectExpenses: ProjectExpense[];
   loans: Loan[];
   loanExpenses?: LoanExpense[];
+  bankAccounts?: BankAccount[];
   firmDocuments: FirmDocument[];
   invoices: Invoice[];
   projectBills?: ProjectBill[];
@@ -64,6 +66,7 @@ export interface BackupSummaryCounts {
   projectExpenses: number;
   loans: number;
   loanExpenses?: number;
+  bankAccounts?: number;
   firmDocuments: number;
   invoices: number;
   projectBills?: number;

@@ -12,6 +12,7 @@ import {
   subscribeOperationsRefresh,
 } from './mariadbClient';
 import type {
+  BankAccount,
   CurrencyCode,
   EarnestMoney,
   EarnestMoneyStatus,
@@ -70,6 +71,7 @@ export function useMariaOperationsData(
     projectExpenses: [],
     loans: [],
     loanExpenses: [],
+    bankAccounts: [],
     firmDocuments: [],
     invoices: [],
     projectBills: [],
@@ -92,6 +94,7 @@ export function useMariaOperationsData(
         projectExpenses: [],
         loans: [],
         loanExpenses: [],
+        bankAccounts: [],
         firmDocuments: [],
         invoices: [],
         projectBills: [],
@@ -571,6 +574,33 @@ export async function updateLoanExpenseMaria(
 
 export async function deleteLoanExpenseMaria(id: string): Promise<void> {
   await apiRequest(`/api/loan-expenses/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  notifyOperationsRefresh();
+}
+
+export async function createBankAccountMaria(
+  input: Omit<BankAccount, 'id' | 'ownerId'>,
+): Promise<string> {
+  const res = await apiRequest<{ id: string }>('/api/bank-accounts', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+  return res.id;
+}
+
+export async function updateBankAccountMaria(
+  id: string,
+  input: Omit<BankAccount, 'id' | 'ownerId'>,
+): Promise<void> {
+  await apiRequest(`/api/bank-accounts/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+}
+
+export async function deleteBankAccountMaria(id: string): Promise<void> {
+  await apiRequest(`/api/bank-accounts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   notifyOperationsRefresh();
 }
 

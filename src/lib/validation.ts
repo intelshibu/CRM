@@ -209,6 +209,17 @@ export const BLUEPRINT_LIMITS = {
     maxItems: 80,
     amountInWords: { minLength: 0, maxLength: 300 },
   },
+  BankAccount: {
+    bankName: { minLength: 1, maxLength: 120 },
+    accountHolderName: { minLength: 1, maxLength: 120 },
+    accountNumber: { minLength: 1, maxLength: 48 },
+    ifscCode: { minLength: 4, maxLength: 20 },
+    branchName: { minLength: 0, maxLength: 120 },
+    accountTypes: ['Current', 'Savings', 'Overdraft', 'Cash Credit', 'Other'] as const,
+    upiId: { minLength: 0, maxLength: 80 },
+    statuses: ['Active', 'Inactive'] as const,
+    remarks: { minLength: 0, maxLength: 300 },
+  },
 } as const;
 
 export const DEFAULT_BILL_PROFILE = {

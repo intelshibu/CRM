@@ -1011,6 +1011,88 @@
         "updatedAt"
       ]
     },
+    "BankAccount": {
+      "title": "BankAccount",
+      "description": "Firm bank accounts with account number, IFSC, branch, type, opening balance, and status.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "bankName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "accountHolderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "accountNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "ifscCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "branchName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "accountType": {
+          "type": "string",
+          "enum": ["Current", "Savings", "Overdraft", "Cash Credit", "Other"]
+        },
+        "openingBalance": {
+          "type": "number"
+        },
+        "upiId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Inactive"]
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "bankName",
+        "accountHolderName",
+        "accountNumber",
+        "ifscCode",
+        "branchName",
+        "accountType",
+        "openingBalance",
+        "upiId",
+        "status",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "FirmDocument": {
       "title": "FirmDocument",
       "description": "Official firm certificates, licenses, and registration document metadata.",
@@ -1768,6 +1850,10 @@
     "/loanExpenses/{expenseId}": {
       "schema": { "$ref": "#/entities/LoanExpense" },
       "description": "Expenses recorded against a Loan Amount linked to a Client Name and expense type."
+    },
+    "/bankAccounts/{bankAccountId}": {
+      "schema": { "$ref": "#/entities/BankAccount" },
+      "description": "Firm bank accounts owned by the authenticated workspace administrator."
     },
     "/firmDocuments/{docId}": {
       "schema": { "$ref": "#/entities/FirmDocument" },

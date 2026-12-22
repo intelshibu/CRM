@@ -1,6 +1,7 @@
 import {
   Building2,
   ClipboardList,
+  CreditCard,
   Database,
   FileDown,
   FileText,
@@ -33,6 +34,7 @@ export type NavSection =
   | 'gst'
   | 'expenses'
   | 'loans'
+  | 'bank-accounts'
   | 'documents'
   | 'reports'
   | 'database'
@@ -62,6 +64,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }
   { id: 'gst', label: 'GST (Input & Output)', icon: Percent },
   { id: 'expenses', label: 'Project Expenses', icon: ReceiptIndianRupee },
   { id: 'loans', label: 'Loans & Repayments', icon: HandCoins },
+  { id: 'bank-accounts', label: 'Bank Accounts', icon: CreditCard },
   { id: 'documents', label: 'Official Documents', icon: FolderCheck },
   { id: 'reports', label: 'PDF & Excel Reports', icon: FileDown },
   { id: 'database', label: 'Database Backup', icon: Database },
