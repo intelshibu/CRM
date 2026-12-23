@@ -14,12 +14,15 @@ import {
 import {
   createLoan,
   createLoanExpense,
+  createProjectExpense,
   deleteLoan,
   deleteLoanExpense,
+  deleteProjectExpense,
   recordLoanPayment,
   updateBankAccount,
   updateLoan,
   updateLoanExpense,
+  updateProjectExpense,
 } from '../lib/firestoreService';
 import { applyBankBalanceAdjustments, buildBankAccountLabel, type BankBalanceDelta } from '../lib/bankBalance';
 import { formatCurrency, todayIsoDate } from '../lib/format';
@@ -35,6 +38,8 @@ import type {
   LoanRepaymentEntry,
   LoanStatus,
   PaymentMode,
+  ProjectExpense,
+  ProjectExpenseStatus,
   WorkOrder,
   WorkspaceProfile,
 } from '../types/domain';
@@ -46,6 +51,7 @@ interface LoansViewProps {
   workOrders: WorkOrder[];
   loans: Loan[];
   loanExpenses: LoanExpense[];
+  projectExpenses: ProjectExpense[];
   bankAccounts: BankAccount[];
   readOnly?: boolean;
 }
@@ -59,6 +65,31 @@ interface RepaymentDraft {
 
 type LoanPaymentKind = 'none' | 'part' | 'full';
 type InstallmentPaymentKind = 'full' | 'part';
+
+function getLoanExpenseVoucherNo(loanExpenseId: string): string {
+  return `LE-${loanExpenseId}`.slice(0, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength);
+}
+
+function mapLoanExpenseTypeToProjectCategory(type: LoanExpenseType): string {
+  switch (type) {
+    case 'Material Purchase':
+      return 'Material Purchase';
+    case 'Transportation':
+    case 'Vehicle Fare':
+    case 'Hydra Fare':
+    case 'Fuel':
+      return 'Site Fuel & Transport';
+    case 'Labour Payment':
+      return 'Subcontractor';
+    case 'EMD':
+      return 'Testing & Permits';
+    case 'Food':
+    case 'Personal Expenses':
+      return 'Office & Admin';
+    default:
+      return 'Miscellaneous';
+  }
+}
 
 export function getLoanPaymentTypeLabel(loan: Pick<Loan, 'loanAmount' | 'paidAmount' | 'status'>): string {
   if (loan.status === 'Paid' || (loan.loanAmount > 0 && loan.paidAmount >= loan.loanAmount)) {
@@ -76,6 +107,7 @@ export function LoansView({
   workOrders,
   loans,
   loanExpenses,
+  projectExpenses,
   bankAccounts,
   readOnly = false,
 }: LoansViewProps) {
@@ -825,22 +857,85 @@ export function LoansView({
 
     const oldPaid = editingExpense?.bankAccountId ? editingExpense.amount : 0;
     const newPaid = bankAccountId ? amount : 0;
+    const netByBank = new Map<string, number>();
+    if (editingExpense?.bankAccountId && oldPaid > 0) {
+      netByBank.set(editingExpense.bankAccountId, (netByBank.get(editingExpense.bankAccountId) ?? 0) + oldPaid);
+    }
+    if (bankAccountId && newPaid > 0) {
+      netByBank.set(bankAccountId, (netByBank.get(bankAccountId) ?? 0) - newPaid);
+    }
+    for (const [bId, delta] of netByBank.entries()) {
+      if (delta >= -0.005) continue;
+      const acct = bankAccounts.find((b) => b.id === bId);
+      if (!acct) {
+        setExpenseError('Selected bank account was not found. Please select an active bank account.');
+        return;
+      }
+      const available = Number(acct.openingBalance) || 0;
+      if (available + delta < -0.005) {
+        setExpenseError(
+          `Insufficient balance in ${buildBankAccountLabel(acct)}. Available: ${available.toFixed(2)}, Required deduction: ${Math.abs(delta).toFixed(2)}.`,
+        );
+        return;
+      }
+    }
 
     setSaving(true);
     try {
-      await applyBankBalanceAdjustments(
-        bankAccounts,
-        [
-          { bankAccountId: editingExpense?.bankAccountId || '', delta: oldPaid },
-          { bankAccountId, delta: -newPaid },
-        ],
-        updateBankAccount,
-      );
+      let savedExpenseId: string;
       if (editingExpense) {
         await updateLoanExpense(editingExpense.id, payload);
+        savedExpenseId = editingExpense.id;
       } else {
-        await createLoanExpense(uid, payload);
+        savedExpenseId = await createLoanExpense(uid, payload);
       }
+
+      if (netByBank.size > 0) {
+        await applyBankBalanceAdjustments(
+          bankAccounts,
+          [
+            { bankAccountId: editingExpense?.bankAccountId || '', delta: oldPaid },
+            { bankAccountId, delta: -newPaid },
+          ],
+          updateBankAccount,
+        );
+      }
+
+      // Sync to Project Expenses only when a real Client Name is selected (never for None).
+      const linkedVoucherNo = getLoanExpenseVoucherNo(savedExpenseId);
+      const existingLinkedProj = projectExpenses.find((p) => p.voucherNo === linkedVoucherNo);
+      if (!isNoClient && wo) {
+        const projStatus: ProjectExpenseStatus = bankAccountId ? 'Paid' : 'Unpaid';
+        const projRemarks = `From Loan (${loan.borrowerName})${
+          payload.remarks ? ` — ${payload.remarks}` : ''
+        }`.slice(0, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength);
+        const projPayload = {
+          workOrderId: wo.id,
+          workOrderNo: wo.workOrderNo,
+          expenseDate: payload.expenseDate,
+          category: mapLoanExpenseTypeToProjectCategory(payload.expenseType),
+          title: `${payload.expenseType} — ${loan.borrowerName}`.slice(
+            0,
+            BLUEPRINT_LIMITS.ProjectExpense.title.maxLength,
+          ),
+          paidTo: loan.borrowerName.slice(0, BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
+          amount: payload.amount,
+          paymentMode: payload.paymentMode,
+          bankAccountId: payload.bankAccountId,
+          bankAccountName: payload.bankAccountName,
+          status: projStatus,
+          voucherNo: linkedVoucherNo,
+          remarks: projRemarks,
+        };
+        if (existingLinkedProj) {
+          await updateProjectExpense(existingLinkedProj.id, projPayload);
+        } else {
+          await createProjectExpense(uid, projPayload);
+        }
+      } else if (existingLinkedProj) {
+        await deleteProjectExpense(existingLinkedProj.id);
+      }
+
       setExpenseModalOpen(false);
     } catch (err) {
       setExpenseError(err instanceof Error ? err.message : 'Failed to save loan expense.');
@@ -853,6 +948,11 @@ export function LoansView({
     setExpActionError(null);
     try {
       await deleteLoanExpense(exp.id);
+      const linkedVoucherNo = getLoanExpenseVoucherNo(exp.id);
+      const existingLinkedProj = projectExpenses.find((p) => p.voucherNo === linkedVoucherNo);
+      if (existingLinkedProj) {
+        await deleteProjectExpense(existingLinkedProj.id);
+      }
       if (exp.amount > 0 && exp.bankAccountId) {
         await applyBankBalanceAdjustments(
           bankAccounts,
@@ -2153,6 +2253,17 @@ export function LoansView({
                   </option>
                 ))}
               </select>
+              {expenseForm.workOrderId && expenseForm.workOrderId !== NO_CLIENT_VALUE ? (
+                <p className="mt-1 text-[11px] text-emerald-700">
+                  {expenseForm.bankAccountId
+                    ? 'Will also reflect in Project Expenses as Paid.'
+                    : 'Will also reflect in Project Expenses as Unpaid.'}
+                </p>
+              ) : expenseForm.workOrderId === NO_CLIENT_VALUE ? (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Not added to Project Expenses when Client Name is None.
+                </p>
+              ) : null}
             </div>
           </div>
 

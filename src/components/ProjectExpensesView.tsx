@@ -623,7 +623,14 @@ export function ProjectExpensesView({
               <select
                 disabled={form.paymentMode === 'None'}
                 value={form.paymentMode === 'None' ? '' : form.bankAccountId}
-                onChange={(e) => setForm({ ...form, bankAccountId: e.target.value })}
+                onChange={(e) => {
+                  const nextBankId = e.target.value;
+                  setForm({
+                    ...form,
+                    bankAccountId: nextBankId,
+                    status: nextBankId ? 'Paid' : form.status,
+                  });
+                }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100 disabled:text-slate-400"
               >
                 <option value="">None (No Bank Deduction)</option>

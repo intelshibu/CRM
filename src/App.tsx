@@ -557,6 +557,7 @@ function DashboardShell() {
               workOrders={ops.workOrders}
               loans={ops.loans}
               loanExpenses={ops.loanExpenses}
+              projectExpenses={ops.projectExpenses}
               bankAccounts={ops.bankAccounts}
               readOnly={!isAdmin}
             />
