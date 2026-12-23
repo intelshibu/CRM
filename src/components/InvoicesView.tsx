@@ -1430,20 +1430,10 @@ export function InvoicesView({
       {(() => {
         const hasAnyGstOnHold =
           metrics.totalGstOnHold > 0 || metrics.heldPaidCount > 0 || metrics.pendingGstHold > 0;
-        const hasAnyGstReleased =
-          metrics.releasedGstTotal > 0 || metrics.releasedGstCount > 0;
-        const showGstCard = hasAnyGstOnHold || hasAnyGstReleased;
-        const gstCardTitle =
-          hasAnyGstOnHold && hasAnyGstReleased
-            ? 'GST on Hold / GST Release'
-            : hasAnyGstReleased
-              ? 'GST Release'
-              : 'GST on Hold';
-        const isOnlyReleased = !hasAnyGstOnHold && hasAnyGstReleased;
         return (
           <div
             className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 ${
-              showGstCard ? 'xl:grid-cols-6' : 'xl:grid-cols-5'
+              hasAnyGstOnHold ? 'xl:grid-cols-6' : 'xl:grid-cols-5'
             } gap-4`}
           >
             <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
@@ -1506,59 +1496,26 @@ export function InvoicesView({
                 <div className="mt-1 text-xs text-slate-500">
                   {hasAnyGstOnHold
                     ? 'Excl. GST on Hold & deductions'
-                    : hasAnyGstReleased
-                      ? 'Incl. GST Release (after deductions)'
-                      : 'After APDCL deductions'}
+                    : 'After APDCL deductions'}
                   {metrics.paidCount > 0
                     ? ` · Received: ${formatCurrency(metrics.paidNetReceived, currency)}`
                     : ''}
                 </div>
               </div>
             )}
-            {showGstCard && (
-              <div
-                className={`bg-white/95 rounded-lg p-4 border ${
-                  isOnlyReleased ? 'border-emerald-200' : 'border-amber-200'
-                }`}
-              >
-                <div
-                  className={`text-xs font-medium ${
-                    isOnlyReleased ? 'text-emerald-800' : 'text-amber-800'
-                  }`}
-                >
-                  {gstCardTitle}
-                </div>
-                <div
-                  className={`mt-1 text-2xl font-bold font-mono tabular-nums ${
-                    isOnlyReleased ? 'text-emerald-700' : 'text-amber-700'
-                  }`}
-                >
-                  {formatCurrency(
-                    isOnlyReleased ? metrics.releasedGstTotal : metrics.totalGstOnHold,
-                    currency,
-                  )}
+            {hasAnyGstOnHold && (
+              <div className="bg-white/95 border border-amber-200 rounded-lg p-4">
+                <div className="text-xs font-medium text-amber-800">GST on Hold</div>
+                <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
+                  {formatCurrency(metrics.totalGstOnHold, currency)}
                 </div>
                 <div className="mt-1 text-xs text-slate-500">
-                  {isOnlyReleased ? (
-                    <>
-                      {metrics.releasedGstCount} invoice(s) GST Release
-                      {metrics.releasedPaidCount > 0 && metrics.pendingReleasedCount > 0
-                        ? ` · Paid: ${formatCurrency(metrics.releasedPaidGst, currency)} · Pending: ${formatCurrency(metrics.pendingReleasedGst, currency)}`
-                        : ''}
-                    </>
-                  ) : (
-                    <>
-                      {metrics.heldPaidCount > 0
-                        ? `Paid Hold: ${formatCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
-                        : 'No paid GST on Hold'}
-                      {metrics.pendingGstHold > 0
-                        ? ` · Pending Hold: ${formatCurrency(metrics.pendingGstHold, currency)}`
-                        : ''}
-                      {metrics.releasedGstCount > 0
-                        ? ` · GST Release: ${formatCurrency(metrics.releasedGstTotal, currency)} (${metrics.releasedGstCount})`
-                        : ''}
-                    </>
-                  )}
+                  {metrics.heldPaidCount > 0
+                    ? `Paid Hold: ${formatCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
+                    : 'No paid GST on Hold'}
+                  {metrics.pendingGstHold > 0
+                    ? ` · Pending Hold: ${formatCurrency(metrics.pendingGstHold, currency)}`
+                    : ''}
                 </div>
               </div>
             )}
