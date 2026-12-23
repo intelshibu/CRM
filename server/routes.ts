@@ -866,6 +866,16 @@ export function createApiRouter(): Router {
           "ALTER TABLE project_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id",
         ],
         [
+          'project_expenses',
+          'loan_id',
+          "ALTER TABLE project_expenses ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name",
+        ],
+        [
+          'project_expenses',
+          'borrower_name',
+          "ALTER TABLE project_expenses ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id",
+        ],
+        [
           'gst_payments',
           'bank_account_id',
           "ALTER TABLE gst_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode",
@@ -2128,6 +2138,8 @@ export function createApiRouter(): Router {
         paymentMode: coerceProjectExpensePaymentMode(d.payment_mode),
         bankAccountId: String(d.bank_account_id ?? ''),
         bankAccountName: String(d.bank_account_name ?? ''),
+        loanId: String(d.loan_id ?? ''),
+        borrowerName: String(d.borrower_name ?? ''),
         status: coerceProjectExpenseStatus(d.status),
         voucherNo: String(d.voucher_no ?? ''),
         remarks: String(d.remarks ?? ''),
@@ -3282,11 +3294,15 @@ export function createApiRouter(): Router {
       const bankAccountName = bankAccountId
         ? clampString(String(b.bankAccountName ?? ''), 160)
         : '';
+      const loanId = clampString(String(b.loanId ?? ''), BLUEPRINT_LIMITS.ProjectExpense.loanId.maxLength);
+      const borrowerName = loanId
+        ? clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.ProjectExpense.borrowerName.maxLength)
+        : '';
       const id = makeId('exp');
       await pool.query(
         `INSERT INTO project_expenses
-         (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, status, voucher_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, status, voucher_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3300,6 +3316,8 @@ export function createApiRouter(): Router {
           mode,
           bankAccountId,
           bankAccountName,
+          loanId,
+          borrowerName,
           b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -3326,10 +3344,14 @@ export function createApiRouter(): Router {
       const bankAccountName = bankAccountId
         ? clampString(String(b.bankAccountName ?? ''), 160)
         : '';
+      const loanId = clampString(String(b.loanId ?? ''), BLUEPRINT_LIMITS.ProjectExpense.loanId.maxLength);
+      const borrowerName = loanId
+        ? clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.ProjectExpense.borrowerName.maxLength)
+        : '';
       await pool.query(
         `UPDATE project_expenses SET
            work_order_id = ?, work_order_no = ?, expense_date = ?, category = ?, title = ?, paid_to = ?,
-           amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, status = ?, voucher_no = ?, remarks = ?
+           amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, loan_id = ?, borrower_name = ?, status = ?, voucher_no = ?, remarks = ?
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.workOrderId ?? ''),
@@ -3342,6 +3364,8 @@ export function createApiRouter(): Router {
           mode,
           bankAccountId,
           bankAccountName,
+          loanId,
+          borrowerName,
           b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),

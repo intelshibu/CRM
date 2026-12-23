@@ -400,7 +400,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'workOrderId', 'workOrderNo', 'expenseDate', 'category',
           'title', 'paidTo', 'amount', 'paymentMode', 'bankAccountId', 'bankAccountName',
-          'status', 'voucherNo', 'remarks', 'createdAt', 'updatedAt'
+          'loanId', 'borrowerName', 'status', 'voucherNo', 'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -414,6 +414,8 @@ service cloud.firestore {
         && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque', 'None']
         && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
         && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
+        && (!('loanId' in data) || isValidOptionalId(data.loanId))
+        && (!('borrowerName' in data) || (data.borrowerName is string && data.borrowerName.size() <= 120))
         && data.status in ['Paid', 'Unpaid']
         && data.voucherNo is string && data.voucherNo.size() <= 64
         && data.remarks is string && data.remarks.size() <= 300;
@@ -989,17 +991,19 @@ service cloud.firestore {
       allow create: if isVerifiedUser() && isValidId(expenseId)
         && isValidProjectExpense(incoming())
         && isValidCreateTimestamps(incoming())
-        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+        && (!('loanId' in incoming()) || incoming().loanId == '' || ownsLoan(incoming().loanId));
       allow update: if isVerifiedUser() && isValidId(expenseId)
         && canWriteWorkspace(existing().ownerId)
         && isValidProjectExpense(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+        && (!('loanId' in incoming()) || incoming().loanId == '' || ownsLoan(incoming().loanId))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'workOrderId', 'workOrderNo', 'expenseDate', 'category', 'title',
           'paidTo', 'amount', 'paymentMode', 'bankAccountId', 'bankAccountName',
-          'status', 'voucherNo', 'remarks', 'updatedAt'
+          'loanId', 'borrowerName', 'status', 'voucherNo', 'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(expenseId) && canWriteWorkspace(existing().ownerId);
     }

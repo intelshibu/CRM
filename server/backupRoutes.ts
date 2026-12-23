@@ -192,6 +192,8 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
     ['vendor_transactions', 'bank_account_name', "ALTER TABLE vendor_transactions ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
     ['project_expenses', 'bank_account_id', "ALTER TABLE project_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
     ['project_expenses', 'bank_account_name', "ALTER TABLE project_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+    ['project_expenses', 'loan_id', "ALTER TABLE project_expenses ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
+    ['project_expenses', 'borrower_name', "ALTER TABLE project_expenses ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
     ['gst_payments', 'bank_account_id', "ALTER TABLE gst_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
     ['gst_payments', 'bank_account_name', "ALTER TABLE gst_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
     ['loan_expenses', 'bank_account_id', "ALTER TABLE loan_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
@@ -484,6 +486,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         paymentMode: coerceProjectExpensePaymentMode(d.payment_mode),
         bankAccountId: String(d.bank_account_id ?? ''),
         bankAccountName: String(d.bank_account_name ?? ''),
+        loanId: String(d.loan_id ?? ''),
+        borrowerName: String(d.borrower_name ?? ''),
         status: d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
         voucherNo: String(d.voucher_no ?? ''),
         remarks: String(d.remarks ?? ''),
@@ -1265,9 +1269,13 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           const d = projectExpenses[i];
           const expBankId = clampString(String(d.bankAccountId ?? ''), 128);
           const expBankName = expBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
+          const expLoanId = clampString(String(d.loanId ?? ''), BLUEPRINT_LIMITS.ProjectExpense.loanId.maxLength);
+          const expBorrowerName = expLoanId
+            ? clampString(String(d.borrowerName ?? ''), BLUEPRINT_LIMITS.ProjectExpense.borrowerName.maxLength)
+            : '';
           await conn.query(
-            `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, status, voucher_no, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, status, voucher_no, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                work_order_id = VALUES(work_order_id),
                work_order_no = VALUES(work_order_no),
@@ -1279,6 +1287,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                payment_mode = VALUES(payment_mode),
                bank_account_id = VALUES(bank_account_id),
                bank_account_name = VALUES(bank_account_name),
+               loan_id = VALUES(loan_id),
+               borrower_name = VALUES(borrower_name),
                status = VALUES(status),
                voucher_no = VALUES(voucher_no),
                remarks = VALUES(remarks)`,
@@ -1295,6 +1305,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               coerceProjectExpensePaymentMode(d.paymentMode),
               expBankId,
               expBankName,
+              expLoanId,
+              expBorrowerName,
               d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
               clampString(String(d.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),

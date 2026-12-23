@@ -205,6 +205,8 @@ CREATE TABLE IF NOT EXISTS project_expenses (
   payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
   bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
   bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+  loan_id VARCHAR(128) NOT NULL DEFAULT '',
+  borrower_name VARCHAR(120) NOT NULL DEFAULT '',
   status VARCHAR(16) NOT NULL DEFAULT 'Paid',
   voucher_no VARCHAR(64) NOT NULL DEFAULT '',
   remarks VARCHAR(300) NOT NULL DEFAULT '',

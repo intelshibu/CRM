@@ -213,6 +213,8 @@ export interface ProjectExpense {
   paymentMode: ProjectExpensePaymentMode;
   bankAccountId?: string;
   bankAccountName?: string;
+  loanId?: string;
+  borrowerName?: string;
   status: ProjectExpenseStatus;
   voucherNo: string;
   remarks: string;

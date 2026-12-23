@@ -544,6 +544,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       paymentMode: coerceProjectExpensePaymentMode(d.paymentMode),
       bankAccountId: String(d.bankAccountId ?? ''),
       bankAccountName: String(d.bankAccountName ?? ''),
+      loanId: String(d.loanId ?? ''),
+      borrowerName: String(d.borrowerName ?? ''),
       status: (d.status === 'Unpaid' ? 'Unpaid' : 'Paid') as ProjectExpenseStatus,
       voucherNo: String(d.voucherNo ?? ''),
       remarks: String(d.remarks ?? ''),
@@ -1877,6 +1879,10 @@ export async function createProjectExpense(
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
     : '';
+  const loanId = clampString(String(input.loanId ?? ''), BLUEPRINT_LIMITS.ProjectExpense.loanId.maxLength);
+  const borrowerName = loanId
+    ? clampString(String(input.borrowerName ?? ''), BLUEPRINT_LIMITS.ProjectExpense.borrowerName.maxLength)
+    : '';
   try {
     await setDoc(doc(db, 'projectExpenses', id), {
       ownerId: uid,
@@ -1890,6 +1896,8 @@ export async function createProjectExpense(
       paymentMode,
       bankAccountId,
       bankAccountName,
+      loanId,
+      borrowerName,
       status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -1927,6 +1935,10 @@ export async function updateProjectExpense(
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
     : '';
+  const loanId = clampString(String(input.loanId ?? ''), BLUEPRINT_LIMITS.ProjectExpense.loanId.maxLength);
+  const borrowerName = loanId
+    ? clampString(String(input.borrowerName ?? ''), BLUEPRINT_LIMITS.ProjectExpense.borrowerName.maxLength)
+    : '';
   try {
     await updateDoc(doc(db, 'projectExpenses', id), {
       workOrderId: input.workOrderId,
@@ -1939,6 +1951,8 @@ export async function updateProjectExpense(
       paymentMode,
       bankAccountId,
       bankAccountName,
+      loanId,
+      borrowerName,
       status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),

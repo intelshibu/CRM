@@ -947,6 +947,8 @@ export function LoansView({
           paymentMode: expenseForm.paymentMode,
           bankAccountId,
           bankAccountName,
+          loanId: loan.id,
+          borrowerName: loan.borrowerName,
           status: projStatus,
           voucherNo,
           remarks: '',

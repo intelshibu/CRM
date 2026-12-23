@@ -821,6 +821,17 @@
           "minLength": 0,
           "maxLength": 160
         },
+        "loanId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "borrowerName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
         "status": {
           "type": "string",
           "enum": ["Paid", "Unpaid"]

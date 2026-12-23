@@ -1,21 +1,26 @@
 import React, { useMemo, useState } from 'react';
 import { FileDown, FileSpreadsheet, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import {
+  createLoanExpense,
   createProjectExpense,
   deleteLoanExpense,
   deleteProjectExpense,
   updateBankAccount,
+  updateLoanExpense,
   updateProjectExpense,
 } from '../lib/firestoreService';
 import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportProjectExpensesExcel } from '../lib/excelExport';
 import { exportProjectExpensesPdf } from '../lib/pdfExport';
-import { BLUEPRINT_LIMITS, suggestNextProjectExpenseVoucherNo } from '../lib/validation';
+import { BLUEPRINT_LIMITS, round2, suggestNextProjectExpenseVoucherNo } from '../lib/validation';
 import type {
   BankAccount,
   CurrencyCode,
+  Loan,
   LoanExpense,
+  LoanExpenseType,
+  PaymentMode,
   ProjectExpense,
   ProjectExpensePaymentMode,
   ProjectExpenseStatus,
@@ -29,9 +34,29 @@ interface ProjectExpensesViewProps {
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   projectExpenses: ProjectExpense[];
+  loans: Loan[];
   loanExpenses: LoanExpense[];
   bankAccounts: BankAccount[];
   readOnly?: boolean;
+}
+
+function mapProjectCategoryToLoanExpenseType(category: string): LoanExpenseType {
+  switch (category) {
+    case 'Material Purchase':
+      return 'Material Purchase';
+    case 'Site Fuel & Transport':
+      return 'Transportation';
+    case 'Subcontractor':
+      return 'Labour Payment';
+    case 'Testing & Permits':
+      return 'EMD';
+    default:
+      return 'Misc Exp';
+  }
+}
+
+function coerceLoanPaymentMode(mode: ProjectExpensePaymentMode): PaymentMode {
+  return mode === 'None' ? 'Cash' : mode;
 }
 
 function findLinkedLoanExpense(
@@ -54,6 +79,7 @@ export function ProjectExpensesView({
   workspace,
   workOrders,
   projectExpenses,
+  loans,
   loanExpenses,
   bankAccounts,
   readOnly = false,
@@ -76,6 +102,7 @@ export function ProjectExpensesView({
     amount: '',
     paymentMode: 'Bank Transfer' as ProjectExpensePaymentMode,
     bankAccountId: '',
+    loanId: '',
     status: '' as '' | ProjectExpenseStatus,
     voucherNo: '',
     remarks: '',
@@ -86,6 +113,24 @@ export function ProjectExpensesView({
   const activeBankAccounts = useMemo(
     () => bankAccounts.filter((b) => b.status === 'Active'),
     [bankAccounts],
+  );
+
+  const loanRemainingById = useMemo(() => {
+    const spent = new Map<string, number>();
+    for (const le of loanExpenses) {
+      if (!le.loanId) continue;
+      spent.set(le.loanId, round2((spent.get(le.loanId) ?? 0) + le.amount));
+    }
+    const rem = new Map<string, number>();
+    for (const loan of loans) {
+      rem.set(loan.id, round2(loan.loanAmount - (spent.get(loan.id) ?? 0)));
+    }
+    return rem;
+  }, [loans, loanExpenses]);
+
+  const sortedLoans = useMemo(
+    () => [...loans].sort((a, b) => b.loanDate.localeCompare(a.loanDate)),
+    [loans],
   );
 
   const clientNameByWoId = useMemo(() => {
@@ -131,17 +176,20 @@ export function ProjectExpensesView({
           (e.workOrderNo && clientNameByWoNo.get(e.workOrderNo)) ||
           e.workOrderNo ||
           'General';
+        const linkedBorrower =
+          e.borrowerName || findLinkedLoanExpense(e, loanExpenses)?.borrowerName || '';
         return (
           e.title.toLowerCase().includes(q) ||
           e.paidTo.toLowerCase().includes(q) ||
           clientName.toLowerCase().includes(q) ||
+          linkedBorrower.toLowerCase().includes(q) ||
           e.category.toLowerCase().includes(q) ||
           e.voucherNo.toLowerCase().includes(q) ||
           entryStatus.toLowerCase().includes(q)
         );
       })
       .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
-  }, [projectExpenses, search, woFilter, categoryFilter, statusFilter, clientNameByWoId, clientNameByWoNo]);
+  }, [projectExpenses, loanExpenses, search, woFilter, categoryFilter, statusFilter, clientNameByWoId, clientNameByWoNo]);
 
   const totals = useMemo(() => {
     const totalAmount = filtered.reduce((s, e) => s + e.amount, 0);
@@ -180,6 +228,7 @@ export function ProjectExpensesView({
       amount: '',
       paymentMode: 'Bank Transfer',
       bankAccountId: activeBankAccounts[0]?.id ?? '',
+      loanId: '',
       status: '',
       voucherNo: suggestNextProjectExpenseVoucherNo(projectExpenses),
       remarks: '',
@@ -194,6 +243,7 @@ export function ProjectExpensesView({
     const voucherNo = /^LE-\d+$/i.test(rawVoucher)
       ? suggestNextProjectExpenseVoucherNo(projectExpenses)
       : entry.voucherNo;
+    const linkedLoanExpense = findLinkedLoanExpense(entry, loanExpenses);
     setForm({
       workOrderId: entry.workOrderId,
       expenseDate: entry.expenseDate,
@@ -203,6 +253,7 @@ export function ProjectExpensesView({
       amount: String(entry.amount),
       paymentMode: entry.paymentMode || 'None',
       bankAccountId: entry.bankAccountId || '',
+      loanId: entry.loanId || linkedLoanExpense?.loanId || '',
       status: entry.status === 'Unpaid' ? 'Unpaid' : 'Paid',
       voucherNo,
       remarks: entry.remarks,
@@ -235,45 +286,121 @@ export function ProjectExpensesView({
       return;
     }
 
+    const selectedLoan = form.loanId ? loans.find((l) => l.id === form.loanId) : undefined;
+    const existingLinkedLoanExpense = editingEntry
+      ? findLinkedLoanExpense(editingEntry, loanExpenses)
+      : undefined;
+
+    if (selectedLoan) {
+      const otherSpent = round2(
+        loanExpenses
+          .filter((le) => le.loanId === selectedLoan.id && le.id !== existingLinkedLoanExpense?.id)
+          .reduce((s, le) => s + le.amount, 0),
+      );
+      const remaining = round2(selectedLoan.loanAmount - otherSpent);
+      if (amount > remaining + 0.001) {
+        setFormError(
+          `Expense amount cannot exceed ${selectedLoan.borrowerName}'s remaining loan balance (${formatCurrency(Math.max(0, remaining), currency)}).`,
+        );
+        return;
+      }
+    }
+
     const effectiveBankId = form.paymentMode === 'None' ? '' : form.bankAccountId;
     const selectedBank = effectiveBankId
       ? bankAccounts.find((b) => b.id === effectiveBankId)
       : undefined;
     const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
 
-    const payload = {
+    const payload: Omit<ProjectExpense, 'id' | 'ownerId'> = {
       workOrderId: wo.id,
       workOrderNo: wo.workOrderNo,
       expenseDate: form.expenseDate,
       category: form.category,
-      title: form.title,
-      paidTo: form.paidTo,
+      title: form.title.trim(),
+      paidTo: form.paidTo.trim(),
       amount,
       paymentMode: form.paymentMode,
       bankAccountId: selectedBank ? selectedBank.id : '',
       bankAccountName,
+      loanId: selectedLoan ? selectedLoan.id : '',
+      borrowerName: selectedLoan ? selectedLoan.borrowerName : '',
       status: form.status,
-      voucherNo: form.voucherNo,
+      voucherNo: form.voucherNo.trim(),
       remarks: '',
     };
 
     const oldPaid = editingEntry ? getPaidEffect(editingEntry) : 0;
     const newPaid = getPaidEffect(payload);
+    const adjustments = [
+      { bankAccountId: editingEntry?.bankAccountId || '', delta: oldPaid },
+      { bankAccountId: payload.bankAccountId || '', delta: -newPaid },
+    ];
+
+    // Pre-validate net bank deduction before saving records
+    const netByBank = new Map<string, number>();
+    for (const adj of adjustments) {
+      if (!adj.bankAccountId || Math.abs(adj.delta) < 0.005) continue;
+      netByBank.set(adj.bankAccountId, round2((netByBank.get(adj.bankAccountId) ?? 0) + adj.delta));
+    }
+    for (const [bId, delta] of netByBank.entries()) {
+      if (delta >= -0.005) continue;
+      const acct = bankAccounts.find((b) => b.id === bId);
+      if (!acct) {
+        setFormError('Selected bank account was not found. Please select an active bank account.');
+        return;
+      }
+      const available = Number(acct.openingBalance) || 0;
+      if (available + delta < -0.005) {
+        setFormError(
+          `Insufficient balance in ${buildBankAccountLabel(acct)}. Available: ${available.toFixed(2)}, Required deduction: ${Math.abs(delta).toFixed(2)}.`,
+        );
+        return;
+      }
+    }
 
     setSaving(true);
     try {
-      await applyBankBalanceAdjustments(
-        bankAccounts,
-        [
-          { bankAccountId: editingEntry?.bankAccountId || '', delta: oldPaid },
-          { bankAccountId: payload.bankAccountId, delta: -newPaid },
-        ],
-        updateBankAccount,
-      );
+      let savedProjectExpenseId: string;
       if (editingEntry) {
         await updateProjectExpense(editingEntry.id, payload);
+        savedProjectExpenseId = editingEntry.id;
       } else {
-        await createProjectExpense(uid, payload);
+        savedProjectExpenseId = await createProjectExpense(uid, payload);
+      }
+
+      // Sync to Loans & Repayments ONLY when a Borrower Name is selected.
+      if (selectedLoan) {
+        const syncedBankId = payload.status === 'Paid' ? (payload.bankAccountId || '') : '';
+        const syncedBankName = syncedBankId ? (payload.bankAccountName || '') : '';
+        const loanExpPayload = {
+          loanId: selectedLoan.id,
+          borrowerName: selectedLoan.borrowerName,
+          workOrderId: wo.id,
+          workOrderNo: wo.workOrderNo,
+          clientName: wo.clientName || wo.title,
+          expenseDate: form.expenseDate,
+          expenseType: mapProjectCategoryToLoanExpenseType(form.category),
+          title: payload.title,
+          paidTo: payload.paidTo,
+          projectExpenseId: savedProjectExpenseId,
+          amount,
+          paymentMode: coerceLoanPaymentMode(form.paymentMode),
+          bankAccountId: syncedBankId,
+          bankAccountName: syncedBankName,
+          remarks: '',
+        };
+        if (existingLinkedLoanExpense) {
+          await updateLoanExpense(existingLinkedLoanExpense.id, loanExpPayload);
+        } else {
+          await createLoanExpense(uid, loanExpPayload);
+        }
+      } else if (existingLinkedLoanExpense) {
+        await deleteLoanExpense(existingLinkedLoanExpense.id);
+      }
+
+      if (netByBank.size > 0) {
+        await applyBankBalanceAdjustments(bankAccounts, adjustments, updateBankAccount);
       }
       setModalOpen(false);
     } catch (err) {
@@ -286,12 +413,17 @@ export function ProjectExpensesView({
   const handleDelete = async (entry: ProjectExpense) => {
     setActionError(null);
     const linkedLoanExpense = findLinkedLoanExpense(entry, loanExpenses);
-    const refundBankId = linkedLoanExpense
-      ? (linkedLoanExpense.bankAccountId || '')
-      : (entry.bankAccountId || '');
-    const refundAmount = linkedLoanExpense
-      ? (linkedLoanExpense.bankAccountId ? linkedLoanExpense.amount : 0)
-      : getPaidEffect(entry);
+    const entryPaid = getPaidEffect(entry);
+    const refundBankId =
+      entryPaid > 0 && entry.bankAccountId
+        ? entry.bankAccountId
+        : linkedLoanExpense?.bankAccountId || '';
+    const refundAmount =
+      entryPaid > 0 && entry.bankAccountId
+        ? entryPaid
+        : linkedLoanExpense?.bankAccountId
+          ? linkedLoanExpense.amount
+          : 0;
     try {
       await deleteProjectExpense(entry.id);
       if (linkedLoanExpense) {
@@ -302,6 +434,7 @@ export function ProjectExpensesView({
           bankAccounts,
           [{ bankAccountId: refundBankId, delta: refundAmount }],
           updateBankAccount,
+          { allowFloorZero: true },
         );
       }
     } catch (err) {
@@ -457,13 +590,20 @@ export function ProjectExpensesView({
               ) : (
                 filtered.map((entry) => {
                   const status: ProjectExpenseStatus = entry.status === 'Unpaid' ? 'Unpaid' : 'Paid';
+                  const borrowerLabel =
+                    entry.borrowerName || findLinkedLoanExpense(entry, loanExpenses)?.borrowerName || '';
                   return (
                   <tr key={entry.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
                       {entry.expenseDate}
                     </td>
-                    <td className="py-3 px-4 text-xs font-semibold text-blue-700 whitespace-nowrap">
-                      {getClientName(entry)}
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <div className="text-xs font-semibold text-blue-700">{getClientName(entry)}</div>
+                      {borrowerLabel && (
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          Borrower: {borrowerLabel}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-medium text-slate-900">{entry.title}</div>
@@ -619,6 +759,30 @@ export function ProjectExpensesView({
               placeholder="e.g., Crane Hire, Diesel Fuel, Testing Lab Fee"
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Borrower Name
+            </label>
+            <select
+              value={form.loanId}
+              onChange={(e) => setForm({ ...form, loanId: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+            >
+              <option value="">None (Do not add to Loans & Repayments)</option>
+              {sortedLoans.map((loan) => {
+                const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
+                return (
+                  <option key={loan.id} value={loan.id}>
+                    {loan.borrowerName} — Bal: {formatCurrency(rem, currency)} ({loan.loanDate})
+                  </option>
+                );
+              })}
+            </select>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Select a borrower to record this expense in Loans & Repayments and deduct from their remaining balance.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -102,6 +102,8 @@ export const BLUEPRINT_LIMITS = {
     ] as const,
     title: { minLength: 1, maxLength: 160 },
     paidTo: { minLength: 0, maxLength: 120 },
+    loanId: { minLength: 0, maxLength: 128 },
+    borrowerName: { minLength: 0, maxLength: 120 },
     paymentModes: ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque', 'None'] as const,
     statuses: ['Paid', 'Unpaid'] as const,
     voucherNo: { minLength: 0, maxLength: 64 },
