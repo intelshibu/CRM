@@ -173,7 +173,7 @@ export function WorkOrdersView({
             aria-label="Filter by status"
             className="w-full sm:w-auto min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
           >
-            <option value="ALL">All Statuses</option>
+            <option value="ALL">All Status</option>
             {BLUEPRINT_LIMITS.WorkOrder.statuses.map((s) => (
               <option key={s} value={s}>
                 {s}

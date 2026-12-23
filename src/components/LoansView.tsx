@@ -1085,7 +1085,7 @@ export function LoansView({
             aria-label="Filter loan status"
             className="w-full sm:w-auto min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
-            <option value="ALL">All Statuses</option>
+            <option value="ALL">All Status</option>
             {BLUEPRINT_LIMITS.Loan.statuses.map((s) => (
               <option key={s} value={s}>
                 {s}
