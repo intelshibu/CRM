@@ -629,6 +629,37 @@ export function computeVendorPurchaseGst(baseValue: number | string): {
   return { baseAmount, gstAmount, totalAmount };
 }
 
+export function computeVendorPurchaseFromTotal(totalBillValue: number | string): {
+  enteredTotal: number;
+  roundOffDelta: number;
+  baseAmount: number;
+  gstAmount: number;
+  totalAmount: number;
+} {
+  const enteredTotal = toNonNegNumber(totalBillValue);
+  if (enteredTotal <= 0) {
+    return {
+      enteredTotal: 0,
+      roundOffDelta: 0,
+      baseAmount: 0,
+      gstAmount: 0,
+      totalAmount: 0,
+    };
+  }
+  const rounded = Math.round(enteredTotal);
+  const totalAmount = rounded > 0 ? rounded : round2(enteredTotal);
+  const roundOffDelta = round2(totalAmount - enteredTotal);
+  const baseAmount = round2(totalAmount / (1 + VENDOR_GST_RATE));
+  const gstAmount = round2(totalAmount - baseAmount);
+  return {
+    enteredTotal,
+    roundOffDelta,
+    baseAmount,
+    gstAmount,
+    totalAmount,
+  };
+}
+
 export function deriveVendorPurchaseBreakdown(tx: {
   txType: 'Purchase' | 'Payment';
   amount: number;

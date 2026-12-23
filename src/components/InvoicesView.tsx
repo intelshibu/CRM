@@ -1524,7 +1524,7 @@ export function InvoicesView({
               onChange={(e) => setStatusFilter(e.target.value)}
               className="w-full sm:w-auto min-w-0 px-3 py-2 text-xs border border-slate-300 rounded-md bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
             >
-              <option value="ALL">All Statuses</option>
+              <option value="ALL">All Status</option>
               {BLUEPRINT_LIMITS.Invoice.statuses.map((s) => (
                 <option key={s} value={s}>
                   {s}
@@ -1540,7 +1540,7 @@ export function InvoicesView({
               <option value="UNLINKED">Unlinked / Standalone</option>
               {workOrders.map((wo) => (
                 <option key={wo.id} value={wo.id}>
-                  {wo.workOrderNo} — {wo.title}
+                  {wo.clientName || wo.title || wo.workOrderNo}
                 </option>
               ))}
             </select>

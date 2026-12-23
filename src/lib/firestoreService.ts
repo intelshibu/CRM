@@ -93,6 +93,7 @@ import {
   computeInvoiceTotals,
   computeProjectBillLineItem,
   computeProjectBillTotals,
+  computeVendorPurchaseFromTotal,
   computeVendorPurchaseGst,
   deriveVendorPurchaseBreakdown,
   isValidDateStr,
@@ -1749,7 +1750,9 @@ export async function createVendorTransaction(
   const path = `vendorTransactions/${id}`;
   const isPurchase = input.txType === 'Purchase';
   const purchaseGst = isPurchase
-    ? computeVendorPurchaseGst(input.baseAmount > 0 ? input.baseAmount : input.amount / 1.18)
+    ? input.amount > 0
+      ? computeVendorPurchaseFromTotal(input.amount)
+      : computeVendorPurchaseGst(input.baseAmount)
     : null;
   const amount = Math.max(0.01, toNonNegNumber(isPurchase ? purchaseGst!.totalAmount : input.amount));
   const baseAmount = isPurchase ? purchaseGst!.baseAmount : 0;
@@ -1815,7 +1818,9 @@ export async function updateVendorTransaction(
   const path = `vendorTransactions/${id}`;
   const isPurchase = input.txType === 'Purchase';
   const purchaseGst = isPurchase
-    ? computeVendorPurchaseGst(input.baseAmount > 0 ? input.baseAmount : input.amount / 1.18)
+    ? input.amount > 0
+      ? computeVendorPurchaseFromTotal(input.amount)
+      : computeVendorPurchaseGst(input.baseAmount)
     : null;
   const amount = Math.max(0.01, toNonNegNumber(isPurchase ? purchaseGst!.totalAmount : input.amount));
   const baseAmount = isPurchase ? purchaseGst!.baseAmount : 0;

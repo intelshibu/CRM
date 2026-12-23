@@ -13,7 +13,7 @@ import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankB
 import { exportVendorLedgerExcel } from '../lib/excelExport';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportVendorLedgerPdf } from '../lib/pdfExport';
-import { BLUEPRINT_LIMITS, computeVendorPurchaseGst, round2 } from '../lib/validation';
+import { BLUEPRINT_LIMITS, computeVendorPurchaseFromTotal, round2 } from '../lib/validation';
 import { computeVendorSettlement } from '../lib/vendorSettlement';
 import type {
   BankAccount,
@@ -156,9 +156,9 @@ export function VendorLedgerView({
 
   const purchasePreview = useMemo(() => {
     if (txForm.txType !== 'Purchase') {
-      return { baseAmount: 0, gstAmount: 0, totalAmount: 0 };
+      return { enteredTotal: 0, roundOffDelta: 0, baseAmount: 0, gstAmount: 0, totalAmount: 0 };
     }
-    return computeVendorPurchaseGst(txForm.amount || 0);
+    return computeVendorPurchaseFromTotal(txForm.amount || 0);
   }, [txForm.txType, txForm.amount]);
 
   const getEffectiveDueForVendor = (vendorId: string, currentEditingTx: VendorTransaction | null) => {
@@ -290,7 +290,7 @@ export function VendorLedgerView({
       vendorId: tx.vendorId,
       txType: tx.txType,
       txDate: tx.txDate,
-      amount: String(tx.txType === 'Purchase' ? tx.baseAmount : tx.amount),
+      amount: String(tx.amount),
       referenceNo: tx.referenceNo,
       paymentMode: tx.paymentMode,
       bankAccountId: tx.txType === 'Payment' ? (tx.bankAccountId || '') : '',
@@ -313,7 +313,7 @@ export function VendorLedgerView({
     if (rawVal <= 0) {
       setError(
         txForm.txType === 'Purchase'
-          ? 'Base value must be greater than zero.'
+          ? 'Total bill value must be greater than zero.'
           : 'Amount must be greater than zero.',
       );
       return;
@@ -327,7 +327,7 @@ export function VendorLedgerView({
       return;
     }
     const isPurchase = txForm.txType === 'Purchase';
-    const breakdown = isPurchase ? computeVendorPurchaseGst(rawVal) : null;
+    const breakdown = isPurchase ? computeVendorPurchaseFromTotal(rawVal) : null;
     const baseAmount = isPurchase ? breakdown!.baseAmount : 0;
     const gstAmount = isPurchase ? breakdown!.gstAmount : 0;
     const totalAmount = isPurchase ? breakdown!.totalAmount : round2(rawVal);
@@ -1046,7 +1046,7 @@ export function VendorLedgerView({
         }
         subtitle={
           txForm.txType === 'Purchase'
-            ? 'Enter Base Value to auto-calculate GST 18% and Total Amount.'
+            ? 'Enter Total Bill Value to auto-calculate Base Value, GST 18%, and Round Off.'
             : "Automatically recalculates the vendor's remaining payable balance."
         }
       >
@@ -1201,7 +1201,7 @@ export function VendorLedgerView({
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 {txForm.txType === 'Purchase'
-                  ? 'Base Value *'
+                  ? 'Total Bill Value *'
                   : isLockedFullPayment
                     ? 'Full Amount *'
                     : 'Part Amount *'}
@@ -1235,9 +1235,9 @@ export function VendorLedgerView({
           </div>
 
           {txForm.txType === 'Purchase' && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3">
               <div>
-                <div className="text-[11px] text-slate-500">Base Value</div>
+                <div className="text-[11px] text-slate-500">Base Value (Excl. GST)</div>
                 <div className="text-sm font-mono tabular-nums font-medium text-slate-900 mt-0.5">
                   {formatCurrency(purchasePreview.baseAmount, currency)}
                 </div>
@@ -1249,7 +1249,15 @@ export function VendorLedgerView({
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-slate-500">Total Amount (Incl. GST)</div>
+                <div className="text-[11px] text-slate-500">Round Off</div>
+                <div className="text-sm font-mono tabular-nums font-medium text-slate-600 mt-0.5">
+                  {purchasePreview.roundOffDelta === 0
+                    ? formatCurrency(0, currency)
+                    : `${purchasePreview.roundOffDelta > 0 ? '+' : '−'}${formatCurrency(Math.abs(purchasePreview.roundOffDelta), currency)}`}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">Total Bill (Rounded)</div>
                 <div className="text-sm font-mono tabular-nums font-bold text-slate-900 mt-0.5">
                   {formatCurrency(purchasePreview.totalAmount, currency)}
                 </div>

@@ -30,6 +30,7 @@ import {
   computeInvoiceTotals,
   computeProjectBillLineItem,
   computeProjectBillTotals,
+  computeVendorPurchaseFromTotal,
   computeVendorPurchaseGst,
   deriveVendorPurchaseBreakdown,
   isValidDateStr,
@@ -3202,9 +3203,9 @@ export function createApiRouter(): Router {
       const b = req.body ?? {};
       const isPurchase = b.txType === 'Purchase';
       const purchaseGst = isPurchase
-        ? computeVendorPurchaseGst(
-            Number(b.baseAmount) > 0 ? Number(b.baseAmount) : Number(b.amount) / 1.18,
-          )
+        ? Number(b.amount) > 0
+          ? computeVendorPurchaseFromTotal(Number(b.amount))
+          : computeVendorPurchaseGst(Number(b.baseAmount))
         : null;
       const amount = Math.max(
         0.01,
@@ -3254,9 +3255,9 @@ export function createApiRouter(): Router {
       const b = req.body ?? {};
       const isPurchase = b.txType === 'Purchase';
       const purchaseGst = isPurchase
-        ? computeVendorPurchaseGst(
-            Number(b.baseAmount) > 0 ? Number(b.baseAmount) : Number(b.amount) / 1.18,
-          )
+        ? Number(b.amount) > 0
+          ? computeVendorPurchaseFromTotal(Number(b.amount))
+          : computeVendorPurchaseGst(Number(b.baseAmount))
         : null;
       const amount = Math.max(
         0.01,
