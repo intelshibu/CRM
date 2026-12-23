@@ -591,6 +591,26 @@ export function GstView({
             </div>
           </div>
         </div>
+
+        {/* Standalone Paid GST Payable Summary Highlight */}
+        <div className="bg-gradient-to-r from-emerald-900 to-slate-900 rounded-lg p-4 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div>
+            <div className="text-xs font-medium text-emerald-300 uppercase tracking-wider">
+              Paid Invoices Net GST Due Summary
+            </div>
+            <div className="text-xs text-slate-300 mt-0.5">
+              Output GST (Paid Invoices) − Input GST (Paid Vendor Purchases) − GST Paid
+            </div>
+          </div>
+          <div className="flex items-center gap-4 shrink-0">
+            <div className="text-right">
+              <div className="text-[11px] text-slate-300">Remaining Payable Due</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-emerald-400">
+                {formatCurrency(paidTotals.gstBalanceDue, currency)}
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Toolbar */}
