@@ -1744,7 +1744,8 @@ export function LoansView({
       </div>
 
       {/* Loan Amount Expense Tracker Section */}
-      <div className="space-y-4 pt-3">
+      {!selectedBorrowerDetail && (
+        <div className="space-y-4 pt-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
@@ -2046,6 +2047,7 @@ export function LoansView({
           </div>
         </div>
       </div>
+      )}
 
       {/* Create / Edit Loan Modal */}
       <Modal
