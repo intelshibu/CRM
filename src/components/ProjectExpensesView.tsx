@@ -254,7 +254,7 @@ export function ProjectExpensesView({
       title: entry.title,
       paidTo: entry.paidTo,
       amount: String(entry.amount),
-      paymentMode: entry.paymentMode && entry.paymentMode !== 'None' ? entry.paymentMode : 'Bank Transfer',
+      paymentMode: entry.paymentMode || 'None',
       bankAccountId: entry.bankAccountId || NO_BANK_VALUE,
       loanId: entry.loanId || linkedLoanExpense?.loanId || NO_BORROWER_VALUE,
       status: entry.status === 'Unpaid' ? 'Unpaid' : 'Paid',
@@ -316,12 +316,12 @@ export function ProjectExpensesView({
       }
     }
 
-    const isNoBank = form.bankAccountId === NO_BANK_VALUE;
-    const effectiveBankId = form.paymentMode === 'None' || isNoBank ? '' : form.bankAccountId;
+    const isNoBank = form.paymentMode === 'None' || form.bankAccountId === NO_BANK_VALUE;
+    const effectiveBankId = isNoBank ? '' : form.bankAccountId;
     const selectedBank = effectiveBankId
       ? bankAccounts.find((b) => b.id === effectiveBankId)
       : undefined;
-    if (!isNoBank && (form.paymentMode === 'None' || !selectedBank)) {
+    if (!isNoBank && !selectedBank) {
       setFormError('Bank Account is required.');
       return;
     }
@@ -809,23 +809,22 @@ export function ProjectExpensesView({
               </label>
               <select
                 required
-                value={form.paymentMode === 'None' ? 'Bank Transfer' : form.paymentMode}
+                value={form.paymentMode}
                 onChange={(e) => {
                   const nextMode = e.target.value as ProjectExpensePaymentMode;
                   setForm({
                     ...form,
                     paymentMode: nextMode,
+                    bankAccountId: nextMode === 'None' ? NO_BANK_VALUE : form.bankAccountId,
                   });
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                {BLUEPRINT_LIMITS.ProjectExpense.paymentModes
-                  .filter((mode) => mode !== 'None')
-                  .map((mode) => (
-                    <option key={mode} value={mode}>
-                      {mode}
-                    </option>
-                  ))}
+                {BLUEPRINT_LIMITS.ProjectExpense.paymentModes.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {mode}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -838,10 +837,15 @@ export function ProjectExpensesView({
                 value={form.bankAccountId}
                 onChange={(e) => {
                   const nextBankId = e.target.value;
+                  const pickedRealBank = Boolean(nextBankId && nextBankId !== NO_BANK_VALUE);
                   setForm({
                     ...form,
                     bankAccountId: nextBankId,
-                    status: nextBankId && nextBankId !== NO_BANK_VALUE ? 'Paid' : form.status,
+                    paymentMode:
+                      pickedRealBank && form.paymentMode === 'None'
+                        ? 'Bank Transfer'
+                        : form.paymentMode,
+                    status: pickedRealBank ? 'Paid' : form.status,
                   });
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
