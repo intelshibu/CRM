@@ -617,6 +617,12 @@
           "minLength": 0,
           "maxLength": 160
         },
+        "projectExpenseId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
         "description": {
           "type": "string",
           "minLength": 0,
@@ -831,6 +837,31 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 120
+        },
+        "vendorAllocations": {
+          "type": "array",
+          "description": "Optional multi-select vendor payment allocations settled by this project expense.",
+          "maxItems": 25,
+          "items": {
+            "type": "object",
+            "properties": {
+              "vendorId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-zA-Z0-9_\\-]+$"
+              },
+              "vendorName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "amount": {
+                "type": "number"
+              }
+            },
+            "required": ["vendorId", "vendorName", "amount"]
+          }
         },
         "status": {
           "type": "string",

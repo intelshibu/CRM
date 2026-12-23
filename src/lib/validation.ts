@@ -68,6 +68,7 @@ export const BLUEPRINT_LIMITS = {
     txTypes: ['Purchase', 'Payment'] as const,
     referenceNo: { minLength: 1, maxLength: 64 },
     paymentMode: { minLength: 1, maxLength: 32 },
+    projectExpenseId: { minLength: 0, maxLength: 128 },
     description: { minLength: 0, maxLength: 300 },
   },
   GstPayment: {
@@ -104,6 +105,7 @@ export const BLUEPRINT_LIMITS = {
     paidTo: { minLength: 0, maxLength: 120 },
     loanId: { minLength: 0, maxLength: 128 },
     borrowerName: { minLength: 0, maxLength: 120 },
+    maxVendorAllocations: 25,
     paymentModes: ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque', 'None'] as const,
     statuses: ['Paid', 'Unpaid'] as const,
     voucherNo: { minLength: 0, maxLength: 64 },
@@ -657,4 +659,47 @@ export function deriveVendorPurchaseBreakdown(tx: {
   const baseAmount = round2(totalAmount / (1 + VENDOR_GST_RATE));
   const gstAmount = round2(totalAmount - baseAmount);
   return { baseAmount, gstAmount, totalAmount };
+}
+
+export function sanitizeProjectExpenseVendorAllocations(
+  raw: unknown,
+): { vendorId: string; vendorName: string; amount: number }[] {
+  let list: unknown[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      return [];
+    }
+  } else {
+    return [];
+  }
+
+  const out: { vendorId: string; vendorName: string; amount: number }[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const vendorId = clampString(String(obj.vendorId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+    const vendorName = clampString(
+      String(obj.vendorName ?? ''),
+      BLUEPRINT_LIMITS.Vendor.vendorName.maxLength,
+    );
+    const amount = toNonNegNumber(
+      typeof obj.amount === 'number' || typeof obj.amount === 'string' ? obj.amount : 0,
+    );
+    if (!vendorId || !BLUEPRINT_LIMITS.id.pattern.test(vendorId) || !vendorName || amount <= 0) {
+      continue;
+    }
+    if (seen.has(vendorId)) continue;
+    seen.add(vendorId);
+    out.push({ vendorId, vendorName, amount: Math.max(0.01, amount) });
+    if (out.length >= BLUEPRINT_LIMITS.ProjectExpense.maxVendorAllocations) break;
+  }
+  return out;
 }

@@ -26,7 +26,11 @@ import {
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { hashPassword } from '../server/auth.ts';
 import { getMariaPool } from '../server/db.ts';
-import { calculateSecurityAmount, deriveVendorPurchaseBreakdown } from '../src/lib/validation.ts';
+import {
+  calculateSecurityAmount,
+  deriveVendorPurchaseBreakdown,
+  sanitizeProjectExpenseVendorAllocations,
+} from '../src/lib/validation.ts';
 import { coerceCircleName } from '../src/lib/sdReminder.ts';
 import type {
   BalancePaymentEntry,
@@ -488,10 +492,12 @@ async function main() {
       ['labour_payments', 'bank_account_name', "ALTER TABLE labour_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
       ['vendor_transactions', 'bank_account_id', "ALTER TABLE vendor_transactions ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
       ['vendor_transactions', 'bank_account_name', "ALTER TABLE vendor_transactions ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+      ['vendor_transactions', 'project_expense_id', "ALTER TABLE vendor_transactions ADD COLUMN project_expense_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
       ['project_expenses', 'bank_account_id', "ALTER TABLE project_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
       ['project_expenses', 'bank_account_name', "ALTER TABLE project_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
       ['project_expenses', 'loan_id', "ALTER TABLE project_expenses ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
       ['project_expenses', 'borrower_name', "ALTER TABLE project_expenses ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
+      ['project_expenses', 'vendor_allocations', 'ALTER TABLE project_expenses ADD COLUMN vendor_allocations LONGTEXT NULL AFTER borrower_name'],
       ['petty_cash_entries', 'loan_id', "ALTER TABLE petty_cash_entries ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
       ['petty_cash_entries', 'borrower_name', "ALTER TABLE petty_cash_entries ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
       ['gst_payments', 'bank_account_id', "ALTER TABLE gst_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
@@ -815,15 +821,15 @@ async function main() {
       });
 
       await conn.query(
-        `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, description)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, project_expense_id, description)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            vendor_id = VALUES(vendor_id), vendor_name = VALUES(vendor_name),
            work_order_no = VALUES(work_order_no), tx_type = VALUES(tx_type), tx_date = VALUES(tx_date),
            amount = VALUES(amount), base_amount = VALUES(base_amount), gst_amount = VALUES(gst_amount),
            reference_no = VALUES(reference_no), payment_mode = VALUES(payment_mode),
            bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
-           description = VALUES(description)`,
+           project_expense_id = VALUES(project_expense_id), description = VALUES(description)`,
         [
           id,
           uid,
@@ -839,6 +845,7 @@ async function main() {
           String(d.paymentMode ?? 'Credit'),
           String(d.bankAccountId ?? ''),
           String(d.bankAccountName ?? ''),
+          String(d.projectExpenseId ?? ''),
           String(d.description ?? ''),
         ],
       );
@@ -850,16 +857,18 @@ async function main() {
       const peBankName = peBankId ? String(d.bankAccountName ?? '') : '';
       const peLoanId = String(d.loanId ?? '');
       const peBorrowerName = peLoanId ? String(d.borrowerName ?? '') : '';
+      const peVendorAllocations = sanitizeProjectExpenseVendorAllocations(d.vendorAllocations);
       await conn.query(
-        `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, status, voucher_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, vendor_allocations, status, voucher_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            expense_date = VALUES(expense_date), category = VALUES(category), title = VALUES(title),
            paid_to = VALUES(paid_to), amount = VALUES(amount), payment_mode = VALUES(payment_mode),
            bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
            loan_id = VALUES(loan_id), borrower_name = VALUES(borrower_name),
-           status = VALUES(status), voucher_no = VALUES(voucher_no), remarks = VALUES(remarks)`,
+           vendor_allocations = VALUES(vendor_allocations), status = VALUES(status),
+           voucher_no = VALUES(voucher_no), remarks = VALUES(remarks)`,
         [
           id,
           uid,
@@ -875,6 +884,7 @@ async function main() {
           peBankName,
           peLoanId,
           peBorrowerName,
+          JSON.stringify(peVendorAllocations),
           d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
           String(d.voucherNo ?? ''),
           String(d.remarks ?? ''),

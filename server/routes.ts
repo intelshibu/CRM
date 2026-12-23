@@ -34,6 +34,7 @@ import {
   deriveVendorPurchaseBreakdown,
   isValidDateStr,
   isValidOptionalDateStr,
+  sanitizeProjectExpenseVendorAllocations,
   toNonNegNumber,
 } from '../src/lib/validation.ts';
 import {
@@ -868,6 +869,11 @@ export function createApiRouter(): Router {
           "ALTER TABLE vendor_transactions ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id",
         ],
         [
+          'vendor_transactions',
+          'project_expense_id',
+          "ALTER TABLE vendor_transactions ADD COLUMN project_expense_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name",
+        ],
+        [
           'project_expenses',
           'bank_account_id',
           "ALTER TABLE project_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode",
@@ -886,6 +892,11 @@ export function createApiRouter(): Router {
           'project_expenses',
           'borrower_name',
           "ALTER TABLE project_expenses ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id",
+        ],
+        [
+          'project_expenses',
+          'vendor_allocations',
+          'ALTER TABLE project_expenses ADD COLUMN vendor_allocations LONGTEXT NULL AFTER borrower_name',
         ],
         [
           'gst_payments',
@@ -2133,6 +2144,7 @@ export function createApiRouter(): Router {
           paymentMode: String(d.payment_mode ?? 'Credit'),
           bankAccountId: String(d.bank_account_id ?? ''),
           bankAccountName: String(d.bank_account_name ?? ''),
+          projectExpenseId: String(d.project_expense_id ?? ''),
           description: String(d.description ?? ''),
         };
       });
@@ -2152,6 +2164,7 @@ export function createApiRouter(): Router {
         bankAccountName: String(d.bank_account_name ?? ''),
         loanId: String(d.loan_id ?? ''),
         borrowerName: String(d.borrower_name ?? ''),
+        vendorAllocations: sanitizeProjectExpenseVendorAllocations(d.vendor_allocations),
         status: coerceProjectExpenseStatus(d.status),
         voucherNo: String(d.voucher_no ?? ''),
         remarks: String(d.remarks ?? ''),
@@ -3203,11 +3216,15 @@ export function createApiRouter(): Router {
       const bankAccountName = bankAccountId
         ? clampString(String(b.bankAccountName ?? ''), 160)
         : '';
+      const projectExpenseId = clampString(
+        String(b.projectExpenseId ?? ''),
+        BLUEPRINT_LIMITS.VendorTransaction.projectExpenseId.maxLength,
+      );
       const id = makeId('vtx');
       await pool.query(
         `INSERT INTO vendor_transactions
-         (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, description)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, project_expense_id, description)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3223,6 +3240,7 @@ export function createApiRouter(): Router {
           clampString(String(b.paymentMode ?? 'Credit'), BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
           bankAccountId,
           bankAccountName,
+          projectExpenseId,
           clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
         ],
       );
@@ -3250,11 +3268,19 @@ export function createApiRouter(): Router {
       const bankAccountName = bankAccountId
         ? clampString(String(b.bankAccountName ?? ''), 160)
         : '';
+      const hasProjectExpenseId = Object.prototype.hasOwnProperty.call(b, 'projectExpenseId');
+      const projectExpenseId = hasProjectExpenseId
+        ? clampString(
+            String(b.projectExpenseId ?? ''),
+            BLUEPRINT_LIMITS.VendorTransaction.projectExpenseId.maxLength,
+          )
+        : null;
 
       await pool.query(
         `UPDATE vendor_transactions SET
            work_order_no = ?, tx_type = ?, tx_date = ?, amount = ?, base_amount = ?, gst_amount = ?,
-           reference_no = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, description = ?
+           reference_no = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?,
+           project_expense_id = COALESCE(?, project_expense_id), description = ?
          WHERE id = ? AND owner_id = ?`,
         [
           clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.VendorTransaction.workOrderNo.maxLength),
@@ -3267,6 +3293,7 @@ export function createApiRouter(): Router {
           clampString(String(b.paymentMode ?? 'Credit'), BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
           bankAccountId,
           bankAccountName,
+          projectExpenseId,
           clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
           req.params.id,
           req.authUser!.workspaceOwnerId,
@@ -3312,11 +3339,12 @@ export function createApiRouter(): Router {
       const borrowerName = loanId
         ? clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.ProjectExpense.borrowerName.maxLength)
         : '';
+      const vendorAllocations = sanitizeProjectExpenseVendorAllocations(b.vendorAllocations);
       const id = makeId('exp');
       await pool.query(
         `INSERT INTO project_expenses
-         (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, status, voucher_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, vendor_allocations, status, voucher_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3332,6 +3360,7 @@ export function createApiRouter(): Router {
           bankAccountName,
           loanId,
           borrowerName,
+          JSON.stringify(vendorAllocations),
           b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -3362,10 +3391,11 @@ export function createApiRouter(): Router {
       const borrowerName = loanId
         ? clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.ProjectExpense.borrowerName.maxLength)
         : '';
+      const vendorAllocations = sanitizeProjectExpenseVendorAllocations(b.vendorAllocations);
       await pool.query(
         `UPDATE project_expenses SET
            work_order_id = ?, work_order_no = ?, expense_date = ?, category = ?, title = ?, paid_to = ?,
-           amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, loan_id = ?, borrower_name = ?, status = ?, voucher_no = ?, remarks = ?
+           amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, loan_id = ?, borrower_name = ?, vendor_allocations = ?, status = ?, voucher_no = ?, remarks = ?
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.workOrderId ?? ''),
@@ -3380,6 +3410,7 @@ export function createApiRouter(): Router {
           bankAccountName,
           loanId,
           borrowerName,
+          JSON.stringify(vendorAllocations),
           b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),

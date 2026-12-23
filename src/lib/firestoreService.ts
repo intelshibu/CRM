@@ -97,6 +97,7 @@ import {
   deriveVendorPurchaseBreakdown,
   isValidDateStr,
   isValidOptionalDateStr,
+  sanitizeProjectExpenseVendorAllocations,
   toNonNegNumber,
 } from './validation';
 import {
@@ -527,6 +528,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         paymentMode: String(d.paymentMode ?? 'Credit'),
         bankAccountId: String(d.bankAccountId ?? ''),
         bankAccountName: String(d.bankAccountName ?? ''),
+        projectExpenseId: String(d.projectExpenseId ?? ''),
         description: String(d.description ?? ''),
       };
     });
@@ -546,6 +548,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       bankAccountName: String(d.bankAccountName ?? ''),
       loanId: String(d.loanId ?? ''),
       borrowerName: String(d.borrowerName ?? ''),
+      vendorAllocations: sanitizeProjectExpenseVendorAllocations(d.vendorAllocations),
       status: (d.status === 'Unpaid' ? 'Unpaid' : 'Paid') as ProjectExpenseStatus,
       voucherNo: String(d.voucherNo ?? ''),
       remarks: String(d.remarks ?? ''),
@@ -1757,6 +1760,10 @@ export async function createVendorTransaction(
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
     : '';
+  const projectExpenseId = clampString(
+    String(input.projectExpenseId ?? ''),
+    BLUEPRINT_LIMITS.VendorTransaction.projectExpenseId.maxLength,
+  );
   try {
     await setDoc(doc(db, 'vendorTransactions', id), {
       ownerId: uid,
@@ -1772,6 +1779,7 @@ export async function createVendorTransaction(
       paymentMode: clampString(input.paymentMode, BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
       bankAccountId,
       bankAccountName,
+      ...(projectExpenseId ? { projectExpenseId } : {}),
       description: clampString(input.description, BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1798,7 +1806,7 @@ export async function updateVendorTransaction(
     | 'bankAccountId'
     | 'bankAccountName'
     | 'description'
-  >,
+  > & { projectExpenseId?: string },
 ): Promise<void> {
   assertAdminAccess();
   if (IS_MARIADB_MODE) {
@@ -1818,6 +1826,13 @@ export async function updateVendorTransaction(
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
     : '';
+  const hasProjectExpenseId = Object.prototype.hasOwnProperty.call(input, 'projectExpenseId');
+  const projectExpenseId = hasProjectExpenseId
+    ? clampString(
+        String(input.projectExpenseId ?? ''),
+        BLUEPRINT_LIMITS.VendorTransaction.projectExpenseId.maxLength,
+      )
+    : undefined;
   try {
     await updateDoc(doc(db, 'vendorTransactions', id), {
       workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.VendorTransaction.workOrderNo.maxLength),
@@ -1830,6 +1845,7 @@ export async function updateVendorTransaction(
       paymentMode: clampString(input.paymentMode, BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength),
       bankAccountId,
       bankAccountName,
+      ...(hasProjectExpenseId ? { projectExpenseId } : {}),
       description: clampString(input.description, BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
       updatedAt: serverTimestamp(),
     });
@@ -1885,6 +1901,7 @@ export async function createProjectExpense(
   const borrowerName = loanId
     ? clampString(String(input.borrowerName ?? ''), BLUEPRINT_LIMITS.ProjectExpense.borrowerName.maxLength)
     : '';
+  const vendorAllocations = sanitizeProjectExpenseVendorAllocations(input.vendorAllocations);
   try {
     await setDoc(doc(db, 'projectExpenses', id), {
       ownerId: uid,
@@ -1900,6 +1917,7 @@ export async function createProjectExpense(
       bankAccountName,
       loanId,
       borrowerName,
+      vendorAllocations,
       status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
@@ -1941,6 +1959,7 @@ export async function updateProjectExpense(
   const borrowerName = loanId
     ? clampString(String(input.borrowerName ?? ''), BLUEPRINT_LIMITS.ProjectExpense.borrowerName.maxLength)
     : '';
+  const vendorAllocations = sanitizeProjectExpenseVendorAllocations(input.vendorAllocations);
   try {
     await updateDoc(doc(db, 'projectExpenses', id), {
       workOrderId: input.workOrderId,
@@ -1955,6 +1974,7 @@ export async function updateProjectExpense(
       bankAccountName,
       loanId,
       borrowerName,
+      vendorAllocations,
       status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),

@@ -14,6 +14,7 @@ import { exportVendorLedgerExcel } from '../lib/excelExport';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportVendorLedgerPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS, computeVendorPurchaseGst, round2 } from '../lib/validation';
+import { computeVendorSettlement } from '../lib/vendorSettlement';
 import type {
   BankAccount,
   CurrencyCode,
@@ -86,6 +87,11 @@ export function VendorLedgerView({
   const activeBankAccounts = useMemo(
     () => bankAccounts.filter((b) => b.status === 'Active'),
     [bankAccounts],
+  );
+
+  const vendorSettlement = useMemo(
+    () => computeVendorSettlement(vendors, vendorTransactions),
+    [vendors, vendorTransactions],
   );
 
   const filteredSummaries = useMemo(() => {
@@ -335,8 +341,9 @@ export function VendorLedgerView({
       }
     }
 
+    const isLinkedToProjectExpense = Boolean(editingTx?.projectExpenseId);
     const selectedBank =
-      !isPurchase && txForm.bankAccountId
+      !isPurchase && !isLinkedToProjectExpense && txForm.bankAccountId
         ? bankAccounts.find((b) => b.id === txForm.bankAccountId)
         : undefined;
     const bankAccountId = selectedBank ? selectedBank.id : '';
@@ -370,6 +377,9 @@ export function VendorLedgerView({
           paymentMode: txForm.paymentMode,
           bankAccountId,
           bankAccountName,
+          ...(editingTx.projectExpenseId
+            ? { projectExpenseId: editingTx.projectExpenseId }
+            : {}),
           description: resolvedDescription,
         });
       } else if (vendor) {
@@ -632,7 +642,24 @@ export function VendorLedgerView({
                         s.remainingBalance > 0 ? 'text-red-700' : 'text-emerald-700'
                       }`}
                     >
-                      {formatCurrency(s.remainingBalance, currency)}
+                      <div>{formatCurrency(s.remainingBalance, currency)}</div>
+                      {(() => {
+                        const vStat = vendorSettlement.byVendorId.get(s.vendor.id)?.status;
+                        if (!vStat || vStat === 'No Dues') return null;
+                        return (
+                          <span
+                            className={`inline-block mt-0.5 text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded border ${
+                              vStat === 'Paid'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : vStat === 'Part Paid'
+                                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                  : 'bg-amber-50 text-amber-700 border-amber-200'
+                            }`}
+                          >
+                            {vStat}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
@@ -779,13 +806,42 @@ export function VendorLedgerView({
                   <tr key={tx.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-2.5 px-3 whitespace-nowrap align-top">
                       <div className="font-mono text-slate-700 tabular-nums">{tx.txDate}</div>
-                      <div
-                        className={`font-semibold mt-0.5 ${
-                          tx.txType === 'Purchase' ? 'text-amber-700' : 'text-emerald-700'
-                        }`}
-                      >
-                        {tx.txType}
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <span
+                          className={`font-semibold ${
+                            tx.txType === 'Purchase' ? 'text-amber-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {tx.txType}
+                        </span>
+                        {tx.txType === 'Purchase' && (() => {
+                          const pInfo = vendorSettlement.byPurchaseTxId.get(tx.id);
+                          if (!pInfo) return null;
+                          return (
+                            <span
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                                pInfo.status === 'Paid'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : pInfo.status === 'Part Paid'
+                                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                              }`}
+                            >
+                              {pInfo.status}
+                            </span>
+                          );
+                        })()}
                       </div>
+                      {tx.txType === 'Purchase' && (() => {
+                        const pInfo = vendorSettlement.byPurchaseTxId.get(tx.id);
+                        if (!pInfo || pInfo.status !== 'Part Paid') return null;
+                        return (
+                          <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                            Paid {formatCurrency(pInfo.paidAmount, currency)} · Due{' '}
+                            {formatCurrency(pInfo.dueAmount, currency)}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-2.5 px-3 align-top min-w-[160px]">
                       <div className="font-medium text-slate-900 text-sm leading-snug">
@@ -798,12 +854,17 @@ export function VendorLedgerView({
                         ) : null}
                       </div>
                     </td>
-                    <td className="py-2.5 px-3 align-top max-w-[200px]">
+                    <td className="py-2.5 px-3 align-top max-w-[220px]">
                       <div className="text-slate-700 line-clamp-2">{tx.description || '—'}</div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         {tx.paymentMode}
                         {tx.bankAccountName ? (
                           <span className="text-blue-700"> · {tx.bankAccountName}</span>
+                        ) : tx.projectExpenseId ? (
+                          <span className="text-emerald-700 font-medium">
+                            {' '}
+                            · Via Project Expense (No duplicate bank debit)
+                          </span>
                         ) : null}
                       </div>
                     </td>
@@ -1290,18 +1351,24 @@ export function VendorLedgerView({
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Bank Account
                 </label>
-                <select
-                  value={txForm.bankAccountId}
-                  onChange={(e) => setTxForm({ ...txForm, bankAccountId: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
-                >
-                  <option value="">None (No Bank Deduction)</option>
-                  {activeBankAccounts.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
-                    </option>
-                  ))}
-                </select>
+                {editingTx?.projectExpenseId ? (
+                  <div className="px-3 py-2 text-xs border border-emerald-200 rounded-md bg-emerald-50 text-emerald-800">
+                    Managed via Project Expense (Bank Account already debited once in Project Expenses).
+                  </div>
+                ) : (
+                  <select
+                    value={txForm.bankAccountId}
+                    onChange={(e) => setTxForm({ ...txForm, bankAccountId: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="">None (No Bank Deduction)</option>
+                    {activeBankAccounts.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             )}
           </div>

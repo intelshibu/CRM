@@ -339,7 +339,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'vendorId', 'vendorName', 'workOrderNo', 'txType',
           'txDate', 'amount', 'baseAmount', 'gstAmount', 'referenceNo',
-          'paymentMode', 'bankAccountId', 'bankAccountName', 'description', 'createdAt', 'updatedAt'
+          'paymentMode', 'bankAccountId', 'bankAccountName', 'projectExpenseId', 'description', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -355,6 +355,7 @@ service cloud.firestore {
         && data.paymentMode is string && data.paymentMode.size() >= 1 && data.paymentMode.size() <= 32
         && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
         && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
+        && (!('projectExpenseId' in data) || isValidOptionalId(data.projectExpenseId))
         && data.description is string && data.description.size() <= 300;
     }
 
@@ -391,6 +392,15 @@ service cloud.firestore {
         && data.remarks is string && data.remarks.size() <= 300;
     }
 
+    function isValidProjectExpenseVendorAllocation(entry) {
+      return entry is map
+        && entry.keys().hasAll(['vendorId', 'vendorName', 'amount'])
+        && entry.keys().hasOnly(['vendorId', 'vendorName', 'amount'])
+        && isValidId(entry.vendorId)
+        && entry.vendorName is string && entry.vendorName.size() >= 1 && entry.vendorName.size() <= 120
+        && isPosNumber(entry.amount);
+    }
+
     function isValidProjectExpense(data) {
       return data.keys().hasAll([
           'ownerId', 'workOrderId', 'workOrderNo', 'expenseDate', 'category',
@@ -400,7 +410,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'workOrderId', 'workOrderNo', 'expenseDate', 'category',
           'title', 'paidTo', 'amount', 'paymentMode', 'bankAccountId', 'bankAccountName',
-          'loanId', 'borrowerName', 'status', 'voucherNo', 'remarks', 'createdAt', 'updatedAt'
+          'loanId', 'borrowerName', 'vendorAllocations', 'status', 'voucherNo', 'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -416,6 +426,11 @@ service cloud.firestore {
         && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
         && (!('loanId' in data) || isValidOptionalId(data.loanId))
         && (!('borrowerName' in data) || (data.borrowerName is string && data.borrowerName.size() <= 120))
+        && (!('vendorAllocations' in data) || (
+          data.vendorAllocations is list
+          && data.vendorAllocations.size() <= 25
+          && (data.vendorAllocations.size() == 0 || isValidProjectExpenseVendorAllocation(data.vendorAllocations[0]))
+        ))
         && data.status in ['Paid', 'Unpaid']
         && data.voucherNo is string && data.voucherNo.size() <= 64
         && data.remarks is string && data.remarks.size() <= 300;
@@ -952,7 +967,7 @@ service cloud.firestore {
         && incoming().vendorId == existing().vendorId
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'workOrderNo', 'txType', 'txDate', 'amount', 'baseAmount', 'gstAmount',
-          'referenceNo', 'paymentMode', 'bankAccountId', 'bankAccountName', 'description', 'updatedAt'
+          'referenceNo', 'paymentMode', 'bankAccountId', 'bankAccountName', 'projectExpenseId', 'description', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(txId) && canWriteWorkspace(existing().ownerId);
     }
@@ -1005,7 +1020,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'workOrderId', 'workOrderNo', 'expenseDate', 'category', 'title',
           'paidTo', 'amount', 'paymentMode', 'bankAccountId', 'bankAccountName',
-          'loanId', 'borrowerName', 'status', 'voucherNo', 'remarks', 'updatedAt'
+          'loanId', 'borrowerName', 'vendorAllocations', 'status', 'voucherNo', 'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(expenseId) && canWriteWorkspace(existing().ownerId);
     }

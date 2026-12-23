@@ -477,7 +477,7 @@ export async function updateVendorTransactionMaria(
     | 'bankAccountId'
     | 'bankAccountName'
     | 'description'
-  >,
+  > & { projectExpenseId?: string },
 ): Promise<void> {
   await apiRequest(`/api/vendor-transactions/${encodeURIComponent(id)}`, {
     method: 'PATCH',

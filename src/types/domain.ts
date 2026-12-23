@@ -172,6 +172,7 @@ export interface VendorTransaction {
   paymentMode: string;
   bankAccountId?: string;
   bankAccountName?: string;
+  projectExpenseId?: string;
   description: string;
 }
 
@@ -200,6 +201,12 @@ export interface GstPayment {
   remarks: string;
 }
 
+export interface ProjectExpenseVendorAllocation {
+  vendorId: string;
+  vendorName: string;
+  amount: number;
+}
+
 export interface ProjectExpense {
   id: string;
   ownerId: string;
@@ -215,6 +222,7 @@ export interface ProjectExpense {
   bankAccountName?: string;
   loanId?: string;
   borrowerName?: string;
+  vendorAllocations?: ProjectExpenseVendorAllocation[];
   status: ProjectExpenseStatus;
   voucherNo: string;
   remarks: string;

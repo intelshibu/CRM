@@ -9,6 +9,7 @@ import {
   computeProjectBillLineItem,
   computeProjectBillTotals,
   deriveVendorPurchaseBreakdown,
+  sanitizeProjectExpenseVendorAllocations,
   toNonNegNumber,
 } from '../src/lib/validation.ts';
 import { numberToIndianRupeesWords } from '../src/lib/format.ts';
@@ -211,10 +212,12 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
     ['labour_payments', 'bank_account_name', "ALTER TABLE labour_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
     ['vendor_transactions', 'bank_account_id', "ALTER TABLE vendor_transactions ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
     ['vendor_transactions', 'bank_account_name', "ALTER TABLE vendor_transactions ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+    ['vendor_transactions', 'project_expense_id', "ALTER TABLE vendor_transactions ADD COLUMN project_expense_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
     ['project_expenses', 'bank_account_id', "ALTER TABLE project_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
     ['project_expenses', 'bank_account_name', "ALTER TABLE project_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
     ['project_expenses', 'loan_id', "ALTER TABLE project_expenses ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
     ['project_expenses', 'borrower_name', "ALTER TABLE project_expenses ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
+    ['project_expenses', 'vendor_allocations', 'ALTER TABLE project_expenses ADD COLUMN vendor_allocations LONGTEXT NULL AFTER borrower_name'],
     ['petty_cash_entries', 'loan_id', "ALTER TABLE petty_cash_entries ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
     ['petty_cash_entries', 'borrower_name', "ALTER TABLE petty_cash_entries ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
     ['gst_payments', 'bank_account_id', "ALTER TABLE gst_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
@@ -496,6 +499,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           paymentMode: String(d.payment_mode ?? 'Credit'),
           bankAccountId: String(d.bank_account_id ?? ''),
           bankAccountName: String(d.bank_account_name ?? ''),
+          projectExpenseId: String(d.project_expense_id ?? ''),
           description: String(d.description ?? ''),
         };
       });
@@ -515,6 +519,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         bankAccountName: String(d.bank_account_name ?? ''),
         loanId: String(d.loan_id ?? ''),
         borrowerName: String(d.borrower_name ?? ''),
+        vendorAllocations: sanitizeProjectExpenseVendorAllocations(d.vendor_allocations),
         status: d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
         voucherNo: String(d.voucher_no ?? ''),
         remarks: String(d.remarks ?? ''),
@@ -1261,9 +1266,13 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           });
           const vtxBankId = txType === 'Payment' ? clampString(String(d.bankAccountId ?? ''), 128) : '';
           const vtxBankName = vtxBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
+          const vtxProjectExpenseId = clampString(
+            String(d.projectExpenseId ?? ''),
+            BLUEPRINT_LIMITS.VendorTransaction.projectExpenseId.maxLength,
+          );
           await conn.query(
-            `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, description)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, project_expense_id, description)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                vendor_id = VALUES(vendor_id),
                vendor_name = VALUES(vendor_name),
@@ -1277,6 +1286,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                payment_mode = VALUES(payment_mode),
                bank_account_id = VALUES(bank_account_id),
                bank_account_name = VALUES(bank_account_name),
+               project_expense_id = VALUES(project_expense_id),
                description = VALUES(description)`,
             [
               sanitizeId(d.id, 'vtx', i),
@@ -1293,6 +1303,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.paymentMode ?? 'Credit'), 32),
               vtxBankId,
               vtxBankName,
+              vtxProjectExpenseId,
               clampString(String(d.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
             ],
           );
@@ -1306,9 +1317,10 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           const expBorrowerName = expLoanId
             ? clampString(String(d.borrowerName ?? ''), BLUEPRINT_LIMITS.ProjectExpense.borrowerName.maxLength)
             : '';
+          const expVendorAllocations = sanitizeProjectExpenseVendorAllocations(d.vendorAllocations);
           await conn.query(
-            `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, status, voucher_no, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, vendor_allocations, status, voucher_no, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                work_order_id = VALUES(work_order_id),
                work_order_no = VALUES(work_order_no),
@@ -1322,6 +1334,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                bank_account_name = VALUES(bank_account_name),
                loan_id = VALUES(loan_id),
                borrower_name = VALUES(borrower_name),
+               vendor_allocations = VALUES(vendor_allocations),
                status = VALUES(status),
                voucher_no = VALUES(voucher_no),
                remarks = VALUES(remarks)`,
@@ -1340,6 +1353,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               expBankName,
               expLoanId,
               expBorrowerName,
+              JSON.stringify(expVendorAllocations),
               d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
               clampString(String(d.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
