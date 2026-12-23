@@ -587,7 +587,7 @@ export function GstView({
               {formatCurrency(paidTotals.gstBalanceDue, currency)}
             </div>
             <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-1">
-              Paid {formatCurrency(paidTotals.gstPaid, currency)} ({paidTotals.paymentCount} Payment{paidTotals.paymentCount === 1 ? '' : 's'})
+              Net Payable {formatCurrency(paidTotals.netGst, currency)} − Paid {formatCurrency(paidTotals.gstPaid, currency)}
             </div>
           </div>
         </div>
