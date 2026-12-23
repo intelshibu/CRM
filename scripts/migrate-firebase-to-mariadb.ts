@@ -23,7 +23,7 @@ import {
   query,
   where,
 } from 'firebase/firestore';
-import type { RowDataPacket } from 'mysql2/promise';
+import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { hashPassword } from '../server/auth.ts';
 import { getMariaPool } from '../server/db.ts';
 import { calculateSecurityAmount, deriveVendorPurchaseBreakdown } from '../src/lib/validation.ts';
@@ -103,23 +103,55 @@ function promptSecret(question: string): Promise<string> {
 }
 
 function coerceMode(val: unknown): PaymentMode {
-  if (val === 'Bank Transfer' || val === 'UPI' || val === 'Cash' || val === 'Cheque') {
+  if (val === 'Bank Transfer' || val === 'IMPS' || val === 'UPI' || val === 'Cash' || val === 'Cheque') {
     return val;
   }
   return 'Bank Transfer';
 }
 
 function coerceProjectExpenseMode(val: unknown): ProjectExpensePaymentMode {
-  if (val === 'Bank Transfer' || val === 'UPI' || val === 'Cash' || val === 'Cheque' || val === 'None') {
+  if (val === 'Bank Transfer' || val === 'IMPS' || val === 'UPI' || val === 'Cash' || val === 'Cheque' || val === 'None') {
     return val;
   }
   return 'Bank Transfer';
+}
+
+async function pruneStaleRows(
+  conn: PoolConnection,
+  tableName: string,
+  idColumn: string,
+  ownerId: string,
+  activeIds: string[],
+): Promise<number> {
+  const [existingRows] = await conn.query<RowDataPacket[]>(
+    `SELECT ${idColumn} AS row_id FROM ${tableName} WHERE owner_id = ?`,
+    [ownerId],
+  );
+  if (existingRows.length === 0) return 0;
+
+  const activeSet = new Set(activeIds);
+  const staleIds = existingRows
+    .map((r) => String(r.row_id))
+    .filter((id) => !activeSet.has(id));
+  if (staleIds.length === 0) return 0;
+
+  const CHUNK = 500;
+  for (let i = 0; i < staleIds.length; i += CHUNK) {
+    const slice = staleIds.slice(i, i + CHUNK);
+    const placeholders = slice.map(() => '?').join(', ');
+    await conn.query(
+      `DELETE FROM ${tableName} WHERE owner_id = ? AND ${idColumn} IN (${placeholders})`,
+      [ownerId, ...slice],
+    );
+  }
+  return staleIds.length;
 }
 
 async function main() {
   const args = new Set(process.argv.slice(2));
   const forceFullFiles = args.has('--full');
   const skipFiles = args.has('--skip-files');
+  const keepDeleted = args.has('--keep-deleted');
 
   console.log('=== Shiv Enterprise ERP: Firebase Cloud -> MariaDB Migration (Read-Only) ===\n');
   if (forceFullFiles) {
@@ -128,6 +160,11 @@ async function main() {
     console.log('Mode: DATA ONLY (--skip-files: skipping binary document file downloads).');
   } else {
     console.log('Mode: QUOTA-SAFE sync (skipping already-synced binary document files).');
+  }
+  if (keepDeleted) {
+    console.log('Deletion Sync: OFF (--keep-deleted: retaining extra rows in MariaDB).');
+  } else {
+    console.log('Deletion Sync: ON (removing MariaDB rows that were deleted in Firebase).');
   }
 
   const configPath = path.resolve(__dirname, '../firebase-applet-config.json');
@@ -189,6 +226,7 @@ async function main() {
     vendors,
     vendorTransactions,
     projectExpenses,
+    pettyCashEntries,
     gstPayments,
     loans,
     loanExpenses,
@@ -206,6 +244,7 @@ async function main() {
     readCollection('vendors'),
     readCollection('vendorTransactions'),
     readCollection('projectExpenses'),
+    readCollection('pettyCashEntries'),
     readCollection('gstPayments'),
     readCollection('loans'),
     readCollection('loanExpenses'),
@@ -309,6 +348,28 @@ async function main() {
     }
 
     await conn.query(`
+      CREATE TABLE IF NOT EXISTS petty_cash_entries (
+        id VARCHAR(128) NOT NULL PRIMARY KEY,
+        owner_id VARCHAR(128) NOT NULL,
+        entry_date VARCHAR(10) NOT NULL DEFAULT '',
+        entry_type VARCHAR(16) NOT NULL DEFAULT 'Cash Out',
+        category VARCHAR(64) NOT NULL,
+        title VARCHAR(160) NOT NULL,
+        party_name VARCHAR(120) NOT NULL DEFAULT '',
+        amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        voucher_no VARCHAR(64) NOT NULL DEFAULT '',
+        bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+        bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+        loan_id VARCHAR(128) NOT NULL DEFAULT '',
+        borrower_name VARCHAR(120) NOT NULL DEFAULT '',
+        remarks VARCHAR(300) NOT NULL DEFAULT '',
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_petty_cash_owner (owner_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await conn.query(`
       CREATE TABLE IF NOT EXISTS loan_expenses (
         id VARCHAR(128) NOT NULL PRIMARY KEY,
         owner_id VARCHAR(128) NOT NULL,
@@ -319,6 +380,9 @@ async function main() {
         client_name VARCHAR(120) NOT NULL,
         expense_date VARCHAR(10) NOT NULL DEFAULT '',
         expense_type VARCHAR(48) NOT NULL DEFAULT 'Misc Exp',
+        title VARCHAR(160) NOT NULL DEFAULT '',
+        paid_to VARCHAR(120) NOT NULL DEFAULT '',
+        project_expense_id VARCHAR(128) NOT NULL DEFAULT '',
         amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
         payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
         remarks VARCHAR(300) NOT NULL DEFAULT '',
@@ -426,10 +490,19 @@ async function main() {
       ['vendor_transactions', 'bank_account_name', "ALTER TABLE vendor_transactions ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
       ['project_expenses', 'bank_account_id', "ALTER TABLE project_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
       ['project_expenses', 'bank_account_name', "ALTER TABLE project_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+      ['project_expenses', 'loan_id', "ALTER TABLE project_expenses ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
+      ['project_expenses', 'borrower_name', "ALTER TABLE project_expenses ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
+      ['petty_cash_entries', 'loan_id', "ALTER TABLE petty_cash_entries ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
+      ['petty_cash_entries', 'borrower_name', "ALTER TABLE petty_cash_entries ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
       ['gst_payments', 'bank_account_id', "ALTER TABLE gst_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
       ['gst_payments', 'bank_account_name', "ALTER TABLE gst_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+      ['loans', 'bank_account_id', "ALTER TABLE loans ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+      ['loans', 'bank_account_name', "ALTER TABLE loans ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
       ['loan_expenses', 'bank_account_id', "ALTER TABLE loan_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
       ['loan_expenses', 'bank_account_name', "ALTER TABLE loan_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+      ['loan_expenses', 'title', "ALTER TABLE loan_expenses ADD COLUMN title VARCHAR(160) NOT NULL DEFAULT '' AFTER expense_type"],
+      ['loan_expenses', 'paid_to', "ALTER TABLE loan_expenses ADD COLUMN paid_to VARCHAR(120) NOT NULL DEFAULT '' AFTER title"],
+      ['loan_expenses', 'project_expense_id', "ALTER TABLE loan_expenses ADD COLUMN project_expense_id VARCHAR(128) NOT NULL DEFAULT '' AFTER paid_to"],
       ['invoices', 'gst_hold_status', "ALTER TABLE invoices ADD COLUMN gst_hold_status VARCHAR(16) NOT NULL DEFAULT 'None' AFTER status"],
       ['invoices', 'gst_hold_amount', 'ALTER TABLE invoices ADD COLUMN gst_hold_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER gst_hold_status'],
       ['invoices', 'gst_released_date', "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount"],
@@ -772,14 +845,20 @@ async function main() {
     }
 
     for (const { id, data: d } of projectExpenses) {
+      const peMode = coerceProjectExpenseMode(d.paymentMode);
+      const peBankId = peMode === 'None' ? '' : String(d.bankAccountId ?? '');
+      const peBankName = peBankId ? String(d.bankAccountName ?? '') : '';
+      const peLoanId = String(d.loanId ?? '');
+      const peBorrowerName = peLoanId ? String(d.borrowerName ?? '') : '';
       await conn.query(
-        `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, status, voucher_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, status, voucher_no, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            expense_date = VALUES(expense_date), category = VALUES(category), title = VALUES(title),
            paid_to = VALUES(paid_to), amount = VALUES(amount), payment_mode = VALUES(payment_mode),
            bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
+           loan_id = VALUES(loan_id), borrower_name = VALUES(borrower_name),
            status = VALUES(status), voucher_no = VALUES(voucher_no), remarks = VALUES(remarks)`,
         [
           id,
@@ -791,11 +870,47 @@ async function main() {
           String(d.title ?? ''),
           String(d.paidTo ?? ''),
           Number(d.amount ?? 0),
-          coerceProjectExpenseMode(d.paymentMode),
-          String(d.bankAccountId ?? ''),
-          String(d.bankAccountName ?? ''),
+          peMode,
+          peBankId,
+          peBankName,
+          peLoanId,
+          peBorrowerName,
           d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
           String(d.voucherNo ?? ''),
+          String(d.remarks ?? ''),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of pettyCashEntries) {
+      const entryType = d.entryType === 'Cash In' ? 'Cash In' : 'Cash Out';
+      const pcBankId = entryType === 'Cash In' ? String(d.bankAccountId ?? '') : '';
+      const pcBankName = pcBankId ? String(d.bankAccountName ?? '') : '';
+      const pcLoanId = entryType === 'Cash In' ? String(d.loanId ?? '') : '';
+      const pcBorrowerName = pcLoanId ? String(d.borrowerName ?? '') : '';
+      await conn.query(
+        `INSERT INTO petty_cash_entries (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, loan_id, borrower_name, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           entry_date = VALUES(entry_date), entry_type = VALUES(entry_type), category = VALUES(category),
+           title = VALUES(title), party_name = VALUES(party_name), amount = VALUES(amount),
+           voucher_no = VALUES(voucher_no), bank_account_id = VALUES(bank_account_id),
+           bank_account_name = VALUES(bank_account_name), loan_id = VALUES(loan_id),
+           borrower_name = VALUES(borrower_name), remarks = VALUES(remarks)`,
+        [
+          id,
+          uid,
+          String(d.entryDate ?? ''),
+          entryType,
+          String(d.category ?? ''),
+          String(d.title ?? ''),
+          String(d.partyName ?? ''),
+          Number(d.amount ?? 0),
+          String(d.voucherNo ?? ''),
+          pcBankId,
+          pcBankName,
+          pcLoanId,
+          pcBorrowerName,
           String(d.remarks ?? ''),
         ],
       );
@@ -855,14 +970,17 @@ async function main() {
       const paymentMode =
         repayments.length > 0 ? repayments[repayments.length - 1].paymentMode : legacyMode;
 
+      const loanBankId = String(d.bankAccountId ?? '');
+      const loanBankName = loanBankId ? String(d.bankAccountName ?? '') : '';
       await conn.query(
-        `INSERT INTO loans (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, repayments, payment_details, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO loans (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, bank_account_id, bank_account_name, repayments, payment_details, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            borrower_name = VALUES(borrower_name), loan_amount = VALUES(loan_amount),
            loan_date = VALUES(loan_date), custom_field_label = VALUES(custom_field_label),
            custom_field_value = VALUES(custom_field_value), paid_amount = VALUES(paid_amount),
            paid_date = VALUES(paid_date), payment_mode = VALUES(payment_mode),
+           bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
            repayments = VALUES(repayments), payment_details = VALUES(payment_details),
            status = VALUES(status)`,
         [
@@ -876,6 +994,8 @@ async function main() {
           paidAmount,
           paidDate,
           paymentMode,
+          loanBankId,
+          loanBankName,
           JSON.stringify(repayments),
           String(d.paymentDetails ?? ''),
           String(d.status ?? 'Pending'),
@@ -885,15 +1005,17 @@ async function main() {
 
     for (const { id, data: d } of loanExpenses) {
       await conn.query(
-        `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, bank_account_id, bank_account_name, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, title, paid_to, project_expense_id, amount, payment_mode, bank_account_id, bank_account_name, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            loan_id = VALUES(loan_id), borrower_name = VALUES(borrower_name),
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            client_name = VALUES(client_name), expense_date = VALUES(expense_date),
-           expense_type = VALUES(expense_type), amount = VALUES(amount),
-           payment_mode = VALUES(payment_mode), bank_account_id = VALUES(bank_account_id),
-           bank_account_name = VALUES(bank_account_name), remarks = VALUES(remarks)`,
+           expense_type = VALUES(expense_type), title = VALUES(title),
+           paid_to = VALUES(paid_to), project_expense_id = VALUES(project_expense_id),
+           amount = VALUES(amount), payment_mode = VALUES(payment_mode),
+           bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
+           remarks = VALUES(remarks)`,
         [
           id,
           uid,
@@ -904,6 +1026,9 @@ async function main() {
           String(d.clientName ?? ''),
           String(d.expenseDate ?? ''),
           String(d.expenseType ?? 'Misc Exp'),
+          String(d.title ?? ''),
+          String(d.paidTo ?? ''),
+          String(d.projectExpenseId ?? ''),
           Number(d.amount ?? 0),
           String(d.paymentMode ?? 'Bank Transfer'),
           String(d.bankAccountId ?? ''),
@@ -1138,35 +1263,70 @@ async function main() {
       );
     }
 
+    let totalPruned = 0;
+    if (!keepDeleted) {
+      if (!wsSnap.exists()) {
+        await conn.query('DELETE FROM workspaces WHERE owner_id = ?', [uid]);
+      }
+      totalPruned += await pruneStaleRows(conn, 'work_orders', 'id', uid, workOrders.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'purchase_orders', 'id', uid, purchaseOrders.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'earnest_money', 'id', uid, earnestMoney.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'security_deposits', 'id', uid, securityDeposits.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'inventory_items', 'id', uid, inventoryItems.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'labour_payments', 'id', uid, labourPayments.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'vendors', 'id', uid, vendors.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'vendor_transactions', 'id', uid, vendorTransactions.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'project_expenses', 'id', uid, projectExpenses.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'petty_cash_entries', 'id', uid, pettyCashEntries.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'gst_payments', 'id', uid, gstPayments.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'loans', 'id', uid, loans.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'loan_expenses', 'id', uid, loanExpenses.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'bank_accounts', 'id', uid, bankAccounts.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'firm_documents', 'id', uid, firmDocuments.map((r) => r.id));
+      totalPruned += await pruneStaleRows(
+        conn,
+        'firm_document_files',
+        'doc_id',
+        uid,
+        firmDocuments.map((r) => r.id),
+      );
+      totalPruned += await pruneStaleRows(conn, 'invoices', 'id', uid, invoices.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'project_bills', 'id', uid, projectBills.map((r) => r.id));
+    }
+
     await conn.commit();
+
+    console.log('\nMigration completed cleanly! Firebase data was NOT modified or deleted.');
+    console.log('Summary of records synced into MariaDB:');
+    console.log(`  - Workspace Profile : ${wsSnap.exists() ? 1 : 0}`);
+    console.log(`  - Work Orders       : ${workOrders.length}`);
+    console.log(`  - Purchase Orders   : ${purchaseOrders.length}`);
+    console.log(`  - Earnest Money     : ${earnestMoney.length}`);
+    console.log(`  - Security Deposits : ${securityDeposits.length}`);
+    console.log(`  - Inventory Items   : ${inventoryItems.length}`);
+    console.log(`  - Labour Payments   : ${labourPayments.length}`);
+    console.log(`  - Vendors           : ${vendors.length}`);
+    console.log(`  - Vendor Ledger Tx  : ${vendorTransactions.length}`);
+    console.log(`  - Project Expenses  : ${projectExpenses.length}`);
+    console.log(`  - Petty Cash        : ${pettyCashEntries.length}`);
+    console.log(`  - GST Payments      : ${gstPayments.length}`);
+    console.log(`  - Loans             : ${loans.length}`);
+    console.log(`  - Loan Expenses     : ${loanExpenses.length}`);
+    console.log(`  - Bank Accounts     : ${bankAccounts.length}`);
+    console.log(
+      `  - Firm Documents    : ${firmDocuments.length} (${docFiles.size} downloaded, ${skippedFileCount} skipped/unchanged)`,
+    );
+    console.log(`  - Tax Invoices      : ${invoices.length}`);
+    console.log(`  - Project Bills     : ${projectBills.length}`);
+    if (!keepDeleted) {
+      console.log(`  - Deleted Rows Removed from MariaDB : ${totalPruned}`);
+    }
   } catch (err) {
     await conn.rollback();
     throw err;
   } finally {
     conn.release();
   }
-
-  console.log('\nMigration completed cleanly! Firebase data was NOT modified or deleted.');
-  console.log('Summary of records synced into MariaDB:');
-  console.log(`  - Workspace Profile : ${wsSnap.exists() ? 1 : 0}`);
-  console.log(`  - Work Orders       : ${workOrders.length}`);
-  console.log(`  - Purchase Orders   : ${purchaseOrders.length}`);
-  console.log(`  - Earnest Money     : ${earnestMoney.length}`);
-  console.log(`  - Security Deposits : ${securityDeposits.length}`);
-  console.log(`  - Inventory Items   : ${inventoryItems.length}`);
-  console.log(`  - Labour Payments   : ${labourPayments.length}`);
-  console.log(`  - Vendors           : ${vendors.length}`);
-  console.log(`  - Vendor Ledger Tx  : ${vendorTransactions.length}`);
-  console.log(`  - Project Expenses  : ${projectExpenses.length}`);
-  console.log(`  - GST Payments      : ${gstPayments.length}`);
-  console.log(`  - Loans             : ${loans.length}`);
-  console.log(`  - Loan Expenses     : ${loanExpenses.length}`);
-  console.log(`  - Bank Accounts     : ${bankAccounts.length}`);
-  console.log(
-    `  - Firm Documents    : ${firmDocuments.length} (${docFiles.size} downloaded, ${skippedFileCount} skipped/unchanged)`,
-  );
-  console.log(`  - Tax Invoices      : ${invoices.length}`);
-  console.log(`  - Project Bills     : ${projectBills.length}`);
 
   await pool.end();
   process.exit(0);

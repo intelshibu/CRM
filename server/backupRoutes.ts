@@ -185,6 +185,27 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
       INDEX idx_bank_accounts_owner (owner_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS petty_cash_entries (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      entry_date VARCHAR(10) NOT NULL DEFAULT '',
+      entry_type VARCHAR(16) NOT NULL DEFAULT 'Cash Out',
+      category VARCHAR(64) NOT NULL,
+      title VARCHAR(160) NOT NULL,
+      party_name VARCHAR(120) NOT NULL DEFAULT '',
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      voucher_no VARCHAR(64) NOT NULL DEFAULT '',
+      bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+      bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+      loan_id VARCHAR(128) NOT NULL DEFAULT '',
+      borrower_name VARCHAR(120) NOT NULL DEFAULT '',
+      remarks VARCHAR(300) NOT NULL DEFAULT '',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_petty_cash_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
   const extraCols: [string, string, string][] = [
     ['labour_payments', 'bank_account_id', "ALTER TABLE labour_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
     ['labour_payments', 'bank_account_name', "ALTER TABLE labour_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
@@ -194,8 +215,12 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
     ['project_expenses', 'bank_account_name', "ALTER TABLE project_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
     ['project_expenses', 'loan_id', "ALTER TABLE project_expenses ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
     ['project_expenses', 'borrower_name', "ALTER TABLE project_expenses ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
+    ['petty_cash_entries', 'loan_id', "ALTER TABLE petty_cash_entries ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
+    ['petty_cash_entries', 'borrower_name', "ALTER TABLE petty_cash_entries ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
     ['gst_payments', 'bank_account_id', "ALTER TABLE gst_payments ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
     ['gst_payments', 'bank_account_name', "ALTER TABLE gst_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+    ['loans', 'bank_account_id', "ALTER TABLE loans ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
+    ['loans', 'bank_account_name', "ALTER TABLE loans ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
     ['loan_expenses', 'bank_account_id', "ALTER TABLE loan_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
     ['loan_expenses', 'bank_account_name', "ALTER TABLE loan_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
     ['loan_expenses', 'title', "ALTER TABLE loan_expenses ADD COLUMN title VARCHAR(160) NOT NULL DEFAULT '' AFTER expense_type"],
@@ -547,6 +572,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           paidAmount: Number(d.paid_amount ?? 0),
           paidDate: String(d.paid_date ?? ''),
           paymentMode: coerceLoanPaymentMode(d.payment_mode),
+          bankAccountId: String(d.bank_account_id ?? ''),
+          bankAccountName: String(d.bank_account_name ?? ''),
           repayments,
           paymentDetails: String(d.payment_details ?? ''),
           status: (d.status as LoanStatus) ?? 'Pending',
@@ -1423,9 +1450,13 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           const status = (BLUEPRINT_LIMITS.Loan.statuses as readonly string[]).includes(statusRaw)
             ? statusRaw
             : 'Pending';
+          const loanBankId = clampString(String(d.bankAccountId ?? ''), 128);
+          const loanBankName = loanBankId
+            ? clampString(String(d.bankAccountName ?? ''), 160)
+            : '';
           await conn.query(
-            `INSERT INTO loans (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, repayments, payment_details, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO loans (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, bank_account_id, bank_account_name, repayments, payment_details, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                borrower_name = VALUES(borrower_name),
                loan_amount = VALUES(loan_amount),
@@ -1435,6 +1466,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                paid_amount = VALUES(paid_amount),
                paid_date = VALUES(paid_date),
                payment_mode = VALUES(payment_mode),
+               bank_account_id = VALUES(bank_account_id),
+               bank_account_name = VALUES(bank_account_name),
                repayments = VALUES(repayments),
                payment_details = VALUES(payment_details),
                status = VALUES(status)`,
@@ -1449,6 +1482,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               toNum(d.paidAmount),
               clampString(String(d.paidDate ?? ''), 10),
               coerceLoanPaymentMode(d.paymentMode),
+              loanBankId,
+              loanBankName,
               JSON.stringify(repayments),
               clampString(String(d.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
               status,

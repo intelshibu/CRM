@@ -9,11 +9,10 @@ This guide shows how to automatically sync **data** (and optionally **code updat
 ## Important Behavior Before Enabling Auto-Sync
 
 - **Direction:** The sync runs **one-way (`Firebase Cloud → MariaDB`)**.
-- **Safe & Non-Destructive:** It only reads from Firebase (`getDoc`/`getDocs`) and upserts (`INSERT ... ON DUPLICATE KEY UPDATE`) into MariaDB.
+- **Exact Mirror & Read-Only on Firebase:** It only reads from Firebase (`getDoc`/`getDocs`), upserts (`INSERT ... ON DUPLICATE KEY UPDATE`) active records, and removes MariaDB rows that were deleted in Firebase so counts and balances match exactly. (Pass `--keep-deleted` if you ever want to retain extra VPS-only rows.)
 - **Conflict Rule:**
-  - Records you create in Google AI Studio are copied into MariaDB each time you run the manual sync command.
-  - Avoid editing the **exact same record** in both Google AI Studio and the VPS simultaneously, because the next sync from Firebase overwrites matching record IDs in MariaDB.
-  - Deletions made in Firebase are not automatically deleted in MariaDB.
+  - Records you create, edit, or delete in Google AI Studio are mirrored into MariaDB each time you run the manual sync command.
+  - Avoid creating/editing records directly in the VPS simultaneously while syncing from Firebase, because syncing from Firebase overwrites matching records and removes records absent from Firebase.
 
 ---
 
