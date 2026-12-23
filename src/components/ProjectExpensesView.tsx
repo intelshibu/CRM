@@ -295,17 +295,20 @@ export function ProjectExpensesView({
       ? findLinkedLoanExpense(editingEntry, loanExpenses)
       : undefined;
 
-    const otherSpent = round2(
-      loanExpenses
-        .filter((le) => le.loanId === selectedLoan.id && le.id !== existingLinkedLoanExpense?.id)
-        .reduce((s, le) => s + le.amount, 0),
-    );
-    const remaining = round2(selectedLoan.loanAmount - otherSpent);
-    if (amount > remaining + 0.001) {
-      setFormError(
-        `Expense amount cannot exceed ${selectedLoan.borrowerName}'s remaining loan balance (${formatCurrency(Math.max(0, remaining), currency)}).`,
+    const isPaid = form.status === 'Paid';
+    if (isPaid) {
+      const otherSpent = round2(
+        loanExpenses
+          .filter((le) => le.loanId === selectedLoan.id && le.id !== existingLinkedLoanExpense?.id)
+          .reduce((s, le) => s + le.amount, 0),
       );
-      return;
+      const remaining = round2(selectedLoan.loanAmount - otherSpent);
+      if (amount > remaining + 0.001) {
+        setFormError(
+          `Expense amount cannot exceed ${selectedLoan.borrowerName}'s remaining loan balance (${formatCurrency(Math.max(0, remaining), currency)}).`,
+        );
+        return;
+      }
     }
 
     const effectiveBankId = form.paymentMode === 'None' ? '' : form.bankAccountId;
@@ -375,9 +378,9 @@ export function ProjectExpensesView({
         savedProjectExpenseId = await createProjectExpense(uid, payload);
       }
 
-      // Sync to Loans & Repayments ONLY when a Borrower Name is selected.
-      if (selectedLoan) {
-        const syncedBankId = payload.status === 'Paid' ? (payload.bankAccountId || '') : '';
+      // Sync to Loans & Repayments (and deduct borrower remaining balance) ONLY when Status is Paid.
+      if (selectedLoan && payload.status === 'Paid') {
+        const syncedBankId = payload.bankAccountId || '';
         const syncedBankName = syncedBankId ? (payload.bankAccountName || '') : '';
         const loanExpPayload = {
           loanId: selectedLoan.id,
@@ -788,7 +791,7 @@ export function ProjectExpensesView({
               })}
             </select>
             <p className="text-[11px] text-slate-500 mt-1">
-              Required. Expenses are linked to Loans & Repayments and deducted from the borrower&apos;s remaining balance.
+              Required. Deducts from the borrower&apos;s remaining balance and syncs to Loans &amp; Repayments when Status is Paid.
             </p>
           </div>
 
@@ -843,9 +846,9 @@ export function ProjectExpensesView({
                   </option>
                 ))}
               </select>
-              {form.status === 'Unpaid' && form.bankAccountId && (
+              {form.status === 'Unpaid' && (
                 <p className="text-[11px] text-amber-700 mt-1">
-                  Balance deduction applies once marked Paid.
+                  Bank and borrower balance deductions apply once marked Paid.
                 </p>
               )}
             </div>
