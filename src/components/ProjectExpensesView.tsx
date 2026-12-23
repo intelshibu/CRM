@@ -19,6 +19,7 @@ import { exportProjectExpensesPdf } from '../lib/pdfExport';
 import {
   BLUEPRINT_LIMITS,
   clampString,
+  computeVendorPurchaseFromTotal,
   round2,
   suggestNextProjectExpenseVoucherNo,
 } from '../lib/validation';
@@ -122,12 +123,11 @@ export function ProjectExpensesView({
     paymentMode: 'Bank Transfer' as ProjectExpensePaymentMode,
     bankAccountId: '',
     loanId: '',
+    vendorId: '',
     status: '' as '' | ProjectExpenseStatus,
     voucherNo: '',
     remarks: '',
   });
-  const [vendorAllocMap, setVendorAllocMap] = useState<Record<string, string>>({});
-  const [vendorSearch, setVendorSearch] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -141,38 +141,22 @@ export function ProjectExpensesView({
     [vendors, vendorTransactions, editingEntry?.id],
   );
 
-  const sortedSelectableVendors = useMemo(() => {
-    const q = vendorSearch.trim().toLowerCase();
-    return [...vendors]
-      .filter((v) => {
-        if (!q) return true;
-        return (
-          v.vendorName.toLowerCase().includes(q) ||
-          v.category.toLowerCase().includes(q) ||
-          (vendorSettlement.byVendorId.get(v.id)?.unpaidPurchases ?? []).some((up) =>
-            up.tx.referenceNo.toLowerCase().includes(q),
-          )
-        );
-      })
-      .sort((a, b) => {
-        const aChecked = Object.prototype.hasOwnProperty.call(vendorAllocMap, a.id) ? 1 : 0;
-        const bChecked = Object.prototype.hasOwnProperty.call(vendorAllocMap, b.id) ? 1 : 0;
-        if (aChecked !== bChecked) return bChecked - aChecked;
-        const aDue = vendorSettlement.byVendorId.get(a.id)?.remainingBalance ?? 0;
-        const bDue = vendorSettlement.byVendorId.get(b.id)?.remainingBalance ?? 0;
-        if ((aDue > 0.005) !== (bDue > 0.005)) return bDue - aDue;
-        return a.vendorName.localeCompare(b.vendorName);
-      });
-  }, [vendors, vendorSearch, vendorSettlement, vendorAllocMap]);
-
-  const selectedVendorCount = Object.keys(vendorAllocMap).length;
-  const selectedVendorTotal = useMemo(
-    () =>
-      round2(
-        Object.values(vendorAllocMap).reduce((s, val) => s + Math.max(0, Number(val) || 0), 0),
-      ),
-    [vendorAllocMap],
+  const sortedVendors = useMemo(
+    () => [...vendors].sort((a, b) => a.vendorName.localeCompare(b.vendorName)),
+    [vendors],
   );
+
+  const selectedVendorObj = useMemo(
+    () => (form.vendorId ? vendors.find((v) => v.id === form.vendorId) ?? null : null),
+    [vendors, form.vendorId],
+  );
+
+  const vendorPurchasePreview = useMemo(() => {
+    if (!selectedVendorObj) return null;
+    const amt = Number(form.amount || 0);
+    if (!Number.isFinite(amt) || amt <= 0) return null;
+    return computeVendorPurchaseFromTotal(amt);
+  }, [selectedVendorObj, form.amount]);
 
   const loanRemainingById = useMemo(() => {
     const spent = new Map<string, number>();
@@ -293,12 +277,11 @@ export function ProjectExpensesView({
       paymentMode: 'Bank Transfer',
       bankAccountId: activeBankAccounts[0]?.id ?? '',
       loanId: '',
+      vendorId: '',
       status: '',
       voucherNo: suggestNextProjectExpenseVoucherNo(projectExpenses),
       remarks: '',
     });
-    setVendorAllocMap({});
-    setVendorSearch('');
     setFormError(null);
     setModalOpen(true);
   };
@@ -310,20 +293,12 @@ export function ProjectExpensesView({
       ? suggestNextProjectExpenseVoucherNo(projectExpenses)
       : entry.voucherNo;
     const linkedLoanExpense = findLinkedLoanExpense(entry, loanExpenses);
-    const initialVendorMap: Record<string, string> = {};
-    const savedAllocs =
-      entry.vendorAllocations && entry.vendorAllocations.length > 0
-        ? entry.vendorAllocations
-        : vendorTransactions
-            .filter((t) => t.projectExpenseId === entry.id && t.txType === 'Payment')
-            .map((t) => ({ vendorId: t.vendorId, vendorName: t.vendorName, amount: t.amount }));
-    for (const a of savedAllocs) {
-      if (a.vendorId && a.amount > 0) {
-        initialVendorMap[a.vendorId] = String(a.amount);
-      }
-    }
-    setVendorAllocMap(initialVendorMap);
-    setVendorSearch('');
+    const linkedVendorId =
+      entry.vendorAllocations?.[0]?.vendorId ||
+      vendorTransactions.find((t) => t.projectExpenseId === entry.id && t.txType === 'Purchase')
+        ?.vendorId ||
+      vendorTransactions.find((t) => t.projectExpenseId === entry.id)?.vendorId ||
+      '';
     setForm({
       workOrderId: entry.workOrderId,
       expenseDate: entry.expenseDate,
@@ -334,68 +309,13 @@ export function ProjectExpensesView({
       paymentMode: entry.paymentMode || 'None',
       bankAccountId: entry.bankAccountId || NO_BANK_VALUE,
       loanId: entry.loanId || linkedLoanExpense?.loanId || NO_BORROWER_VALUE,
+      vendorId: linkedVendorId,
       status: entry.status === 'Unpaid' ? 'Unpaid' : 'Paid',
       voucherNo,
       remarks: entry.remarks,
     });
     setFormError(null);
     setModalOpen(true);
-  };
-
-  const toggleVendorSelection = (vendor: Vendor) => {
-    const prevTotal = round2(
-      Object.values(vendorAllocMap).reduce((s, val) => s + Math.max(0, Number(val) || 0), 0),
-    );
-    const nextMap = { ...vendorAllocMap };
-    if (Object.prototype.hasOwnProperty.call(nextMap, vendor.id)) {
-      delete nextMap[vendor.id];
-    } else {
-      const due = Math.max(0, vendorSettlement.byVendorId.get(vendor.id)?.remainingBalance ?? 0);
-      nextMap[vendor.id] = due > 0 ? String(due) : '';
-    }
-    const nextTotal = round2(
-      Object.values(nextMap).reduce((s, val) => s + Math.max(0, Number(val) || 0), 0),
-    );
-    setVendorAllocMap(nextMap);
-    setForm((prev) => {
-      const currentAmt = Number(prev.amount || 0);
-      const shouldAutoSync =
-        prev.amount.trim() === '' || Math.abs(currentAmt - prevTotal) < 0.01;
-      if (!shouldAutoSync) return prev;
-      return { ...prev, amount: nextTotal > 0 ? String(nextTotal) : '' };
-    });
-  };
-
-  const updateVendorAllocAmount = (vendorId: string, val: string) => {
-    const prevTotal = round2(
-      Object.values(vendorAllocMap).reduce((s, v) => s + Math.max(0, Number(v) || 0), 0),
-    );
-    const nextMap = { ...vendorAllocMap, [vendorId]: val };
-    const nextTotal = round2(
-      Object.values(nextMap).reduce((s, v) => s + Math.max(0, Number(v) || 0), 0),
-    );
-    setVendorAllocMap(nextMap);
-    setForm((prev) => {
-      const currentAmt = Number(prev.amount || 0);
-      const shouldAutoSync =
-        prev.amount.trim() === '' || Math.abs(currentAmt - prevTotal) < 0.01;
-      if (!shouldAutoSync) return prev;
-      return { ...prev, amount: nextTotal > 0 ? String(nextTotal) : '' };
-    });
-  };
-
-  const clearVendorSelection = () => {
-    const prevTotal = round2(
-      Object.values(vendorAllocMap).reduce((s, v) => s + Math.max(0, Number(v) || 0), 0),
-    );
-    setVendorAllocMap({});
-    setForm((prev) => {
-      const currentAmt = Number(prev.amount || 0);
-      if (prevTotal > 0 && Math.abs(currentAmt - prevTotal) < 0.01) {
-        return { ...prev, amount: '' };
-      }
-      return prev;
-    });
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -458,36 +378,23 @@ export function ProjectExpensesView({
       setFormError('Bank Account is required.');
       return;
     }
-    const selectedVendorAllocs: ProjectExpenseVendorAllocation[] = [];
-    for (const vId of Object.keys(vendorAllocMap)) {
-      const vendorObj = vendors.find((v) => v.id === vId);
-      if (!vendorObj) continue;
-      const vAmt = round2(Number(vendorAllocMap[vId] || 0));
-      if (!Number.isFinite(vAmt) || vAmt <= 0) {
-        setFormError(
-          `Enter a valid payment amount greater than zero for ${vendorObj.vendorName}, or uncheck it.`,
-        );
-        return;
-      }
-      selectedVendorAllocs.push({
-        vendorId: vendorObj.id,
-        vendorName: vendorObj.vendorName,
-        amount: vAmt,
-      });
-    }
-    if (selectedVendorAllocs.length > BLUEPRINT_LIMITS.ProjectExpense.maxVendorAllocations) {
-      setFormError(
-        `You can select up to ${BLUEPRINT_LIMITS.ProjectExpense.maxVendorAllocations} vendors per expense.`,
-      );
+
+    const selectedVendor = form.vendorId ? vendors.find((v) => v.id === form.vendorId) : undefined;
+    if (form.vendorId && !selectedVendor) {
+      setFormError('Selected vendor was not found. Please pick a valid vendor or None.');
       return;
     }
-    const vendorAllocTotal = round2(selectedVendorAllocs.reduce((s, item) => s + item.amount, 0));
-    if (vendorAllocTotal > amount + 0.001) {
-      setFormError(
-        `Total selected vendor payment (${formatCurrency(vendorAllocTotal, currency)}) cannot exceed Expense Amount (${formatCurrency(amount, currency)}).`,
-      );
-      return;
-    }
+    const purchaseBreakdown = selectedVendor ? computeVendorPurchaseFromTotal(amount) : null;
+    const selectedVendorAllocs: ProjectExpenseVendorAllocation[] =
+      selectedVendor && purchaseBreakdown
+        ? [
+            {
+              vendorId: selectedVendor.id,
+              vendorName: selectedVendor.vendorName,
+              amount: purchaseBreakdown.totalAmount,
+            },
+          ]
+        : [];
 
     const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
 
@@ -579,7 +486,7 @@ export function ProjectExpensesView({
         await deleteLoanExpense(existingLinkedLoanExpense.id);
       }
 
-      // Sync Vendor Ledger Payment entries ONLY when Status is Paid.
+      // Sync Vendor Ledger Purchase (+ Payment when Status is Paid) for the selected Vendor.
       // CRITICAL: Leave bankAccountId empty ('') on the synced VendorTransaction so
       // Bank Accounts are debited ONLY ONCE (from Project Expenses above).
       const existingLinkedVendorTxs = editingEntry
@@ -587,56 +494,111 @@ export function ProjectExpensesView({
         : [];
       const claimedTxIds = new Set<string>();
 
-      if (payload.status === 'Paid' && selectedVendorAllocs.length > 0) {
-        const syncedRefNo = clampString(
-          payload.voucherNo || `EXP-${savedProjectExpenseId.slice(-8).toUpperCase()}`,
+      if (selectedVendor && purchaseBreakdown) {
+        const baseRef = (
+          payload.voucherNo || `EXP-${savedProjectExpenseId.slice(-8).toUpperCase()}`
+        ).trim();
+        const purchaseRefNo = clampString(
+          baseRef,
+          BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength,
+        );
+        const paymentRefNo = clampString(
+          `PAY-${baseRef}`,
           BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength,
         );
         const syncedPaymentMode = clampString(
           form.paymentMode === 'None' ? 'Via Project Expense' : form.paymentMode,
           BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength,
         );
-        const syncedDescription = clampString(
+        const purchaseDescription = clampString(
+          `Purchase via Project Expense: ${payload.title}`,
+          BLUEPRINT_LIMITS.VendorTransaction.description.maxLength,
+        );
+        const paymentDescription = clampString(
           `Paid via Project Expense: ${payload.title}${payload.bankAccountName ? ` (${payload.bankAccountName})` : ''}`,
           BLUEPRINT_LIMITS.VendorTransaction.description.maxLength,
         );
 
-        for (const alloc of selectedVendorAllocs) {
-          const matched = existingLinkedVendorTxs.find(
-            (t) => t.vendorId === alloc.vendorId && !claimedTxIds.has(t.id),
+        const matchedPurchase = existingLinkedVendorTxs.find(
+          (t) =>
+            t.txType === 'Purchase' &&
+            t.vendorId === selectedVendor.id &&
+            !claimedTxIds.has(t.id),
+        );
+        if (matchedPurchase) {
+          claimedTxIds.add(matchedPurchase.id);
+          await updateVendorTransaction(matchedPurchase.id, {
+            workOrderNo: wo.workOrderNo,
+            txType: 'Purchase',
+            txDate: form.expenseDate,
+            amount: purchaseBreakdown.totalAmount,
+            baseAmount: purchaseBreakdown.baseAmount,
+            gstAmount: purchaseBreakdown.gstAmount,
+            referenceNo: purchaseRefNo,
+            paymentMode: payload.status === 'Paid' ? syncedPaymentMode : 'Credit',
+            bankAccountId: '',
+            bankAccountName: '',
+            projectExpenseId: savedProjectExpenseId,
+            description: purchaseDescription,
+          });
+        } else {
+          await createVendorTransaction(uid, {
+            vendorId: selectedVendor.id,
+            vendorName: selectedVendor.vendorName,
+            workOrderNo: wo.workOrderNo,
+            txType: 'Purchase',
+            txDate: form.expenseDate,
+            amount: purchaseBreakdown.totalAmount,
+            baseAmount: purchaseBreakdown.baseAmount,
+            gstAmount: purchaseBreakdown.gstAmount,
+            referenceNo: purchaseRefNo,
+            paymentMode: payload.status === 'Paid' ? syncedPaymentMode : 'Credit',
+            bankAccountId: '',
+            bankAccountName: '',
+            projectExpenseId: savedProjectExpenseId,
+            description: purchaseDescription,
+          });
+        }
+
+        if (payload.status === 'Paid') {
+          const matchedPayment = existingLinkedVendorTxs.find(
+            (t) =>
+              t.txType === 'Payment' &&
+              t.vendorId === selectedVendor.id &&
+              !claimedTxIds.has(t.id),
           );
-          if (matched) {
-            claimedTxIds.add(matched.id);
-            await updateVendorTransaction(matched.id, {
+          if (matchedPayment) {
+            claimedTxIds.add(matchedPayment.id);
+            await updateVendorTransaction(matchedPayment.id, {
               workOrderNo: wo.workOrderNo,
               txType: 'Payment',
               txDate: form.expenseDate,
-              amount: alloc.amount,
+              amount: purchaseBreakdown.totalAmount,
               baseAmount: 0,
               gstAmount: 0,
-              referenceNo: syncedRefNo,
+              referenceNo: paymentRefNo,
               paymentMode: syncedPaymentMode,
               bankAccountId: '',
               bankAccountName: '',
               projectExpenseId: savedProjectExpenseId,
-              description: syncedDescription,
+              description: paymentDescription,
             });
           } else {
             await createVendorTransaction(uid, {
-              vendorId: alloc.vendorId,
-              vendorName: alloc.vendorName,
+              vendorId: selectedVendor.id,
+              vendorName: selectedVendor.vendorName,
               workOrderNo: wo.workOrderNo,
               txType: 'Payment',
               txDate: form.expenseDate,
-              amount: alloc.amount,
+              amount: purchaseBreakdown.totalAmount,
               baseAmount: 0,
               gstAmount: 0,
-              referenceNo: syncedRefNo,
+              referenceNo: paymentRefNo,
               paymentMode: syncedPaymentMode,
               bankAccountId: '',
               bankAccountName: '',
               projectExpenseId: savedProjectExpenseId,
-              description: syncedDescription,
+              description: paymentDescription,
             });
           }
         }
@@ -871,10 +833,10 @@ export function ProjectExpensesView({
                               className={`inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded border ${
                                 status === 'Paid'
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : 'bg-slate-100 text-slate-700 border-slate-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
                               }`}
                             >
-                              {va.vendorName}: {formatCurrency(va.amount, currency)}
+                              Vendor: {va.vendorName} ({formatCurrency(va.amount, currency)} · {status})
                             </span>
                           ))}
                         </div>
@@ -1056,152 +1018,65 @@ export function ProjectExpensesView({
             </p>
           </div>
 
-          <div className="border border-slate-200 rounded-md p-3 bg-slate-50/70 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Vendor Name &amp; Payment Amount (Multiple Select)
-                </label>
-                <p className="text-[11px] text-slate-500">
-                  Select one or more vendors to mark their purchase entries Paid in Vendor Ledger without double-debiting Bank Accounts.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={clearVendorSelection}
-                className={`px-2.5 py-1 text-[11px] font-medium rounded border cursor-pointer transition-colors ${
-                  selectedVendorCount === 0
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                }`}
-              >
-                None
-              </button>
-            </div>
-
-            {vendors.length === 0 ? (
-              <div className="text-xs text-slate-500 bg-white border border-slate-200 rounded px-3 py-2">
-                No vendors added in Vendor Ledger yet.
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Vendor Name
+            </label>
+            <select
+              value={form.vendorId}
+              onChange={(e) => setForm({ ...form, vendorId: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+            >
+              <option value="">None</option>
+              {sortedVendors.map((vendor) => {
+                const due = vendorSettlement.byVendorId.get(vendor.id)?.remainingBalance ?? 0;
+                return (
+                  <option key={vendor.id} value={vendor.id}>
+                    {vendor.vendorName}
+                    {due > 0.005 ? ` (Due: ${formatCurrency(due, currency)})` : ''}
+                  </option>
+                );
+              })}
+            </select>
+            {selectedVendorObj ? (
+              <div className="mt-1.5 text-[11px] rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-700">
+                {vendorPurchasePreview ? (
+                  <>
+                    A Purchase Entry for{' '}
+                    <span className="font-semibold text-slate-900">
+                      {selectedVendorObj.vendorName}
+                    </span>{' '}
+                    (Total:{' '}
+                    <span className="font-mono font-semibold text-slate-900">
+                      {formatCurrency(vendorPurchasePreview.totalAmount, currency)}
+                    </span>
+                    , Base: {formatCurrency(vendorPurchasePreview.baseAmount, currency)}, GST 18%:{' '}
+                    {formatCurrency(vendorPurchasePreview.gstAmount, currency)}) will be recorded in
+                    Vendor Ledger as{' '}
+                    <span
+                      className={`font-semibold ${
+                        form.status === 'Paid' ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {form.status === 'Paid' ? 'Paid' : 'Unpaid'}
+                    </span>
+                    {form.status === 'Paid' ? ' without double-debiting Bank Accounts.' : '.'}
+                  </>
+                ) : (
+                  <>
+                    Enter an expense Amount above to create a Purchase Entry for{' '}
+                    <span className="font-semibold text-slate-900">
+                      {selectedVendorObj.vendorName}
+                    </span>{' '}
+                    in Vendor Ledger.
+                  </>
+                )}
               </div>
             ) : (
-              <>
-                {vendors.length > 4 && (
-                  <input
-                    type="text"
-                    value={vendorSearch}
-                    onChange={(e) => setVendorSearch(e.target.value)}
-                    placeholder="Filter vendors or purchase bill ref..."
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded"
-                  />
-                )}
-                <div className="max-h-48 overflow-y-auto bg-white border border-slate-200 rounded divide-y divide-slate-100">
-                  {sortedSelectableVendors.length === 0 ? (
-                    <div className="px-3 py-2.5 text-xs text-slate-500">
-                      No vendors match your filter.
-                    </div>
-                  ) : (
-                    sortedSelectableVendors.map((vendor) => {
-                      const isChecked = Object.prototype.hasOwnProperty.call(
-                        vendorAllocMap,
-                        vendor.id,
-                      );
-                      const summary = vendorSettlement.byVendorId.get(vendor.id);
-                      const due = summary ? summary.remainingBalance : 0;
-                      const unpaidBills = summary?.unpaidPurchases ?? [];
-                      return (
-                        <div
-                          key={vendor.id}
-                          className={`px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                            isChecked ? 'bg-blue-50/50' : 'hover:bg-slate-50'
-                          }`}
-                        >
-                          <label className="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1">
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={() => toggleVendorSelection(vendor)}
-                              className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-xs font-semibold text-slate-900">
-                                  {vendor.vendorName}
-                                </span>
-                                <span
-                                  className={`text-[11px] font-mono tabular-nums font-medium ${
-                                    due > 0.005 ? 'text-red-700' : 'text-emerald-700'
-                                  }`}
-                                >
-                                  {due > 0.005
-                                    ? `Due: ${formatCurrency(due, currency)}`
-                                    : due < -0.005
-                                      ? `Advance: ${formatCurrency(Math.abs(due), currency)}`
-                                      : 'Settled (Due: 0)'}
-                                </span>
-                              </div>
-                              {unpaidBills.length > 0 && (
-                                <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                                  Unpaid Purchase{unpaidBills.length > 1 ? 's' : ''}:{' '}
-                                  {unpaidBills
-                                    .slice(0, 3)
-                                    .map(
-                                      (up) =>
-                                        `${up.tx.referenceNo} (${formatCurrency(up.dueAmount, currency)})`,
-                                    )
-                                    .join(', ')}
-                                  {unpaidBills.length > 3 ? ` +${unpaidBills.length - 3} more` : ''}
-                                </div>
-                              )}
-                            </div>
-                          </label>
-                          {isChecked && (
-                            <div className="flex items-center gap-1.5 pl-6 sm:pl-0 shrink-0">
-                              <span className="text-[11px] text-slate-500">Pay:</span>
-                              <input
-                                type="number"
-                                min="0.01"
-                                step="0.01"
-                                required
-                                value={vendorAllocMap[vendor.id] ?? ''}
-                                onChange={(e) =>
-                                  updateVendorAllocAmount(vendor.id, e.target.value)
-                                }
-                                placeholder="Amount"
-                                aria-label={`Payment amount for ${vendor.vendorName}`}
-                                className="w-28 px-2 py-1 text-xs font-mono border border-slate-300 rounded bg-white"
-                              />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                {selectedVendorCount > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-0.5">
-                    <span className="font-medium text-slate-700">
-                      {selectedVendorCount} vendor{selectedVendorCount === 1 ? '' : 's'} selected ·
-                      Vendor Total:{' '}
-                      <span className="font-mono font-semibold text-slate-900">
-                        {formatCurrency(selectedVendorTotal, currency)}
-                      </span>
-                    </span>
-                    {selectedVendorTotal > 0 &&
-                      Math.abs(Number(form.amount || 0) - selectedVendorTotal) > 0.01 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setForm((prev) => ({ ...prev, amount: String(selectedVendorTotal) }))
-                          }
-                          className="px-2 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded font-medium cursor-pointer"
-                        >
-                          Set Expense Amount = {formatCurrency(selectedVendorTotal, currency)}
-                        </button>
-                      )}
-                  </div>
-                )}
-              </>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Optional. Select a vendor to record a Purchase Entry in Vendor Ledger (shown as Paid
+                or Unpaid matching Status).
+              </p>
             )}
           </div>
 

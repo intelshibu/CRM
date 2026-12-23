@@ -862,8 +862,9 @@ export function VendorLedgerView({
                           <span className="text-blue-700"> · {tx.bankAccountName}</span>
                         ) : tx.projectExpenseId ? (
                           <span className="text-emerald-700 font-medium">
-                            {' '}
-                            · Via Project Expense (No duplicate bank debit)
+                            {tx.txType === 'Payment'
+                              ? ' · Via Project Expense (No duplicate bank debit)'
+                              : ' · Via Project Expense'}
                           </span>
                         ) : null}
                       </div>
