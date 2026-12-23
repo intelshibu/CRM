@@ -75,6 +75,7 @@ function findLinkedLoanExpense(
 }
 
 const NO_BORROWER_VALUE = '__NONE__';
+const NO_BANK_VALUE = '__NONE__';
 
 export function ProjectExpensesView({
   uid,
@@ -254,7 +255,7 @@ export function ProjectExpensesView({
       paidTo: entry.paidTo,
       amount: String(entry.amount),
       paymentMode: entry.paymentMode && entry.paymentMode !== 'None' ? entry.paymentMode : 'Bank Transfer',
-      bankAccountId: entry.bankAccountId || '',
+      bankAccountId: entry.bankAccountId || NO_BANK_VALUE,
       loanId: entry.loanId || linkedLoanExpense?.loanId || NO_BORROWER_VALUE,
       status: entry.status === 'Unpaid' ? 'Unpaid' : 'Paid',
       voucherNo,
@@ -315,15 +316,16 @@ export function ProjectExpensesView({
       }
     }
 
-    const effectiveBankId = form.paymentMode === 'None' ? '' : form.bankAccountId;
+    const isNoBank = form.bankAccountId === NO_BANK_VALUE;
+    const effectiveBankId = form.paymentMode === 'None' || isNoBank ? '' : form.bankAccountId;
     const selectedBank = effectiveBankId
       ? bankAccounts.find((b) => b.id === effectiveBankId)
       : undefined;
-    if (form.paymentMode === 'None' || !selectedBank) {
+    if (!isNoBank && (form.paymentMode === 'None' || !selectedBank)) {
       setFormError('Bank Account is required.');
       return;
     }
-    const bankAccountName = buildBankAccountLabel(selectedBank);
+    const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
 
     const payload: Omit<ProjectExpense, 'id' | 'ownerId'> = {
       workOrderId: wo.id,
@@ -839,21 +841,29 @@ export function ProjectExpensesView({
                   setForm({
                     ...form,
                     bankAccountId: nextBankId,
-                    status: nextBankId ? 'Paid' : form.status,
+                    status: nextBankId && nextBankId !== NO_BANK_VALUE ? 'Paid' : form.status,
                   });
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
                 <option value="">Select Bank Account</option>
+                <option value={NO_BANK_VALUE}>None</option>
                 {activeBankAccounts.map((b) => (
                   <option key={b.id} value={b.id}>
                     {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
                   </option>
                 ))}
               </select>
+              {form.bankAccountId === NO_BANK_VALUE && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  No amount will be debited from Bank Accounts.
+                </p>
+              )}
               {form.status === 'Unpaid' && (
                 <p className="text-[11px] text-amber-700 mt-1">
-                  Bank and borrower balance deductions apply once marked Paid.
+                  {form.bankAccountId === NO_BANK_VALUE
+                    ? 'Borrower balance deduction applies once marked Paid.'
+                    : 'Bank and borrower balance deductions apply once marked Paid.'}
                 </p>
               )}
             </div>
