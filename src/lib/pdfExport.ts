@@ -1179,6 +1179,269 @@ export async function exportLoanExpensesPdf(
   doc.save(`loan-expenses-${todayIsoDate()}.pdf`);
 }
 
+export async function exportBorrowerDetailPdf(
+  workspace: WorkspaceProfile | null,
+  borrowerName: string,
+  borrowerLoans: Loan[],
+  borrowerExpenses: LoanExpense[],
+  allExpensesForBalance: LoanExpense[] = borrowerExpenses,
+): Promise<void> {
+  const sortedLoans = [...borrowerLoans].sort((a, b) =>
+    b.loanDate.localeCompare(a.loanDate),
+  );
+  const sortedExpenses = [...borrowerExpenses].sort((a, b) => {
+    const dCmp = b.expenseDate.localeCompare(a.expenseDate);
+    return dCmp !== 0 ? dCmp : b.id.localeCompare(a.id);
+  });
+
+  const receiveDates = Array.from(new Set(sortedLoans.map((l) => l.loanDate))).sort();
+  const { doc, currency, startY } = await createReportDoc({
+    workspace,
+    reportTitle: `Borrower Detail Report — ${borrowerName}`,
+    subtitle: `${sortedLoans.length} loan(s) · ${sortedExpenses.length} spend entr${
+      sortedExpenses.length === 1 ? 'y' : 'ies'
+    } · Loan Receive Date${receiveDates.length > 1 ? 's' : ''}: ${
+      receiveDates.join(', ') || '-'
+    }`,
+  });
+
+  const loanById = new Map<string, Loan>();
+  for (const l of borrowerLoans) loanById.set(l.id, l);
+
+  const grouped = new Map<string, LoanExpense[]>();
+  for (const exp of allExpensesForBalance) {
+    const list = grouped.get(exp.loanId) ?? [];
+    list.push(exp);
+    grouped.set(exp.loanId, list);
+  }
+  const runningBalances = new Map<string, number>();
+  const spentByLoan = new Map<string, number>();
+  for (const [loanId, list] of grouped.entries()) {
+    const loanAmt = loanById.get(loanId)?.loanAmount ?? 0;
+    const asc = [...list].sort((a, b) => {
+      const dCmp = a.expenseDate.localeCompare(b.expenseDate);
+      return dCmp !== 0 ? dCmp : a.id.localeCompare(b.id);
+    });
+    let spentSoFar = 0;
+    for (const exp of asc) {
+      spentSoFar = Math.round((spentSoFar + exp.amount) * 100) / 100;
+      runningBalances.set(exp.id, Math.round((loanAmt - spentSoFar) * 100) / 100);
+    }
+    spentByLoan.set(loanId, spentSoFar);
+  }
+
+  const totalLoanAmount =
+    Math.round(sortedLoans.reduce((s, l) => s + l.loanAmount, 0) * 100) / 100;
+  const totalPaidBack =
+    Math.round(sortedLoans.reduce((s, l) => s + l.paidAmount, 0) * 100) / 100;
+  const repaymentDue =
+    Math.round(Math.max(0, totalLoanAmount - totalPaidBack) * 100) / 100;
+  const totalSpendAmount =
+    Math.round(sortedExpenses.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+  const remainingBalance =
+    Math.round((totalLoanAmount - totalSpendAmount) * 100) / 100;
+
+  reportTable(doc, {
+    startY,
+    head: [
+      [
+        'Loan Receive Date(s)',
+        'Total Loan Amount',
+        'Total Spend Amount',
+        'Remaining Balance',
+        'Paid Back',
+        'Repayment Due',
+      ],
+    ],
+    body: [
+      [
+        receiveDates.join(', ') || '-',
+        formatPdfCurrency(totalLoanAmount, currency),
+        formatPdfCurrency(totalSpendAmount, currency),
+        formatPdfCurrency(remainingBalance, currency),
+        formatPdfCurrency(totalPaidBack, currency),
+        formatPdfCurrency(repaymentDue, currency),
+      ],
+    ],
+    styles: { fontSize: 7.5, cellPadding: 5, halign: 'center', fontStyle: 'bold' },
+    headStyles: { halign: 'center', fontSize: 7.2 },
+  });
+
+  let y = getLastY(doc, startY + 50);
+
+  const getPaymentTypeLabel = (loan: Loan) => {
+    if (loan.repayments.length === 0) return 'Unpaid';
+    return loan.paidAmount >= loan.loanAmount ? 'Full Payment' : 'Part Payment';
+  };
+
+  // 1. Loan Records & Payment Types
+  y = drawReportSectionHeading(doc, '1. Loan Records & Payment Types', y);
+  reportTable(doc, {
+    startY: y,
+    head: [
+      [
+        'Receive Date',
+        'Loan Amount',
+        'Receive Mode & Bank',
+        'Payment Type',
+        'Spend Amount',
+        'Remaining Bal.',
+        'Paid Back',
+        'Status',
+      ],
+    ],
+    body: sortedLoans.map((loan) => {
+      const spent = spentByLoan.get(loan.id) ?? 0;
+      const spendRem = Math.round((loan.loanAmount - spent) * 100) / 100;
+      return [
+        loan.loanDate,
+        formatPdfCurrency(loan.loanAmount, currency),
+        [loan.paymentMode || 'Bank Transfer', loan.bankAccountName || '']
+          .filter(Boolean)
+          .join(' · '),
+        getPaymentTypeLabel(loan),
+        formatPdfCurrency(spent, currency),
+        formatPdfCurrency(spendRem, currency),
+        formatPdfCurrency(loan.paidAmount, currency),
+        loan.status,
+      ];
+    }),
+    styles: { fontSize: 7, cellPadding: 4 },
+    headStyles: { fontSize: 7 },
+    columnStyles: {
+      0: { halign: 'center' },
+      1: { halign: 'right' },
+      3: { halign: 'center' },
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+      7: { halign: 'center' },
+    },
+  });
+  y = getLastY(doc, y + 60);
+
+  // 2. Spend by Payment Types & Payment Modes
+  if (sortedExpenses.length > 0) {
+    const byPaymentType = new Map<string, { count: number; amount: number }>();
+    const byMode = new Map<string, number>();
+    for (const exp of sortedExpenses) {
+      const prev = byPaymentType.get(exp.expenseType) ?? { count: 0, amount: 0 };
+      prev.count += 1;
+      prev.amount = Math.round((prev.amount + exp.amount) * 100) / 100;
+      byPaymentType.set(exp.expenseType, prev);
+
+      const modeKey = exp.paymentMode || 'Cash';
+      byMode.set(
+        modeKey,
+        Math.round(((byMode.get(modeKey) ?? 0) + exp.amount) * 100) / 100,
+      );
+    }
+
+    y = drawReportSectionHeading(doc, '2. Spend by Payment Types & Modes', y);
+    reportTable(doc, {
+      startY: y,
+      head: [['Payment Type', 'Entries', 'Total Spend Amount']],
+      body: [
+        ...Array.from(byPaymentType.entries())
+          .sort((a, b) => b[1].amount - a[1].amount)
+          .map(([type, info]) => [
+            type,
+            String(info.count),
+            formatPdfCurrency(info.amount, currency),
+          ]),
+        ['TOTAL', String(sortedExpenses.length), formatPdfCurrency(totalSpendAmount, currency)],
+      ],
+      columnStyles: {
+        1: { halign: 'right' },
+        2: { halign: 'right' },
+      },
+    });
+    y = getLastY(doc, y + 50);
+
+    reportTable(doc, {
+      startY: y,
+      head: [['Payment Mode', 'Total Spend Amount']],
+      body: Array.from(byMode.entries()).map(([mode, amount]) => [
+        mode,
+        formatPdfCurrency(amount, currency),
+      ]),
+      columnStyles: {
+        1: { halign: 'right' },
+      },
+    });
+    y = getLastY(doc, y + 50);
+  }
+
+  // 3. Detailed Spend History
+  y = drawReportSectionHeading(
+    doc,
+    `3. Detailed Spend History (${sortedExpenses.length})`,
+    y,
+  );
+  reportTable(doc, {
+    startY: y,
+    head: [
+      [
+        'Spend Date',
+        'Client Name',
+        'Payment Type',
+        'Particulars & Mode',
+        'Spend Amount',
+        'Remaining Bal.',
+      ],
+    ],
+    body:
+      sortedExpenses.length === 0
+        ? [[`No expenses recorded for ${borrowerName} yet.`, '', '', '', '', '']]
+        : [
+            ...sortedExpenses.map((exp) => {
+              const details = [
+                exp.title || exp.expenseType,
+                exp.paymentMode,
+                exp.bankAccountName || '',
+                exp.paidTo ? `Paid to: ${exp.paidTo}` : '',
+                exp.remarks || '',
+              ]
+                .filter(Boolean)
+                .join(' · ');
+              return [
+                exp.expenseDate,
+                exp.clientName,
+                exp.expenseType,
+                details,
+                formatPdfCurrency(exp.amount, currency),
+                formatPdfCurrency(runningBalances.get(exp.id) ?? 0, currency),
+              ];
+            }),
+            [
+              'TOTAL',
+              `${sortedExpenses.length} Entries`,
+              '',
+              '',
+              formatPdfCurrency(totalSpendAmount, currency),
+              formatPdfCurrency(remainingBalance, currency),
+            ],
+          ],
+    styles: { fontSize: 6.9, cellPadding: 4 },
+    headStyles: { fontSize: 6.9 },
+    columnStyles: {
+      0: { halign: 'center' },
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+    },
+  });
+
+  const safeBorrower =
+    borrowerName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'borrower';
+
+  addPageNumbers(doc);
+  doc.save(`borrower-detail-${safeBorrower}-${todayIsoDate()}.pdf`);
+}
+
 export async function exportFirmDocumentsPdf(
   workspace: WorkspaceProfile | null,
   docs: FirmDocument[],

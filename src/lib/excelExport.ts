@@ -617,6 +617,171 @@ export function exportLoanExpensesExcel(
   );
 }
 
+export function exportBorrowerDetailExcel(
+  workspace: WorkspaceProfile | null,
+  borrowerName: string,
+  borrowerLoans: Loan[],
+  borrowerExpenses: LoanExpense[],
+  allExpensesForBalance: LoanExpense[] = borrowerExpenses,
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const runningBalances = computeLoanExpenseRunningBalances(
+    borrowerLoans,
+    allExpensesForBalance,
+  );
+  const spentByLoan = new Map<string, number>();
+  for (const exp of allExpensesForBalance) {
+    spentByLoan.set(
+      exp.loanId,
+      Math.round(((spentByLoan.get(exp.loanId) ?? 0) + exp.amount) * 100) / 100,
+    );
+  }
+
+  const sortedLoans = [...borrowerLoans].sort((a, b) =>
+    b.loanDate.localeCompare(a.loanDate),
+  );
+  const sortedExpenses = [...borrowerExpenses].sort((a, b) => {
+    const dCmp = b.expenseDate.localeCompare(a.expenseDate);
+    return dCmp !== 0 ? dCmp : b.id.localeCompare(a.id);
+  });
+
+  const receiveDates = Array.from(new Set(sortedLoans.map((l) => l.loanDate))).sort();
+  const totalLoanAmount =
+    Math.round(sortedLoans.reduce((s, l) => s + l.loanAmount, 0) * 100) / 100;
+  const totalPaidBack =
+    Math.round(sortedLoans.reduce((s, l) => s + l.paidAmount, 0) * 100) / 100;
+  const repaymentDue =
+    Math.round(Math.max(0, totalLoanAmount - totalPaidBack) * 100) / 100;
+  const totalSpendAmount =
+    Math.round(sortedExpenses.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+  const remainingBalance =
+    Math.round((totalLoanAmount - totalSpendAmount) * 100) / 100;
+
+  const getPaymentTypeLabel = (loan: Loan) => {
+    if (loan.repayments.length === 0) return 'Unpaid';
+    return loan.paidAmount >= loan.loanAmount ? 'Full Payment' : 'Part Payment';
+  };
+
+  const byPaymentType = new Map<string, { count: number; amount: number }>();
+  const byMode = new Map<string, number>();
+  for (const exp of sortedExpenses) {
+    const prev = byPaymentType.get(exp.expenseType) ?? { count: 0, amount: 0 };
+    prev.count += 1;
+    prev.amount = Math.round((prev.amount + exp.amount) * 100) / 100;
+    byPaymentType.set(exp.expenseType, prev);
+
+    const modeKey = exp.paymentMode || 'Cash';
+    byMode.set(
+      modeKey,
+      Math.round(((byMode.get(modeKey) ?? 0) + exp.amount) * 100) / 100,
+    );
+  }
+
+  const summaryRows: (string | number)[][] = [
+    ['Borrower Detail Summary', borrowerName],
+    ['Loan Receive Date(s)', receiveDates.join(', ') || '-'],
+    [`Total Loan Amount (${currency})`, totalLoanAmount],
+    [`Total Spend Amount (${currency})`, totalSpendAmount],
+    [`Remaining Balance (${currency})`, remainingBalance],
+    [`Total Paid Back (${currency})`, totalPaidBack],
+    [`Repayment Due (${currency})`, repaymentDue],
+    ['Total Loans', sortedLoans.length],
+    ['Total Spend Entries', sortedExpenses.length],
+    [],
+    ['LOAN RECORDS & PAYMENT TYPES'],
+    [
+      'Loan Receive Date',
+      `Loan Amount (${currency})`,
+      'Receive Mode',
+      'Bank Account',
+      'Payment Type',
+      `Spend Amount (${currency})`,
+      `Remaining Balance (${currency})`,
+      `Paid Back (${currency})`,
+      'Status',
+    ],
+    ...sortedLoans.map((loan) => {
+      const spent = spentByLoan.get(loan.id) ?? 0;
+      const spendRem = Math.round((loan.loanAmount - spent) * 100) / 100;
+      return [
+        loan.loanDate,
+        loan.loanAmount,
+        loan.paymentMode || 'Bank Transfer',
+        loan.bankAccountName || '-',
+        getPaymentTypeLabel(loan),
+        spent,
+        spendRem,
+        loan.paidAmount,
+        loan.status,
+      ];
+    }),
+    [],
+    ['SPEND BY PAYMENT TYPES'],
+    ['Payment Type', 'Entries', `Spend Amount (${currency})`],
+    ...Array.from(byPaymentType.entries())
+      .sort((a, b) => b[1].amount - a[1].amount)
+      .map(([type, info]) => [type, info.count, info.amount]),
+    [],
+    ['SPEND BY PAYMENT MODES'],
+    ['Payment Mode', `Spend Amount (${currency})`],
+    ...Array.from(byMode.entries()).map(([mode, amount]) => [mode, amount]),
+  ];
+
+  const spendHistoryRows: (string | number)[][] = [
+    [
+      'Spend Date',
+      'Client Name',
+      'Payment Type',
+      'Particulars',
+      'Paid To',
+      'Payment Mode',
+      'Bank Account',
+      'Remarks',
+      `Spend Amount (${currency})`,
+      `Remaining Balance (${currency})`,
+    ],
+    ...sortedExpenses.map((exp) => [
+      exp.expenseDate,
+      exp.clientName,
+      exp.expenseType,
+      exp.title || exp.expenseType,
+      exp.paidTo || '-',
+      exp.paymentMode,
+      exp.bankAccountName || '-',
+      exp.remarks || '',
+      exp.amount,
+      runningBalances.get(exp.id) ?? 0,
+    ]),
+    [
+      'TOTAL',
+      `${sortedExpenses.length} Entries`,
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      totalSpendAmount,
+      remainingBalance,
+    ],
+  ];
+
+  const safeBorrower =
+    borrowerName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'borrower';
+
+  saveWorkbook(
+    [
+      { name: 'Detailed Spend History', rows: spendHistoryRows },
+      { name: 'Borrower Summary & Loans', rows: summaryRows },
+    ],
+    `borrower-detail-${safeBorrower}-${todayIsoDate()}.xlsx`,
+  );
+}
+
 export function exportFirmDocumentsExcel(
   _workspace: WorkspaceProfile | null,
   docs: FirmDocument[],

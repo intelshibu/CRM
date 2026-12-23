@@ -26,8 +26,16 @@ import {
 } from '../lib/firestoreService';
 import { applyBankBalanceAdjustments, buildBankAccountLabel, type BankBalanceDelta } from '../lib/bankBalance';
 import { formatCurrency, todayIsoDate } from '../lib/format';
-import { exportLoanExpensesExcel, exportLoansExcel } from '../lib/excelExport';
-import { exportLoanExpensesPdf, exportLoansPdf } from '../lib/pdfExport';
+import {
+  exportBorrowerDetailExcel,
+  exportLoanExpensesExcel,
+  exportLoansExcel,
+} from '../lib/excelExport';
+import {
+  exportBorrowerDetailPdf,
+  exportLoanExpensesPdf,
+  exportLoansPdf,
+} from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS, suggestNextProjectExpenseVoucherNo } from '../lib/validation';
 import type {
   BankAccount,
@@ -1269,13 +1277,47 @@ export function LoansView({
                 </span>
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setBorrowerFilter('ALL')}
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md cursor-pointer"
-            >
-              Show All Borrowers
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  exportBorrowerDetailExcel(
+                    workspace,
+                    selectedBorrowerDetail.borrowerName,
+                    selectedBorrowerDetail.loans,
+                    selectedBorrowerDetail.expenses,
+                    loanExpenses,
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Export Excel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void exportBorrowerDetailPdf(
+                    workspace,
+                    selectedBorrowerDetail.borrowerName,
+                    selectedBorrowerDetail.loans,
+                    selectedBorrowerDetail.expenses,
+                    loanExpenses,
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                <span>Export PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBorrowerFilter('ALL')}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md cursor-pointer whitespace-nowrap"
+              >
+                Show All Borrowers
+              </button>
+            </div>
           </div>
 
           {/* Key Figures */}
