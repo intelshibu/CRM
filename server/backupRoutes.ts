@@ -193,6 +193,9 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
     ['gst_payments', 'bank_account_name', "ALTER TABLE gst_payments ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
     ['loan_expenses', 'bank_account_id', "ALTER TABLE loan_expenses ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode"],
     ['loan_expenses', 'bank_account_name', "ALTER TABLE loan_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id"],
+    ['loan_expenses', 'title', "ALTER TABLE loan_expenses ADD COLUMN title VARCHAR(160) NOT NULL DEFAULT '' AFTER expense_type"],
+    ['loan_expenses', 'paid_to', "ALTER TABLE loan_expenses ADD COLUMN paid_to VARCHAR(120) NOT NULL DEFAULT '' AFTER title"],
+    ['loan_expenses', 'project_expense_id', "ALTER TABLE loan_expenses ADD COLUMN project_expense_id VARCHAR(128) NOT NULL DEFAULT '' AFTER paid_to"],
     ['invoices', 'gst_hold_status', "ALTER TABLE invoices ADD COLUMN gst_hold_status VARCHAR(16) NOT NULL DEFAULT 'None' AFTER status"],
     ['invoices', 'gst_hold_amount', 'ALTER TABLE invoices ADD COLUMN gst_hold_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER gst_hold_status'],
     ['invoices', 'gst_released_date', "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount"],
@@ -517,6 +520,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         )
           ? (d.expense_type as LoanExpenseType)
           : 'Misc Exp',
+        title: String(d.title ?? ''),
+        paidTo: String(d.paid_to ?? ''),
+        projectExpenseId: String(d.project_expense_id ?? ''),
         amount: Number(d.amount ?? 0),
         paymentMode: coerceLoanPaymentMode(d.payment_mode),
         bankAccountId: String(d.bank_account_id ?? ''),
@@ -1332,8 +1338,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           const leBankId = clampString(String(d.bankAccountId ?? ''), 128);
           const leBankName = leBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
           await conn.query(
-            `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, bank_account_id, bank_account_name, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, title, paid_to, project_expense_id, amount, payment_mode, bank_account_id, bank_account_name, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                loan_id = VALUES(loan_id),
                borrower_name = VALUES(borrower_name),
@@ -1342,6 +1348,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                client_name = VALUES(client_name),
                expense_date = VALUES(expense_date),
                expense_type = VALUES(expense_type),
+               title = VALUES(title),
+               paid_to = VALUES(paid_to),
+               project_expense_id = VALUES(project_expense_id),
                amount = VALUES(amount),
                payment_mode = VALUES(payment_mode),
                bank_account_id = VALUES(bank_account_id),
@@ -1357,6 +1366,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.clientName ?? ''), BLUEPRINT_LIMITS.LoanExpense.clientName.maxLength),
               clampString(String(d.expenseDate ?? ''), 10),
               expType,
+              clampString(String(d.title ?? ''), BLUEPRINT_LIMITS.LoanExpense.title.maxLength),
+              clampString(String(d.paidTo ?? ''), BLUEPRINT_LIMITS.LoanExpense.paidTo.maxLength),
+              clampString(String(d.projectExpenseId ?? ''), BLUEPRINT_LIMITS.LoanExpense.projectExpenseId.maxLength),
               toNum(d.amount),
               coerceLoanPaymentMode(d.paymentMode),
               leBankId,

@@ -150,6 +150,18 @@ export function ProjectExpensesView({
     return entry.amount;
   };
 
+  const suggestNextVoucherNo = (): string => {
+    let maxNum = 0;
+    for (const p of projectExpenses) {
+      const match = /^EXP-(\d+)$/i.exec((p.voucherNo || '').trim());
+      if (match) {
+        const n = Number.parseInt(match[1], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    return `EXP-${maxNum + 1}`;
+  };
+
   const openCreateModal = () => {
     setEditingEntry(null);
     setForm({
@@ -162,7 +174,7 @@ export function ProjectExpensesView({
       paymentMode: 'Bank Transfer',
       bankAccountId: activeBankAccounts[0]?.id ?? '',
       status: '',
-      voucherNo: `EXP-${new Date().getFullYear()}-${String(projectExpenses.length + 101)}`,
+      voucherNo: suggestNextVoucherNo(),
       remarks: '',
     });
     setFormError(null);
@@ -231,7 +243,7 @@ export function ProjectExpensesView({
       bankAccountName,
       status: form.status,
       voucherNo: form.voucherNo,
-      remarks: form.remarks,
+      remarks: '',
     };
 
     const oldPaid = editingEntry ? getPaidEffect(editingEntry) : 0;
@@ -435,11 +447,9 @@ export function ProjectExpensesView({
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-medium text-slate-900">{entry.title}</div>
-                      <div className="text-xs text-slate-500">
-                        {entry.paidTo ? `Paid to: ${entry.paidTo}` : ''}
-                        {entry.paidTo && entry.remarks ? ' · ' : ''}
-                        {entry.remarks}
-                      </div>
+                      {entry.paidTo && (
+                        <div className="text-xs text-slate-500">Paid to: {entry.paidTo}</div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
                       {entry.category}
@@ -692,17 +702,6 @@ export function ProjectExpensesView({
                 ))}
               </select>
             </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Remarks</label>
-            <textarea
-              rows={2}
-              maxLength={BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength}
-              value={form.remarks}
-              onChange={(e) => setForm({ ...form, remarks: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-            />
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-2">

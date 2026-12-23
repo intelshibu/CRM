@@ -122,6 +122,9 @@ export const BLUEPRINT_LIMITS = {
     borrowerName: { minLength: 1, maxLength: 120 },
     workOrderNo: { minLength: 0, maxLength: 64 },
     clientName: { minLength: 1, maxLength: 120 },
+    title: { minLength: 1, maxLength: 160 },
+    paidTo: { minLength: 0, maxLength: 120 },
+    projectExpenseId: { minLength: 0, maxLength: 128 },
     expenseTypes: [
       'Transportation',
       'Material Purchase',

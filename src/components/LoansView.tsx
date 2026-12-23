@@ -66,8 +66,32 @@ interface RepaymentDraft {
 type LoanPaymentKind = 'none' | 'part' | 'full';
 type InstallmentPaymentKind = 'full' | 'part';
 
-function getLoanExpenseVoucherNo(loanExpenseId: string): string {
+function getLegacyLoanExpenseVoucherNo(loanExpenseId: string): string {
   return `LE-${loanExpenseId}`.slice(0, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength);
+}
+
+function suggestNextLoanExpenseVoucherNo(projectExpenses: ProjectExpense[]): string {
+  let maxNum = 0;
+  for (const p of projectExpenses) {
+    const match = /^LE-(\d+)$/i.exec((p.voucherNo || '').trim());
+    if (match) {
+      const n = Number.parseInt(match[1], 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  return `LE-${maxNum + 1}`;
+}
+
+function findLinkedProjectExpense(
+  exp: Pick<LoanExpense, 'id' | 'projectExpenseId'>,
+  projectExpenses: ProjectExpense[],
+): ProjectExpense | undefined {
+  if (exp.projectExpenseId) {
+    const byId = projectExpenses.find((p) => p.id === exp.projectExpenseId);
+    if (byId) return byId;
+  }
+  const legacyVoucher = getLegacyLoanExpenseVoucherNo(exp.id);
+  return projectExpenses.find((p) => p.voucherNo === legacyVoucher);
 }
 
 function mapLoanExpenseTypeToProjectCategory(type: LoanExpenseType): string {
@@ -154,6 +178,8 @@ export function LoansView({
     workOrderId: '',
     expenseDate: todayIsoDate(),
     expenseType: BLUEPRINT_LIMITS.LoanExpense.expenseTypes[0] as LoanExpenseType,
+    title: '',
+    paidTo: '',
     amount: '',
     paymentMode: 'Bank Transfer' as PaymentMode,
     bankAccountId: '',
@@ -292,6 +318,8 @@ export function LoansView({
           exp.borrowerName.toLowerCase().includes(q) ||
           exp.clientName.toLowerCase().includes(q) ||
           exp.expenseType.toLowerCase().includes(q) ||
+          (exp.title ?? '').toLowerCase().includes(q) ||
+          (exp.paidTo ?? '').toLowerCase().includes(q) ||
           exp.paymentMode.toLowerCase().includes(q) ||
           exp.remarks.toLowerCase().includes(q)
         );
@@ -765,6 +793,8 @@ export function LoansView({
       workOrderId: '',
       expenseDate: todayIsoDate(),
       expenseType: BLUEPRINT_LIMITS.LoanExpense.expenseTypes[0],
+      title: '',
+      paidTo: '',
       amount: '',
       paymentMode: 'Bank Transfer',
       bankAccountId: activeBankAccounts[0]?.id ?? '',
@@ -786,6 +816,8 @@ export function LoansView({
       workOrderId: isNoClient ? NO_CLIENT_VALUE : (matchedWo?.id ?? exp.workOrderId),
       expenseDate: exp.expenseDate,
       expenseType: exp.expenseType,
+      title: exp.title || exp.expenseType,
+      paidTo: exp.paidTo || '',
       amount: String(exp.amount),
       paymentMode: exp.paymentMode,
       bankAccountId: exp.bankAccountId || '',
@@ -816,6 +848,12 @@ export function LoansView({
       setExpenseError('Expense Date is required.');
       return;
     }
+    const title = expenseForm.title.trim().slice(0, BLUEPRINT_LIMITS.LoanExpense.title.maxLength);
+    if (!title) {
+      setExpenseError('Expense Title / Particulars is required.');
+      return;
+    }
+    const paidTo = expenseForm.paidTo.trim().slice(0, BLUEPRINT_LIMITS.LoanExpense.paidTo.maxLength);
     const amount = Math.round(Number(expenseForm.amount || 0) * 100) / 100;
     if (!Number.isFinite(amount) || amount <= 0) {
       setExpenseError('Expense Amount must be greater than zero.');
@@ -839,21 +877,6 @@ export function LoansView({
       : undefined;
     const bankAccountId = selectedBank ? selectedBank.id : '';
     const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
-
-    const payload = {
-      loanId: loan.id,
-      borrowerName: loan.borrowerName,
-      workOrderId: isNoClient ? '' : wo!.id,
-      workOrderNo: isNoClient ? '' : wo!.workOrderNo,
-      clientName: isNoClient ? 'None' : (wo!.clientName || wo!.title),
-      expenseDate: expenseForm.expenseDate,
-      expenseType: expenseForm.expenseType,
-      amount,
-      paymentMode: expenseForm.paymentMode,
-      bankAccountId,
-      bankAccountName,
-      remarks: expenseForm.remarks.trim(),
-    };
 
     const oldPaid = editingExpense?.bankAccountId ? editingExpense.amount : 0;
     const newPaid = bankAccountId ? amount : 0;
@@ -880,14 +903,74 @@ export function LoansView({
       }
     }
 
+    const existingLinkedProj = editingExpense
+      ? findLinkedProjectExpense(editingExpense, projectExpenses)
+      : undefined;
+
     setSaving(true);
+    let createdProjIdForRollback: string | null = null;
     try {
-      let savedExpenseId: string;
+      // Sync to Project Expenses only when a real Client Name is selected (never for None).
+      let nextProjectExpenseId = '';
+      if (!isNoClient && wo) {
+        const projStatus: ProjectExpenseStatus = bankAccountId ? 'Paid' : 'Unpaid';
+        const existingVoucher = (existingLinkedProj?.voucherNo ?? '').trim();
+        const isLegacyVoucher = /^LE-lnx_/i.test(existingVoucher);
+        const voucherNo =
+          existingVoucher && !isLegacyVoucher
+            ? existingVoucher
+            : suggestNextLoanExpenseVoucherNo(projectExpenses);
+        const projPayload = {
+          workOrderId: wo.id,
+          workOrderNo: wo.workOrderNo,
+          expenseDate: expenseForm.expenseDate,
+          category: mapLoanExpenseTypeToProjectCategory(expenseForm.expenseType),
+          title,
+          paidTo,
+          amount,
+          paymentMode: expenseForm.paymentMode,
+          bankAccountId,
+          bankAccountName,
+          status: projStatus,
+          voucherNo,
+          remarks: '',
+        };
+        if (existingLinkedProj) {
+          await updateProjectExpense(existingLinkedProj.id, projPayload);
+          nextProjectExpenseId = existingLinkedProj.id;
+        } else {
+          nextProjectExpenseId = await createProjectExpense(uid, projPayload);
+          createdProjIdForRollback = nextProjectExpenseId;
+        }
+      }
+
+      const payload = {
+        loanId: loan.id,
+        borrowerName: loan.borrowerName,
+        workOrderId: isNoClient ? '' : wo!.id,
+        workOrderNo: isNoClient ? '' : wo!.workOrderNo,
+        clientName: isNoClient ? 'None' : (wo!.clientName || wo!.title),
+        expenseDate: expenseForm.expenseDate,
+        expenseType: expenseForm.expenseType,
+        title,
+        paidTo,
+        projectExpenseId: nextProjectExpenseId,
+        amount,
+        paymentMode: expenseForm.paymentMode,
+        bankAccountId,
+        bankAccountName,
+        remarks: expenseForm.remarks.trim(),
+      };
+
       if (editingExpense) {
         await updateLoanExpense(editingExpense.id, payload);
-        savedExpenseId = editingExpense.id;
       } else {
-        savedExpenseId = await createLoanExpense(uid, payload);
+        await createLoanExpense(uid, payload);
+      }
+      createdProjIdForRollback = null;
+
+      if (isNoClient && existingLinkedProj) {
+        await deleteProjectExpense(existingLinkedProj.id);
       }
 
       if (netByBank.size > 0) {
@@ -901,43 +984,15 @@ export function LoansView({
         );
       }
 
-      // Sync to Project Expenses only when a real Client Name is selected (never for None).
-      const linkedVoucherNo = getLoanExpenseVoucherNo(savedExpenseId);
-      const existingLinkedProj = projectExpenses.find((p) => p.voucherNo === linkedVoucherNo);
-      if (!isNoClient && wo) {
-        const projStatus: ProjectExpenseStatus = bankAccountId ? 'Paid' : 'Unpaid';
-        const projRemarks = `From Loan (${loan.borrowerName})${
-          payload.remarks ? ` — ${payload.remarks}` : ''
-        }`.slice(0, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength);
-        const projPayload = {
-          workOrderId: wo.id,
-          workOrderNo: wo.workOrderNo,
-          expenseDate: payload.expenseDate,
-          category: mapLoanExpenseTypeToProjectCategory(payload.expenseType),
-          title: `${payload.expenseType} — ${loan.borrowerName}`.slice(
-            0,
-            BLUEPRINT_LIMITS.ProjectExpense.title.maxLength,
-          ),
-          paidTo: loan.borrowerName.slice(0, BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength),
-          amount: payload.amount,
-          paymentMode: payload.paymentMode,
-          bankAccountId: payload.bankAccountId,
-          bankAccountName: payload.bankAccountName,
-          status: projStatus,
-          voucherNo: linkedVoucherNo,
-          remarks: projRemarks,
-        };
-        if (existingLinkedProj) {
-          await updateProjectExpense(existingLinkedProj.id, projPayload);
-        } else {
-          await createProjectExpense(uid, projPayload);
-        }
-      } else if (existingLinkedProj) {
-        await deleteProjectExpense(existingLinkedProj.id);
-      }
-
       setExpenseModalOpen(false);
     } catch (err) {
+      if (createdProjIdForRollback) {
+        try {
+          await deleteProjectExpense(createdProjIdForRollback);
+        } catch {
+          // Best-effort cleanup if creating the loan expense failed after creating the mirrored row.
+        }
+      }
       setExpenseError(err instanceof Error ? err.message : 'Failed to save loan expense.');
     } finally {
       setSaving(false);
@@ -948,8 +1003,7 @@ export function LoansView({
     setExpActionError(null);
     try {
       await deleteLoanExpense(exp.id);
-      const linkedVoucherNo = getLoanExpenseVoucherNo(exp.id);
-      const existingLinkedProj = projectExpenses.find((p) => p.voucherNo === linkedVoucherNo);
+      const existingLinkedProj = findLinkedProjectExpense(exp, projectExpenses);
       if (existingLinkedProj) {
         await deleteProjectExpense(existingLinkedProj.id);
       }
@@ -1502,12 +1556,20 @@ export function LoansView({
                           {exp.clientName}
                         </td>
                         <td className="py-3 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
-                          {exp.expenseType}
+                          <div>{exp.expenseType}</div>
+                          {exp.title && (
+                            <div className="text-[11px] font-normal text-slate-600 max-w-[200px] truncate">
+                              {exp.title}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           <div className="text-xs font-medium text-slate-800">
                             {exp.paymentMode}
                           </div>
+                          {exp.paidTo && (
+                            <div className="text-[11px] text-slate-600">Paid to: {exp.paidTo}</div>
+                          )}
                           {exp.bankAccountName && (
                             <div className="text-[11px] text-blue-700">{exp.bankAccountName}</div>
                           )}
@@ -2197,18 +2259,49 @@ export function LoansView({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Expense Amount *
+              Expense Title / Particulars *
             </label>
             <input
-              type="number"
-              min="0.01"
-              step="0.01"
+              type="text"
               required
-              value={expenseForm.amount}
-              onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
-              placeholder="0.00"
-              className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              maxLength={BLUEPRINT_LIMITS.LoanExpense.title.maxLength}
+              value={expenseForm.title}
+              onChange={(e) => setExpenseForm({ ...expenseForm, title: e.target.value })}
+              placeholder="e.g., Crane Hire, Diesel Fuel, Testing Lab Fee"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
             />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Paid To
+              </label>
+              <input
+                type="text"
+                maxLength={BLUEPRINT_LIMITS.LoanExpense.paidTo.maxLength}
+                value={expenseForm.paidTo}
+                onChange={(e) => setExpenseForm({ ...expenseForm, paidTo: e.target.value })}
+                placeholder="Party / Agency / Person name"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Expense Amount *
+              </label>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                value={expenseForm.amount}
+                onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
+                placeholder="0.00"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

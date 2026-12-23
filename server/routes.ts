@@ -790,6 +790,9 @@ export function createApiRouter(): Router {
           client_name VARCHAR(120) NOT NULL,
           expense_date VARCHAR(10) NOT NULL DEFAULT '',
           expense_type VARCHAR(48) NOT NULL DEFAULT 'Misc Exp',
+          title VARCHAR(160) NOT NULL DEFAULT '',
+          paid_to VARCHAR(120) NOT NULL DEFAULT '',
+          project_expense_id VARCHAR(128) NOT NULL DEFAULT '',
           amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
           payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
           remarks VARCHAR(300) NOT NULL DEFAULT '',
@@ -852,6 +855,21 @@ export function createApiRouter(): Router {
           'loan_expenses',
           'bank_account_name',
           "ALTER TABLE loan_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id",
+        ],
+        [
+          'loan_expenses',
+          'title',
+          "ALTER TABLE loan_expenses ADD COLUMN title VARCHAR(160) NOT NULL DEFAULT '' AFTER expense_type",
+        ],
+        [
+          'loan_expenses',
+          'paid_to',
+          "ALTER TABLE loan_expenses ADD COLUMN paid_to VARCHAR(120) NOT NULL DEFAULT '' AFTER title",
+        ],
+        [
+          'loan_expenses',
+          'project_expense_id',
+          "ALTER TABLE loan_expenses ADD COLUMN project_expense_id VARCHAR(128) NOT NULL DEFAULT '' AFTER paid_to",
         ],
         [
           'loans',
@@ -2138,6 +2156,9 @@ export function createApiRouter(): Router {
         )
           ? (d.expense_type as LoanExpenseType)
           : 'Misc Exp',
+        title: String(d.title ?? ''),
+        paidTo: String(d.paid_to ?? ''),
+        projectExpenseId: String(d.project_expense_id ?? ''),
         amount: Number(d.amount ?? 0),
         paymentMode: coerceLoanPaymentMode(d.payment_mode),
         bankAccountId: String(d.bank_account_id ?? ''),
@@ -3547,6 +3568,12 @@ export function createApiRouter(): Router {
       ).includes(String(b.expenseType ?? ''))
         ? (b.expenseType as LoanExpenseType)
         : 'Misc Exp';
+      const title = clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.LoanExpense.title.maxLength);
+      const paidTo = clampString(String(b.paidTo ?? ''), BLUEPRINT_LIMITS.LoanExpense.paidTo.maxLength);
+      const projectExpenseId = clampString(
+        String(b.projectExpenseId ?? ''),
+        BLUEPRINT_LIMITS.LoanExpense.projectExpenseId.maxLength,
+      );
       const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
       const bankAccountName = bankAccountId
         ? clampString(String(b.bankAccountName ?? ''), 160)
@@ -3554,8 +3581,8 @@ export function createApiRouter(): Router {
       const id = makeId('lnx');
       await pool.query(
         `INSERT INTO loan_expenses
-         (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, amount, payment_mode, bank_account_id, bank_account_name, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, title, paid_to, project_expense_id, amount, payment_mode, bank_account_id, bank_account_name, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3566,6 +3593,9 @@ export function createApiRouter(): Router {
           clientName,
           String(b.expenseDate),
           expenseType,
+          title,
+          paidTo,
+          projectExpenseId,
           amount,
           coerceLoanPaymentMode(b.paymentMode),
           bankAccountId,
@@ -3613,6 +3643,12 @@ export function createApiRouter(): Router {
       ).includes(String(b.expenseType ?? ''))
         ? (b.expenseType as LoanExpenseType)
         : 'Misc Exp';
+      const title = clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.LoanExpense.title.maxLength);
+      const paidTo = clampString(String(b.paidTo ?? ''), BLUEPRINT_LIMITS.LoanExpense.paidTo.maxLength);
+      const projectExpenseId = clampString(
+        String(b.projectExpenseId ?? ''),
+        BLUEPRINT_LIMITS.LoanExpense.projectExpenseId.maxLength,
+      );
       const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
       const bankAccountName = bankAccountId
         ? clampString(String(b.bankAccountName ?? ''), 160)
@@ -3620,7 +3656,8 @@ export function createApiRouter(): Router {
       await pool.query(
         `UPDATE loan_expenses SET
            loan_id = ?, borrower_name = ?, work_order_id = ?, work_order_no = ?, client_name = ?,
-           expense_date = ?, expense_type = ?, amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, remarks = ?
+           expense_date = ?, expense_type = ?, title = ?, paid_to = ?, project_expense_id = ?,
+           amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, remarks = ?
          WHERE id = ? AND owner_id = ?`,
         [
           loanId,
@@ -3630,6 +3667,9 @@ export function createApiRouter(): Router {
           clientName,
           String(b.expenseDate),
           expenseType,
+          title,
+          paidTo,
+          projectExpenseId,
           amount,
           coerceLoanPaymentMode(b.paymentMode),
           bankAccountId,

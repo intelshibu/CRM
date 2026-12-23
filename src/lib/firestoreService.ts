@@ -615,6 +615,9 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       )
         ? (d.expenseType as LoanExpenseType)
         : 'Misc Exp',
+      title: String(d.title ?? ''),
+      paidTo: String(d.paidTo ?? ''),
+      projectExpenseId: String(d.projectExpenseId ?? ''),
       amount: Number(d.amount ?? 0),
       paymentMode: coerceLoanPaymentMode(d.paymentMode),
       bankAccountId: String(d.bankAccountId ?? ''),
@@ -2239,6 +2242,12 @@ export async function createLoanExpense(
   ).includes(input.expenseType)
     ? input.expenseType
     : 'Misc Exp';
+  const title = clampString(String(input.title ?? ''), BLUEPRINT_LIMITS.LoanExpense.title.maxLength);
+  const paidTo = clampString(String(input.paidTo ?? ''), BLUEPRINT_LIMITS.LoanExpense.paidTo.maxLength);
+  const projectExpenseId = clampString(
+    String(input.projectExpenseId ?? ''),
+    BLUEPRINT_LIMITS.LoanExpense.projectExpenseId.maxLength,
+  );
   const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
@@ -2253,6 +2262,9 @@ export async function createLoanExpense(
       clientName: clampString(input.clientName, BLUEPRINT_LIMITS.LoanExpense.clientName.maxLength),
       expenseDate: input.expenseDate,
       expenseType,
+      title,
+      paidTo,
+      projectExpenseId,
       amount,
       paymentMode: coerceLoanPaymentMode(input.paymentMode),
       bankAccountId,
@@ -2286,6 +2298,12 @@ export async function updateLoanExpense(
   ).includes(input.expenseType)
     ? input.expenseType
     : 'Misc Exp';
+  const title = clampString(String(input.title ?? ''), BLUEPRINT_LIMITS.LoanExpense.title.maxLength);
+  const paidTo = clampString(String(input.paidTo ?? ''), BLUEPRINT_LIMITS.LoanExpense.paidTo.maxLength);
+  const projectExpenseId = clampString(
+    String(input.projectExpenseId ?? ''),
+    BLUEPRINT_LIMITS.LoanExpense.projectExpenseId.maxLength,
+  );
   const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
@@ -2299,6 +2317,9 @@ export async function updateLoanExpense(
       clientName: clampString(input.clientName, BLUEPRINT_LIMITS.LoanExpense.clientName.maxLength),
       expenseDate: input.expenseDate,
       expenseType,
+      title,
+      paidTo,
+      projectExpenseId,
       amount,
       paymentMode: coerceLoanPaymentMode(input.paymentMode),
       bankAccountId,
