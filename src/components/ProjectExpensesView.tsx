@@ -11,7 +11,7 @@ import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankB
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportProjectExpensesExcel } from '../lib/excelExport';
 import { exportProjectExpensesPdf } from '../lib/pdfExport';
-import { BLUEPRINT_LIMITS } from '../lib/validation';
+import { BLUEPRINT_LIMITS, suggestNextProjectExpenseVoucherNo } from '../lib/validation';
 import type {
   BankAccount,
   CurrencyCode,
@@ -169,23 +169,6 @@ export function ProjectExpensesView({
     return entry.amount;
   };
 
-  const suggestNextVoucherNo = (): string => {
-    const year = new Date().getFullYear();
-    const pattern = new RegExp(`^EXP-${year}-(\\d+)$`, 'i');
-    let maxNum = 100;
-    let foundYearMatch = false;
-    for (const p of projectExpenses) {
-      const match = pattern.exec((p.voucherNo || '').trim());
-      if (match) {
-        foundYearMatch = true;
-        const n = Number.parseInt(match[1], 10);
-        if (Number.isFinite(n) && n > maxNum) maxNum = n;
-      }
-    }
-    const nextNum = foundYearMatch ? maxNum + 1 : Math.max(maxNum + 1, projectExpenses.length + 101);
-    return `EXP-${year}-${nextNum}`;
-  };
-
   const openCreateModal = () => {
     setEditingEntry(null);
     setForm({
@@ -198,7 +181,7 @@ export function ProjectExpensesView({
       paymentMode: 'Bank Transfer',
       bankAccountId: activeBankAccounts[0]?.id ?? '',
       status: '',
-      voucherNo: suggestNextVoucherNo(),
+      voucherNo: suggestNextProjectExpenseVoucherNo(projectExpenses),
       remarks: '',
     });
     setFormError(null);
@@ -207,6 +190,10 @@ export function ProjectExpensesView({
 
   const openEditModal = (entry: ProjectExpense) => {
     setEditingEntry(entry);
+    const rawVoucher = (entry.voucherNo || '').trim();
+    const voucherNo = /^LE-\d+$/i.test(rawVoucher)
+      ? suggestNextProjectExpenseVoucherNo(projectExpenses)
+      : entry.voucherNo;
     setForm({
       workOrderId: entry.workOrderId,
       expenseDate: entry.expenseDate,
@@ -217,7 +204,7 @@ export function ProjectExpensesView({
       paymentMode: entry.paymentMode || 'None',
       bankAccountId: entry.bankAccountId || '',
       status: entry.status === 'Unpaid' ? 'Unpaid' : 'Paid',
-      voucherNo: entry.voucherNo,
+      voucherNo,
       remarks: entry.remarks,
     });
     setFormError(null);

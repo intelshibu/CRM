@@ -263,6 +263,25 @@ export function clampString(val: string, max: number): string {
   return val.trim().slice(0, max);
 }
 
+export function suggestNextProjectExpenseVoucherNo(
+  existing: { voucherNo?: string }[],
+  year: number = new Date().getFullYear(),
+): string {
+  const pattern = new RegExp(`^EXP-${year}-(\\d+)$`, 'i');
+  let maxNum = 100;
+  let foundYearMatch = false;
+  for (const item of existing) {
+    const match = pattern.exec((item.voucherNo || '').trim());
+    if (match) {
+      foundYearMatch = true;
+      const n = Number.parseInt(match[1], 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  const nextNum = foundYearMatch ? maxNum + 1 : Math.max(maxNum + 1, existing.length + 101);
+  return `EXP-${year}-${nextNum}`;
+}
+
 export function isValidDateStr(val: string): boolean {
   return BLUEPRINT_LIMITS.date.pattern.test(val);
 }

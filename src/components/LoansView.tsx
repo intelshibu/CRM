@@ -28,7 +28,7 @@ import { applyBankBalanceAdjustments, buildBankAccountLabel, type BankBalanceDel
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportLoanExpensesExcel, exportLoansExcel } from '../lib/excelExport';
 import { exportLoanExpensesPdf, exportLoansPdf } from '../lib/pdfExport';
-import { BLUEPRINT_LIMITS } from '../lib/validation';
+import { BLUEPRINT_LIMITS, suggestNextProjectExpenseVoucherNo } from '../lib/validation';
 import type {
   BankAccount,
   CurrencyCode,
@@ -68,18 +68,6 @@ type InstallmentPaymentKind = 'full' | 'part';
 
 function getLegacyLoanExpenseVoucherNo(loanExpenseId: string): string {
   return `LE-${loanExpenseId}`.slice(0, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength);
-}
-
-function suggestNextLoanExpenseVoucherNo(projectExpenses: ProjectExpense[]): string {
-  let maxNum = 0;
-  for (const p of projectExpenses) {
-    const match = /^LE-(\d+)$/i.exec((p.voucherNo || '').trim());
-    if (match) {
-      const n = Number.parseInt(match[1], 10);
-      if (Number.isFinite(n) && n > maxNum) maxNum = n;
-    }
-  }
-  return `LE-${maxNum + 1}`;
 }
 
 function findLinkedProjectExpense(
@@ -943,11 +931,11 @@ export function LoansView({
       if (!isNoClient && wo) {
         const projStatus: ProjectExpenseStatus = bankAccountId ? 'Paid' : 'Unpaid';
         const existingVoucher = (existingLinkedProj?.voucherNo ?? '').trim();
-        const isLegacyVoucher = /^LE-lnx_/i.test(existingVoucher);
+        const isLegacyVoucher = /^LE-\d+$/i.test(existingVoucher) || /^LE-lnx_/i.test(existingVoucher);
         const voucherNo =
           existingVoucher && !isLegacyVoucher
             ? existingVoucher
-            : suggestNextLoanExpenseVoucherNo(projectExpenses);
+            : suggestNextProjectExpenseVoucherNo(projectExpenses);
         const projPayload = {
           workOrderId: wo.id,
           workOrderNo: wo.workOrderNo,
