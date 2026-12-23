@@ -41,6 +41,14 @@ import type { InvoiceInput, OperationsState, ProjectBillInput } from './firestor
 
 type OperationsSnapshot = Omit<OperationsState, 'loading'>;
 
+const mariaBankPatchListeners = new Set<(id: string, fields: Omit<BankAccount, 'id' | 'ownerId'>) => void>();
+
+function emitMariaBankPatch(id: string, fields: Omit<BankAccount, 'id' | 'ownerId'>): void {
+  for (const cb of mariaBankPatchListeners) {
+    cb(id, fields);
+  }
+}
+
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   const SLICE = 0x8000;
@@ -105,11 +113,17 @@ export function useMariaOperationsData(
     let cancelled = false;
     let initialLoad = true;
     let inFlight = false;
+    let pendingRefresh = false;
     let lastFetchAt = 0;
 
     const load = async (force = false) => {
       const now = Date.now();
-      if (inFlight) return;
+      if (inFlight) {
+        if (force) {
+          pendingRefresh = true;
+        }
+        return;
+      }
       if (!force && !initialLoad && now - lastFetchAt < 1500) return;
       inFlight = true;
       lastFetchAt = now;
@@ -128,8 +142,22 @@ export function useMariaOperationsData(
         if (!cancelled) {
           setLoading(false);
           initialLoad = false;
+          if (pendingRefresh) {
+            pendingRefresh = false;
+            void load(true);
+          }
         }
       }
+    };
+
+    const handleBankPatch = (id: string, fields: Omit<BankAccount, 'id' | 'ownerId'>) => {
+      if (cancelled) return;
+      setData((prev) => ({
+        ...prev,
+        bankAccounts: prev.bankAccounts.map((acc) =>
+          acc.id === id ? { ...acc, ...fields } : acc,
+        ),
+      }));
     };
 
     const handleFocus = () => {
@@ -145,12 +173,14 @@ export function useMariaOperationsData(
     const unsub = subscribeOperationsRefresh(() => {
       void load(true);
     });
+    mariaBankPatchListeners.add(handleBankPatch);
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       cancelled = true;
       unsub();
+      mariaBankPatchListeners.delete(handleBankPatch);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
@@ -598,6 +628,7 @@ export async function updateBankAccountMaria(
     method: 'PATCH',
     body: JSON.stringify(input),
   });
+  emitMariaBankPatch(id, input);
   notifyOperationsRefresh();
 }
 

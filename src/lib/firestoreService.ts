@@ -198,9 +198,14 @@ type FirebaseCollectionKey =
   | 'projectBills';
 
 const firebaseRefreshListeners = new Set<(key?: FirebaseCollectionKey) => void>();
+const firebaseBankPatchListeners = new Set<(id: string, fields: Omit<BankAccount, 'id' | 'ownerId'>) => void>();
 
 function notifyFirebaseRefresh(key?: FirebaseCollectionKey): void {
   firebaseRefreshListeners.forEach((listener) => listener(key));
+}
+
+function emitFirebaseBankPatch(id: string, fields: Omit<BankAccount, 'id' | 'ownerId'>): void {
+  firebaseBankPatchListeners.forEach((listener) => listener(id, fields));
 }
 
 export function useOperationsData(authReady: boolean, uid: string | undefined): OperationsState {
@@ -305,16 +310,18 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       setter: (items: T[]) => void,
       mapper: (id: string, data: Record<string, unknown>) => T,
     ) => {
+      let reqSeq = 0;
       const loadCollection = async () => {
+        const mySeq = ++reqSeq;
         try {
           const q = query(collection(db, colName), where('ownerId', '==', uid), limit(150));
           const snap = await getDocs(q);
-          if (cancelled) return;
+          if (cancelled || mySeq !== reqSeq) return;
           const items = snap.docs.map((d) => mapper(d.id, d.data() as Record<string, unknown>));
           setter(items);
           markLoaded(colName);
         } catch (err) {
-          markLoaded(colName);
+          if (mySeq === reqSeq) markLoaded(colName);
           handleFirestoreError(err, OperationType.LIST, colName);
         }
       };
@@ -786,12 +793,21 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         loaders.forEach((loader) => void loader());
       }
     };
+    const handleBankPatch = (id: string, fields: Omit<BankAccount, 'id' | 'ownerId'>) => {
+      if (cancelled) return;
+      setBankAccounts((prev) =>
+        prev.map((acc) => (acc.id === id ? { ...acc, ...fields } : acc)),
+      );
+    };
+
     firebaseRefreshListeners.add(refreshListener);
+    firebaseBankPatchListeners.add(handleBankPatch);
     loaders.forEach((loader) => void loader());
 
     return () => {
       cancelled = true;
       firebaseRefreshListeners.delete(refreshListener);
+      firebaseBankPatchListeners.delete(handleBankPatch);
     };
   }, [authReady, uid]);
 
@@ -2434,6 +2450,7 @@ export async function updateBankAccount(
       ...fields,
       updatedAt: serverTimestamp(),
     });
+    emitFirebaseBankPatch(id, fields);
     notifyFirebaseRefresh('bankAccounts');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

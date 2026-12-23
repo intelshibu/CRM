@@ -666,17 +666,31 @@ export function LoansView({
 
   const handleDeleteLoan = async (loan: Loan) => {
     setLoanActionError(null);
+    const linkedExpenses = loanExpenses.filter((exp) => exp.loanId === loan.id);
     const repaymentRefunds = collectRepaymentBankDeltas(loan.repayments, 1);
+    const expenseRefunds: BankBalanceDelta[] = linkedExpenses
+      .filter((exp) => exp.amount > 0 && Boolean(exp.bankAccountId))
+      .map((exp) => ({ bankAccountId: exp.bankAccountId!, delta: exp.amount }));
     const loanReceiptRefund =
       loan.bankAccountId && loan.loanAmount > 0
         ? [{ bankAccountId: loan.bankAccountId, delta: -loan.loanAmount }]
         : [];
+    const allDeltas = [...loanReceiptRefund, ...repaymentRefunds, ...expenseRefunds];
     try {
+      const deletedProjIds = new Set<string>();
+      for (const exp of linkedExpenses) {
+        const linkedProj = findLinkedProjectExpense(exp, projectExpenses);
+        if (linkedProj && !deletedProjIds.has(linkedProj.id)) {
+          deletedProjIds.add(linkedProj.id);
+          await deleteProjectExpense(linkedProj.id);
+        }
+        await deleteLoanExpense(exp.id);
+      }
       await deleteLoan(loan.id);
-      if (repaymentRefunds.length > 0 || loanReceiptRefund.length > 0) {
+      if (allDeltas.length > 0) {
         await applyBankBalanceAdjustments(
           bankAccounts,
-          [...loanReceiptRefund, ...repaymentRefunds],
+          allDeltas,
           updateBankAccount,
           { allowFloorZero: true },
         );
@@ -763,19 +777,33 @@ export function LoansView({
       nextEntry,
     ];
 
+    if (nextEntry.bankAccountId) {
+      if (!selectedBank) {
+        setFormError('Selected bank account was not found. Please select an active bank account.');
+        return;
+      }
+      const available = Number(selectedBank.openingBalance) || 0;
+      if (available - roundedAmt < -0.005) {
+        setFormError(
+          `Insufficient balance in ${buildBankAccountLabel(selectedBank)}. Available: ${available.toFixed(2)}, Required deduction: ${roundedAmt.toFixed(2)}.`,
+        );
+        return;
+      }
+    }
+
     setSaving(true);
     try {
-      await applyBankBalanceAdjustments(
-        bankAccounts,
-        nextEntry.bankAccountId
-          ? [{ bankAccountId: nextEntry.bankAccountId, delta: -roundedAmt }]
-          : [],
-        updateBankAccount,
-      );
       await recordLoanPayment(paymentLoan.id, paymentLoan.loanAmount, {
         repayments: nextRepayments,
         paymentDetails: paymentForm.paymentDetails,
       });
+      if (nextEntry.bankAccountId) {
+        await applyBankBalanceAdjustments(
+          bankAccounts,
+          [{ bankAccountId: nextEntry.bankAccountId, delta: -roundedAmt }],
+          updateBankAccount,
+        );
+      }
       setPaymentLoan(null);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to record loan payment.');

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { FileDown, FileSpreadsheet, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import {
   createProjectExpense,
+  deleteLoanExpense,
   deleteProjectExpense,
   updateBankAccount,
   updateProjectExpense,
@@ -14,6 +15,7 @@ import { BLUEPRINT_LIMITS } from '../lib/validation';
 import type {
   BankAccount,
   CurrencyCode,
+  LoanExpense,
   ProjectExpense,
   ProjectExpensePaymentMode,
   ProjectExpenseStatus,
@@ -27,8 +29,24 @@ interface ProjectExpensesViewProps {
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   projectExpenses: ProjectExpense[];
+  loanExpenses: LoanExpense[];
   bankAccounts: BankAccount[];
   readOnly?: boolean;
+}
+
+function findLinkedLoanExpense(
+  entry: Pick<ProjectExpense, 'id' | 'voucherNo'>,
+  loanExpenses: LoanExpense[],
+): LoanExpense | undefined {
+  const byId = loanExpenses.find((le) => le.projectExpenseId === entry.id);
+  if (byId) return byId;
+  const voucher = (entry.voucherNo || '').trim();
+  if (/^LE-/i.test(voucher)) {
+    return loanExpenses.find(
+      (le) => `LE-${le.id}`.slice(0, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength) === voucher,
+    );
+  }
+  return undefined;
 }
 
 export function ProjectExpensesView({
@@ -36,6 +54,7 @@ export function ProjectExpensesView({
   workspace,
   workOrders,
   projectExpenses,
+  loanExpenses,
   bankAccounts,
   readOnly = false,
 }: ProjectExpensesViewProps) {
@@ -151,15 +170,20 @@ export function ProjectExpensesView({
   };
 
   const suggestNextVoucherNo = (): string => {
-    let maxNum = 0;
+    const year = new Date().getFullYear();
+    const pattern = new RegExp(`^EXP-${year}-(\\d+)$`, 'i');
+    let maxNum = 100;
+    let foundYearMatch = false;
     for (const p of projectExpenses) {
-      const match = /^EXP-(\d+)$/i.exec((p.voucherNo || '').trim());
+      const match = pattern.exec((p.voucherNo || '').trim());
       if (match) {
+        foundYearMatch = true;
         const n = Number.parseInt(match[1], 10);
         if (Number.isFinite(n) && n > maxNum) maxNum = n;
       }
     }
-    return `EXP-${maxNum + 1}`;
+    const nextNum = foundYearMatch ? maxNum + 1 : Math.max(maxNum + 1, projectExpenses.length + 101);
+    return `EXP-${year}-${nextNum}`;
   };
 
   const openCreateModal = () => {
@@ -274,13 +298,22 @@ export function ProjectExpensesView({
 
   const handleDelete = async (entry: ProjectExpense) => {
     setActionError(null);
-    const oldPaid = getPaidEffect(entry);
+    const linkedLoanExpense = findLinkedLoanExpense(entry, loanExpenses);
+    const refundBankId = linkedLoanExpense
+      ? (linkedLoanExpense.bankAccountId || '')
+      : (entry.bankAccountId || '');
+    const refundAmount = linkedLoanExpense
+      ? (linkedLoanExpense.bankAccountId ? linkedLoanExpense.amount : 0)
+      : getPaidEffect(entry);
     try {
       await deleteProjectExpense(entry.id);
-      if (oldPaid > 0 && entry.bankAccountId) {
+      if (linkedLoanExpense) {
+        await deleteLoanExpense(linkedLoanExpense.id);
+      }
+      if (refundAmount > 0 && refundBankId) {
         await applyBankBalanceAdjustments(
           bankAccounts,
-          [{ bankAccountId: entry.bankAccountId, delta: oldPaid }],
+          [{ bankAccountId: refundBankId, delta: refundAmount }],
           updateBankAccount,
         );
       }
