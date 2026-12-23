@@ -63,10 +63,18 @@ export function buildGstSummary(params: {
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
   invoiceScope: GstInvoiceScope;
+  paidVendorPurchaseIds?: Set<string>;
   projectFilter?: string;
   search?: string;
 }): GstSummaryData {
-  const { workOrders, invoices, vendorTransactions, gstPayments, invoiceScope } = params;
+  const {
+    workOrders,
+    invoices,
+    vendorTransactions,
+    gstPayments,
+    invoiceScope,
+    paidVendorPurchaseIds,
+  } = params;
   const projectFilter = params.projectFilter ?? 'ALL';
   const q = (params.search ?? '').trim().toLowerCase();
 
@@ -104,6 +112,13 @@ export function buildGstSummary(params: {
 
   const eligiblePurchases = vendorTransactions.filter((tx) => {
     if (tx.txType !== 'Purchase') return false;
+    if (
+      invoiceScope === 'PAID_ONLY' &&
+      paidVendorPurchaseIds &&
+      !paidVendorPurchaseIds.has(tx.id)
+    ) {
+      return false;
+    }
     const pKey = getGstProjectKey(tx.workOrderNo);
     if (projectFilter !== 'ALL' && pKey !== projectFilter) return false;
     if (q) {

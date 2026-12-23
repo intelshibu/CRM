@@ -536,6 +536,7 @@ function DashboardShell() {
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               invoices={ops.invoices}
+              vendors={ops.vendors}
               vendorTransactions={ops.vendorTransactions}
               gstPayments={ops.gstPayments}
               bankAccounts={ops.bankAccounts}

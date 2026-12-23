@@ -17,12 +17,14 @@ import {
 } from '../lib/gstSummary';
 import { exportGstReportPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
+import { computeVendorSettlement } from '../lib/vendorSettlement';
 import type {
   BankAccount,
   CurrencyCode,
   GstPayment,
   Invoice,
   PaymentMode,
+  Vendor,
   VendorTransaction,
   WorkOrder,
   WorkspaceProfile,
@@ -34,6 +36,7 @@ interface GstViewProps {
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   invoices: Invoice[];
+  vendors?: Vendor[];
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
   bankAccounts: BankAccount[];
@@ -49,6 +52,7 @@ export function GstView({
   workspace,
   workOrders,
   invoices,
+  vendors = [],
   vendorTransactions,
   gstPayments,
   bankAccounts,
@@ -126,6 +130,17 @@ export function GstView({
     return list;
   }, [workOrders, invoices, vendorTransactions, gstPayments]);
 
+  const paidVendorPurchaseIds = useMemo(() => {
+    const settlement = computeVendorSettlement(vendors, vendorTransactions);
+    const ids = new Set<string>();
+    for (const [txId, info] of settlement.byPurchaseTxId.entries()) {
+      if (info.status === 'Paid') {
+        ids.add(txId);
+      }
+    }
+    return ids;
+  }, [vendors, vendorTransactions]);
+
   const summary = useMemo(
     () =>
       buildGstSummary({
@@ -134,10 +149,20 @@ export function GstView({
         vendorTransactions,
         gstPayments,
         invoiceScope,
+        paidVendorPurchaseIds,
         projectFilter,
         search,
       }),
-    [workOrders, invoices, vendorTransactions, gstPayments, invoiceScope, projectFilter, search],
+    [
+      workOrders,
+      invoices,
+      vendorTransactions,
+      gstPayments,
+      invoiceScope,
+      paidVendorPurchaseIds,
+      projectFilter,
+      search,
+    ],
   );
 
   const unfilteredSummary = useMemo(
@@ -148,8 +173,9 @@ export function GstView({
         vendorTransactions,
         gstPayments,
         invoiceScope,
+        paidVendorPurchaseIds,
       }),
-    [workOrders, invoices, vendorTransactions, gstPayments, invoiceScope],
+    [workOrders, invoices, vendorTransactions, gstPayments, invoiceScope, paidVendorPurchaseIds],
   );
 
   const paidSummary = useMemo(
@@ -160,10 +186,19 @@ export function GstView({
         vendorTransactions,
         gstPayments,
         invoiceScope: 'PAID_ONLY',
+        paidVendorPurchaseIds,
         projectFilter,
         search,
       }),
-    [workOrders, invoices, vendorTransactions, gstPayments, projectFilter, search],
+    [
+      workOrders,
+      invoices,
+      vendorTransactions,
+      gstPayments,
+      paidVendorPurchaseIds,
+      projectFilter,
+      search,
+    ],
   );
 
   const { rows, outputInvoices, inputPurchases, gstPayments: filteredPayments, totals } = summary;
@@ -373,10 +408,10 @@ export function GstView({
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-slate-700 uppercase tracking-wide">
-            Paid Invoices Only — GST Details ({paidTotals.invoiceCount} Paid Invoice{paidTotals.invoiceCount === 1 ? '' : 's'})
+            Paid Invoices Only — GST Details ({paidTotals.invoiceCount} Paid Invoice{paidTotals.invoiceCount === 1 ? '' : 's'} · {paidTotals.purchaseCount} Paid Vendor Bill{paidTotals.purchaseCount === 1 ? '' : 's'})
           </h3>
           <span className="text-[11px] text-slate-500">
-            Showing GST details exclusively for Paid invoices
+            Showing GST details exclusively for Paid customer invoices &amp; Paid vendor bills
           </span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -392,12 +427,12 @@ export function GstView({
           </div>
 
           <div className="bg-emerald-50/40 border border-emerald-200 rounded-lg p-4">
-            <div className="text-xs text-emerald-900 font-medium">Input GST (Vendor Purchases 18%)</div>
+            <div className="text-xs text-emerald-900 font-medium">Input GST (Paid Vendor Purchases 18%)</div>
             <div className="text-xl font-bold font-mono tabular-nums text-amber-700 mt-1">
               {formatCurrency(paidTotals.inputGst, currency)}
             </div>
             <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-1">
-              Base {formatCurrency(paidTotals.inputBase, currency)} · {paidTotals.purchaseCount} Bill(s)
+              Base {formatCurrency(paidTotals.inputBase, currency)} · {paidTotals.purchaseCount} Paid Bill(s)
             </div>
           </div>
 
