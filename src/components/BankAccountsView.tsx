@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownLeft,
+  ArrowUpRight,
   Building2,
   Check,
   Copy,
@@ -15,8 +17,9 @@ import {
   deleteBankAccount,
   updateBankAccount,
 } from '../lib/firestoreService';
+import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
 import { formatCurrency } from '../lib/format';
-import { BLUEPRINT_LIMITS } from '../lib/validation';
+import { BLUEPRINT_LIMITS, round2 } from '../lib/validation';
 import type {
   BankAccount,
   BankAccountStatus,
@@ -79,6 +82,12 @@ export function BankAccountsView({
   const [deleteTarget, setDeleteTarget] = useState<BankAccount | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const [adjustTarget, setAdjustTarget] = useState<BankAccount | null>(null);
+  const [adjustMode, setAdjustMode] = useState<'CREDIT' | 'DEBIT'>('CREDIT');
+  const [adjustAmount, setAdjustAmount] = useState('');
+  const [adjustSaving, setAdjustSaving] = useState(false);
+  const [adjustError, setAdjustError] = useState<string | null>(null);
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -238,6 +247,38 @@ export function BankAccountsView({
     }
   };
 
+  const openAdjustModal = (acc: BankAccount, mode: 'CREDIT' | 'DEBIT') => {
+    setAdjustTarget(acc);
+    setAdjustMode(mode);
+    setAdjustAmount('');
+    setAdjustError(null);
+  };
+
+  const handleConfirmAdjust = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adjustTarget) return;
+    setAdjustError(null);
+    const amt = round2(Number(adjustAmount || 0));
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setAdjustError('Amount must be greater than zero.');
+      return;
+    }
+    const delta = adjustMode === 'CREDIT' ? amt : -amt;
+    setAdjustSaving(true);
+    try {
+      await applyBankBalanceAdjustments(
+        bankAccounts,
+        [{ bankAccountId: adjustTarget.id, delta }],
+        updateBankAccount,
+      );
+      setAdjustTarget(null);
+    } catch (err) {
+      setAdjustError(err instanceof Error ? err.message : 'Failed to update bank balance.');
+    } finally {
+      setAdjustSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-5 min-w-0">
       {/* Summary Strip */}
@@ -351,13 +392,16 @@ export function BankAccountsView({
                 <th className="py-3 px-4 whitespace-nowrap">Type</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Balance</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                {!readOnly && (
+                  <th className="py-3 px-4 whitespace-nowrap">Credit / Debit</th>
+                )}
                 {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={readOnly ? 7 : 8} className="py-10 px-4 text-center text-slate-500">
+                  <td colSpan={readOnly ? 7 : 9} className="py-10 px-4 text-center text-slate-500">
                     {bankAccounts.length === 0
                       ? readOnly
                         ? 'No bank accounts recorded yet.'
@@ -439,6 +483,32 @@ export function BankAccountsView({
                           {acc.status}
                         </span>
                       </td>
+                      {!readOnly && (
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openAdjustModal(acc, 'CREDIT')}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded transition-colors cursor-pointer"
+                              title="Deposit / Credit money manually"
+                              aria-label={`Deposit to ${acc.bankName}`}
+                            >
+                              <ArrowDownLeft className="w-3 h-3" />
+                              <span>Deposit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openAdjustModal(acc, 'DEBIT')}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded transition-colors cursor-pointer"
+                              title="Withdraw / Debit money manually"
+                              aria-label={`Withdraw from ${acc.bankName}`}
+                            >
+                              <ArrowUpRight className="w-3 h-3" />
+                              <span>Withdraw</span>
+                            </button>
+                          </div>
+                        </td>
+                      )}
                       {!readOnly && (
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
@@ -712,6 +782,152 @@ export function BankAccountsView({
             </button>
           </div>
         </div>
+      </Modal>
+      {/* Manual Credit (Deposit) / Debit (Withdrawal) Modal */}
+      <Modal
+        open={Boolean(adjustTarget)}
+        title={adjustMode === 'CREDIT' ? 'Deposit / Credit Money' : 'Withdraw / Debit Money'}
+        subtitle={
+          adjustTarget
+            ? `${buildBankAccountLabel(adjustTarget)} · Current Balance: ${formatCurrency(adjustTarget.openingBalance, currency)}`
+            : ''
+        }
+        onClose={() => !adjustSaving && setAdjustTarget(null)}
+        maxWidth="max-w-md"
+      >
+        {adjustTarget && (
+          <form onSubmit={handleConfirmAdjust} className="space-y-4">
+            {adjustError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+                {adjustError}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Transaction Type *
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdjustMode('CREDIT');
+                    setAdjustError(null);
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                    adjustMode === 'CREDIT'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <ArrowDownLeft className="w-3.5 h-3.5" />
+                  <span>Deposit (Credit +)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdjustMode('DEBIT');
+                    setAdjustError(null);
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                    adjustMode === 'DEBIT'
+                      ? 'bg-red-600 text-white border-red-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                  <span>Withdraw (Debit −)</span>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Amount ({currency}) *
+              </label>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                autoFocus
+                value={adjustAmount}
+                onChange={(e) => setAdjustAmount(e.target.value)}
+                placeholder="0.00"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+
+            {(() => {
+              const currentBal = Number(adjustTarget.openingBalance) || 0;
+              const enteredAmt = Math.max(0, round2(Number(adjustAmount || 0) || 0));
+              const nextBal =
+                adjustMode === 'CREDIT'
+                  ? round2(currentBal + enteredAmt)
+                  : round2(currentBal - enteredAmt);
+              const isOverdraft = nextBal < -0.005;
+              return (
+                <div className="grid grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3">
+                  <div>
+                    <div className="text-[11px] text-slate-500">Current Balance</div>
+                    <div className="text-sm font-mono tabular-nums font-medium text-slate-900 mt-0.5">
+                      {formatCurrency(currentBal, currency)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">
+                      {adjustMode === 'CREDIT' ? 'Deposit (+)' : 'Withdrawal (−)'}
+                    </div>
+                    <div
+                      className={`text-sm font-mono tabular-nums font-medium mt-0.5 ${
+                        adjustMode === 'CREDIT' ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {adjustMode === 'CREDIT' ? '+' : '−'}
+                      {formatCurrency(enteredAmt, currency)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">New Balance</div>
+                    <div
+                      className={`text-sm font-mono tabular-nums font-bold mt-0.5 ${
+                        isOverdraft ? 'text-red-700' : 'text-slate-900'
+                      }`}
+                    >
+                      {formatCurrency(nextBal, currency)}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={adjustSaving}
+                onClick={() => setAdjustTarget(null)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={adjustSaving}
+                className={`px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 rounded-md transition-colors cursor-pointer ${
+                  adjustMode === 'CREDIT'
+                    ? 'bg-emerald-700 hover:bg-emerald-800'
+                    : 'bg-black hover:bg-red-600'
+                }`}
+              >
+                {adjustSaving
+                  ? 'Updating...'
+                  : adjustMode === 'CREDIT'
+                    ? 'Confirm Deposit'
+                    : 'Confirm Withdrawal'}
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );
