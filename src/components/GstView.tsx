@@ -87,22 +87,24 @@ export function GstView({
   );
 
   const projectOptions = useMemo(() => {
-    const keys = new Set<string>();
-    workOrders.forEach((wo) => {
-      if (wo.workOrderNo.trim()) keys.add(wo.workOrderNo.trim());
-    });
+    const activeWoNos = new Set<string>();
     invoices.forEach((inv) => {
-      if (inv.workOrderNo.trim()) keys.add(inv.workOrderNo.trim());
+      if (inv.status !== 'Cancelled' && inv.workOrderNo.trim()) {
+        activeWoNos.add(inv.workOrderNo.trim());
+      }
     });
     vendorTransactions.forEach((tx) => {
       if (tx.txType === 'Purchase' && tx.workOrderNo.trim()) {
-        keys.add(tx.workOrderNo.trim());
+        activeWoNos.add(tx.workOrderNo.trim());
       }
     });
     gstPayments.forEach((p) => {
-      if (p.workOrderNo.trim()) keys.add(p.workOrderNo.trim());
+      if (p.workOrderNo.trim()) {
+        activeWoNos.add(p.workOrderNo.trim());
+      }
     });
-    const list = Array.from(keys)
+
+    const list = Array.from(activeWoNos)
       .sort()
       .map((woNo) => {
         const wo = workOrders.find((w) => w.workOrderNo.trim() === woNo);
@@ -116,10 +118,11 @@ export function GstView({
         };
       });
     const hasUnallocated =
-      invoices.some((inv) => inv.status !== 'Cancelled' && !inv.workOrderNo.trim()) ||
-      vendorTransactions.some((tx) => tx.txType === 'Purchase' && !tx.workOrderNo.trim()) ||
-      gstPayments.some((p) => !p.workOrderNo.trim());
+      invoices.some((inv) => inv.status !== 'Cancelled' && !inv.workOrderNo.trim() && (inv.totalCgstAmount + inv.totalSgstAmount > 0)) ||
+      vendorTransactions.some((tx) => tx.txType === 'Purchase' && !tx.workOrderNo.trim() && tx.gstAmount > 0) ||
+      gstPayments.some((p) => !p.workOrderNo.trim() && p.amount > 0);
     if (hasUnallocated || list.length === 0) {
+      if (list.length === 0 && !hasUnallocated) return [];
       list.push({
         key: 'UNALLOCATED',
         workOrderId: '',
