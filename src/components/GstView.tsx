@@ -152,7 +152,22 @@ export function GstView({
     [workOrders, invoices, vendorTransactions, gstPayments, invoiceScope],
   );
 
+  const paidSummary = useMemo(
+    () =>
+      buildGstSummary({
+        workOrders,
+        invoices,
+        vendorTransactions,
+        gstPayments,
+        invoiceScope: 'PAID_ONLY',
+        projectFilter,
+        search,
+      }),
+    [workOrders, invoices, vendorTransactions, gstPayments, projectFilter, search],
+  );
+
   const { rows, outputInvoices, inputPurchases, gstPayments: filteredPayments, totals } = summary;
+  const paidTotals = paidSummary.totals;
   const hasAnyData = rows.length > 0;
   const selectedProjectLabel =
     projectFilter === 'ALL'
@@ -160,7 +175,11 @@ export function GstView({
       : (projectOptions.find((p) => p.key === projectFilter)?.clientLabel ?? projectFilter);
 
   const exportSubtitle = `${selectedProjectLabel} · ${
-    invoiceScope === 'ISSUED_PAID' ? 'Issued & Paid Invoices' : 'All Active Invoices (Excl. Cancelled)'
+    invoiceScope === 'PAID_ONLY'
+      ? 'Paid Invoices Only'
+      : invoiceScope === 'ISSUED_PAID'
+        ? 'Issued & Paid Invoices'
+        : 'All Active Invoices (Excl. Cancelled)'
   }`;
 
   const modalProjectRow = useMemo(
@@ -350,6 +369,82 @@ export function GstView({
         </div>
       </div>
 
+      {/* Paid Invoices Only — GST Details Row */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-slate-700 uppercase tracking-wide">
+            Paid Invoices Only — GST Details ({paidTotals.invoiceCount} Paid Invoice{paidTotals.invoiceCount === 1 ? '' : 's'})
+          </h3>
+          <span className="text-[11px] text-slate-500">
+            Showing GST details exclusively for Paid invoices
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-emerald-50/40 border border-emerald-200 rounded-lg p-4">
+            <div className="text-xs text-emerald-900 font-medium">Output GST (Paid Invoices)</div>
+            <div className="text-xl font-bold font-mono tabular-nums text-blue-700 mt-1">
+              {formatCurrency(paidTotals.outputGst, currency)}
+            </div>
+            <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-1">
+              CGST {formatCurrency(paidTotals.outputCgst, currency)} + SGST{' '}
+              {formatCurrency(paidTotals.outputSgst, currency)}
+            </div>
+          </div>
+
+          <div className="bg-emerald-50/40 border border-emerald-200 rounded-lg p-4">
+            <div className="text-xs text-emerald-900 font-medium">Input GST (Vendor Purchases 18%)</div>
+            <div className="text-xl font-bold font-mono tabular-nums text-amber-700 mt-1">
+              {formatCurrency(paidTotals.inputGst, currency)}
+            </div>
+            <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-1">
+              Base {formatCurrency(paidTotals.inputBase, currency)} · {paidTotals.purchaseCount} Bill(s)
+            </div>
+          </div>
+
+          <div className="bg-emerald-50/40 border border-emerald-200 rounded-lg p-4">
+            <div className="text-xs text-emerald-900 font-medium">
+              {paidTotals.netGst > 0
+                ? 'Net GST Payable (Out − In)'
+                : paidTotals.netGst < 0
+                  ? 'Net Input Tax Credit (ITC)'
+                  : 'Net GST Position'}
+            </div>
+            <div
+              className={`text-xl font-bold font-mono tabular-nums mt-1 ${
+                paidTotals.netGst > 0
+                  ? 'text-red-700'
+                  : paidTotals.netGst < 0
+                    ? 'text-emerald-700'
+                    : 'text-slate-900'
+              }`}
+            >
+              {formatCurrency(Math.abs(paidTotals.netGst), currency)}
+            </div>
+            <div className="text-[11px] text-slate-600 mt-1">
+              {paidTotals.netGst > 0
+                ? 'Paid invoices net GST payable'
+                : paidTotals.netGst < 0
+                  ? 'Available credit carried forward'
+                  : 'Paid Output GST equals Input GST'}
+            </div>
+          </div>
+
+          <div className="bg-emerald-50/40 border border-emerald-200 rounded-lg p-4">
+            <div className="text-xs text-emerald-900 font-medium">Remaining GST Payable Due</div>
+            <div
+              className={`text-xl font-bold font-mono tabular-nums mt-1 ${
+                paidTotals.gstBalanceDue > 0 ? 'text-red-700' : 'text-emerald-700'
+              }`}
+            >
+              {formatCurrency(paidTotals.gstBalanceDue, currency)}
+            </div>
+            <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-1">
+              Paid {formatCurrency(paidTotals.gstPaid, currency)} ({paidTotals.paymentCount} Payment{paidTotals.paymentCount === 1 ? '' : 's'})
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Toolbar */}
       <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full xl:w-auto min-w-0">
@@ -383,6 +478,7 @@ export function GstView({
               [
                 { id: 'ACTIVE', label: 'All Active Invoices' },
                 { id: 'ISSUED_PAID', label: 'Issued & Paid Only' },
+                { id: 'PAID_ONLY', label: 'Paid Only' },
               ] as const
             ).map((opt) => (
               <button

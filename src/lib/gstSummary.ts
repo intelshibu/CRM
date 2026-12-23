@@ -1,7 +1,7 @@
 import { round2 } from './validation';
 import type { GstPayment, Invoice, VendorTransaction, WorkOrder } from '../types/domain';
 
-export type GstInvoiceScope = 'ACTIVE' | 'ISSUED_PAID';
+export type GstInvoiceScope = 'ACTIVE' | 'ISSUED_PAID' | 'PAID_ONLY';
 
 export interface ProjectGstRow {
   key: string;
@@ -78,6 +78,9 @@ export function buildGstSummary(params: {
   const eligibleInvoices = invoices.filter((inv) => {
     if (inv.status === 'Cancelled') return false;
     if (invoiceScope === 'ISSUED_PAID' && inv.status !== 'Issued' && inv.status !== 'Paid') {
+      return false;
+    }
+    if (invoiceScope === 'PAID_ONLY' && inv.status !== 'Paid') {
       return false;
     }
     const pKey = getGstProjectKey(inv.workOrderNo);
