@@ -51,6 +51,8 @@ function escapeCsvCell(value: string | number): string {
   return str;
 }
 
+const NO_BORROWER_VALUE = '__NONE__';
+
 export function PettyCashView({
   uid,
   workspace,
@@ -212,7 +214,7 @@ export function PettyCashView({
       amount: String(entry.amount),
       voucherNo: entry.voucherNo,
       bankAccountId: entry.entryType === 'Cash In' ? entry.bankAccountId || '' : '',
-      loanId: entry.entryType === 'Cash In' ? entry.loanId || '' : '',
+      loanId: entry.entryType === 'Cash In' ? entry.loanId || NO_BORROWER_VALUE : '',
       remarks: entry.remarks,
     });
     setModalOpen(true);
@@ -232,11 +234,12 @@ export function PettyCashView({
       return;
     }
 
+    const isNoBorrower = form.loanId === NO_BORROWER_VALUE;
     const selectedLoan =
-      form.entryType === 'Cash In' && form.loanId
+      form.entryType === 'Cash In' && !isNoBorrower && form.loanId
         ? loans.find((l) => l.id === form.loanId)
         : undefined;
-    if (form.entryType === 'Cash In' && !selectedLoan) {
+    if (form.entryType === 'Cash In' && !isNoBorrower && !selectedLoan) {
       setFormError('Borrower Name is required when adding cash.');
       return;
     }
@@ -759,6 +762,7 @@ export function PettyCashView({
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
                 >
                   <option value="">Select Borrower Name</option>
+                  <option value={NO_BORROWER_VALUE}>None</option>
                   {sortedLoans.map((loan) => {
                     const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
                     return (

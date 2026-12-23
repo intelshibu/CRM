@@ -74,6 +74,8 @@ function findLinkedLoanExpense(
   return undefined;
 }
 
+const NO_BORROWER_VALUE = '__NONE__';
+
 export function ProjectExpensesView({
   uid,
   workspace,
@@ -253,7 +255,7 @@ export function ProjectExpensesView({
       amount: String(entry.amount),
       paymentMode: entry.paymentMode && entry.paymentMode !== 'None' ? entry.paymentMode : 'Bank Transfer',
       bankAccountId: entry.bankAccountId || '',
-      loanId: entry.loanId || linkedLoanExpense?.loanId || '',
+      loanId: entry.loanId || linkedLoanExpense?.loanId || NO_BORROWER_VALUE,
       status: entry.status === 'Unpaid' ? 'Unpaid' : 'Paid',
       voucherNo,
       remarks: entry.remarks,
@@ -286,8 +288,10 @@ export function ProjectExpensesView({
       return;
     }
 
-    const selectedLoan = form.loanId ? loans.find((l) => l.id === form.loanId) : undefined;
-    if (!selectedLoan) {
+    const isNoBorrower = form.loanId === NO_BORROWER_VALUE;
+    const selectedLoan =
+      !isNoBorrower && form.loanId ? loans.find((l) => l.id === form.loanId) : undefined;
+    if (!isNoBorrower && !selectedLoan) {
       setFormError('Borrower Name is required.');
       return;
     }
@@ -296,7 +300,7 @@ export function ProjectExpensesView({
       : undefined;
 
     const isPaid = form.status === 'Paid';
-    if (isPaid) {
+    if (isPaid && selectedLoan) {
       const otherSpent = round2(
         loanExpenses
           .filter((le) => le.loanId === selectedLoan.id && le.id !== existingLinkedLoanExpense?.id)
@@ -781,6 +785,7 @@ export function ProjectExpensesView({
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
             >
               <option value="">Select Borrower Name</option>
+              <option value={NO_BORROWER_VALUE}>None</option>
               {sortedLoans.map((loan) => {
                 const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
                 return (
@@ -791,7 +796,7 @@ export function ProjectExpensesView({
               })}
             </select>
             <p className="text-[11px] text-slate-500 mt-1">
-              Required. Deducts from the borrower&apos;s remaining balance and syncs to Loans &amp; Repayments when Status is Paid.
+              Required. Select None to skip Loans &amp; Repayments, or pick a borrower to deduct when Status is Paid.
             </p>
           </div>
 
