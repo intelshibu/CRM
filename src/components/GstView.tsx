@@ -16,7 +16,7 @@ import {
   type ProjectGstRow,
 } from '../lib/gstSummary';
 import { exportGstReportPdf } from '../lib/pdfExport';
-import { BLUEPRINT_LIMITS } from '../lib/validation';
+import { BLUEPRINT_LIMITS, round2 } from '../lib/validation';
 import { computeVendorSettlement } from '../lib/vendorSettlement';
 import type {
   BankAccount,
@@ -60,6 +60,7 @@ export function GstView({
 }: GstViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [projectFilter, setProjectFilter] = useState<string>('ALL');
+  const [vendorFilter, setVendorFilter] = useState<string>('ALL');
   const [invoiceScope, setInvoiceScope] = useState<GstInvoiceScope>('ACTIVE');
   const [search, setSearch] = useState('');
   const [detailTab, setDetailTab] = useState<DetailTab>('ALL');
@@ -130,16 +131,51 @@ export function GstView({
     return list;
   }, [workOrders, invoices, vendorTransactions, gstPayments]);
 
+  const vendorOptions = useMemo(() => {
+    const byId = new Map<string, { id: string; name: string; gstin: string }>();
+    for (const v of vendors) {
+      if (v.vendorName.trim()) {
+        byId.set(v.id, {
+          id: v.id,
+          name: v.vendorName.trim(),
+          gstin: v.gstOrTaxId.trim(),
+        });
+      }
+    }
+    for (const tx of vendorTransactions) {
+      if (tx.txType !== 'Purchase' || !tx.vendorName.trim()) continue;
+      if (tx.vendorId && byId.has(tx.vendorId)) continue;
+      const key = tx.vendorId || `name:${tx.vendorName.trim().toLowerCase()}`;
+      if (!byId.has(key)) {
+        byId.set(key, {
+          id: key,
+          name: tx.vendorName.trim(),
+          gstin: '',
+        });
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [vendors, vendorTransactions]);
+
+  const selectedVendorOption = useMemo(
+    () => (vendorFilter === 'ALL' ? null : vendorOptions.find((v) => v.id === vendorFilter) ?? null),
+    [vendorFilter, vendorOptions],
+  );
+
+  const vendorSettlement = useMemo(
+    () => computeVendorSettlement(vendors, vendorTransactions),
+    [vendors, vendorTransactions],
+  );
+
   const paidVendorPurchaseIds = useMemo(() => {
-    const settlement = computeVendorSettlement(vendors, vendorTransactions);
     const ids = new Set<string>();
-    for (const [txId, info] of settlement.byPurchaseTxId.entries()) {
+    for (const [txId, info] of vendorSettlement.byPurchaseTxId.entries()) {
       if (info.status === 'Paid') {
         ids.add(txId);
       }
     }
     return ids;
-  }, [vendors, vendorTransactions]);
+  }, [vendorSettlement]);
 
   const summary = useMemo(
     () =>
@@ -151,6 +187,8 @@ export function GstView({
         invoiceScope,
         paidVendorPurchaseIds,
         projectFilter,
+        vendorFilter,
+        vendorFilterName: selectedVendorOption?.name,
         search,
       }),
     [
@@ -161,6 +199,8 @@ export function GstView({
       invoiceScope,
       paidVendorPurchaseIds,
       projectFilter,
+      vendorFilter,
+      selectedVendorOption,
       search,
     ],
   );
@@ -188,6 +228,8 @@ export function GstView({
         invoiceScope: 'PAID_ONLY',
         paidVendorPurchaseIds,
         projectFilter,
+        vendorFilter,
+        vendorFilterName: selectedVendorOption?.name,
         search,
       }),
     [
@@ -197,6 +239,8 @@ export function GstView({
       gstPayments,
       paidVendorPurchaseIds,
       projectFilter,
+      vendorFilter,
+      selectedVendorOption,
       search,
     ],
   );
@@ -209,13 +253,79 @@ export function GstView({
       ? 'All Projects'
       : (projectOptions.find((p) => p.key === projectFilter)?.clientLabel ?? projectFilter);
 
-  const exportSubtitle = `${selectedProjectLabel} · ${
+  const exportSubtitle = `${selectedProjectLabel}${
+    selectedVendorOption ? ` · Vendor: ${selectedVendorOption.name}` : ''
+  } · ${
     invoiceScope === 'PAID_ONLY'
       ? 'Paid Invoices Only'
       : invoiceScope === 'ISSUED_PAID'
         ? 'Issued & Paid Invoices'
         : 'All Active Invoices (Excl. Cancelled)'
   }`;
+
+  const selectedVendorInputDetail = useMemo(() => {
+    if (!selectedVendorOption) return null;
+    const allVendorPurchases = buildGstSummary({
+      workOrders,
+      invoices,
+      vendorTransactions,
+      gstPayments,
+      invoiceScope: 'ACTIVE',
+      paidVendorPurchaseIds,
+      projectFilter,
+      vendorFilter,
+      vendorFilterName: selectedVendorOption.name,
+      search,
+    }).inputPurchases;
+
+    let totalBase = 0;
+    let totalGst = 0;
+    let totalBilled = 0;
+    let paidBase = 0;
+    let paidGst = 0;
+    let paidCount = 0;
+    let unpaidGst = 0;
+    let unpaidCount = 0;
+
+    for (const tx of allVendorPurchases) {
+      totalBase = round2(totalBase + tx.baseAmount);
+      totalGst = round2(totalGst + tx.gstAmount);
+      totalBilled = round2(totalBilled + tx.amount);
+      const status = vendorSettlement.byPurchaseTxId.get(tx.id)?.status ?? 'Unpaid';
+      if (status === 'Paid') {
+        paidBase = round2(paidBase + tx.baseAmount);
+        paidGst = round2(paidGst + tx.gstAmount);
+        paidCount += 1;
+      } else {
+        unpaidGst = round2(unpaidGst + tx.gstAmount);
+        unpaidCount += 1;
+      }
+    }
+
+    return {
+      vendor: selectedVendorOption,
+      billCount: allVendorPurchases.length,
+      totalBase,
+      totalGst,
+      totalBilled,
+      paidBase,
+      paidGst,
+      paidCount,
+      unpaidGst,
+      unpaidCount,
+    };
+  }, [
+    selectedVendorOption,
+    workOrders,
+    invoices,
+    vendorTransactions,
+    gstPayments,
+    paidVendorPurchaseIds,
+    projectFilter,
+    vendorFilter,
+    search,
+    vendorSettlement,
+  ]);
 
   const modalProjectRow = useMemo(
     () => unfilteredSummary.rows.find((r) => r.key === payForm.projectKey) ?? null,
@@ -508,6 +618,20 @@ export function GstView({
             ))}
           </select>
 
+          <select
+            value={vendorFilter}
+            onChange={(e) => setVendorFilter(e.target.value)}
+            aria-label="Select Vendors"
+            className="w-full sm:w-auto sm:max-w-xs min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+          >
+            <option value="ALL">All Vendors ({vendorOptions.length})</option>
+            {vendorOptions.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+              </option>
+            ))}
+          </select>
+
           <div className="inline-flex items-center p-1 bg-slate-100 rounded-md w-full sm:w-auto overflow-x-auto">
             {(
               [
@@ -561,6 +685,82 @@ export function GstView({
           )}
         </div>
       </div>
+
+      {/* Selected Vendor Input GST Credit Summary */}
+      {selectedVendorInputDetail && (
+        <div className="bg-white border border-amber-200 rounded-lg overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-amber-200 bg-amber-50/50 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Vendor Input GST Credit — {selectedVendorInputDetail.vendor.name}
+              </h3>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {selectedVendorInputDetail.billCount} Purchase Bill{selectedVendorInputDetail.billCount === 1 ? '' : 's'}
+                {selectedVendorInputDetail.vendor.gstin
+                  ? ` · GSTIN: ${selectedVendorInputDetail.vendor.gstin}`
+                  : ''}
+                {projectFilter !== 'ALL' ? ` · Project: ${selectedProjectLabel}` : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVendorFilter('ALL')}
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              Show All Vendors
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4">
+            <div className="bg-slate-50/80 border border-slate-200 rounded-md p-3.5">
+              <div className="text-[11px] font-medium text-slate-500">
+                Total Input GST Credited (18%)
+              </div>
+              <div className="text-lg font-bold font-mono tabular-nums text-amber-700 mt-1">
+                {formatCurrency(selectedVendorInputDetail.totalGst, currency)}
+              </div>
+              <div className="text-[11px] font-mono text-slate-600 mt-1">
+                Base {formatCurrency(selectedVendorInputDetail.totalBase, currency)} · {selectedVendorInputDetail.billCount} Bill(s)
+              </div>
+            </div>
+
+            <div className="bg-slate-50/80 border border-slate-200 rounded-md p-3.5">
+              <div className="text-[11px] font-medium text-slate-500">
+                Paid Input GST (18%)
+              </div>
+              <div className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-1">
+                {formatCurrency(selectedVendorInputDetail.paidGst, currency)}
+              </div>
+              <div className="text-[11px] font-mono text-slate-600 mt-1">
+                Base {formatCurrency(selectedVendorInputDetail.paidBase, currency)} · {selectedVendorInputDetail.paidCount} Paid Bill(s)
+              </div>
+            </div>
+
+            <div className="bg-slate-50/80 border border-slate-200 rounded-md p-3.5">
+              <div className="text-[11px] font-medium text-slate-500">
+                Unpaid / Pending Input GST
+              </div>
+              <div className="text-lg font-bold font-mono tabular-nums text-red-700 mt-1">
+                {formatCurrency(selectedVendorInputDetail.unpaidGst, currency)}
+              </div>
+              <div className="text-[11px] text-slate-600 mt-1">
+                {selectedVendorInputDetail.unpaidCount} Unpaid / Part-Paid Bill(s)
+              </div>
+            </div>
+
+            <div className="bg-slate-50/80 border border-slate-200 rounded-md p-3.5">
+              <div className="text-[11px] font-medium text-slate-500">
+                Total Vendor Billed Value
+              </div>
+              <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
+                {formatCurrency(selectedVendorInputDetail.totalBilled, currency)}
+              </div>
+              <div className="text-[11px] text-slate-600 mt-1">
+                Base + 18% GST
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Section 1: Project-wise Input vs Output GST Table */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -993,32 +1193,49 @@ export function GstView({
                     </td>
                   </tr>
                 ) : (
-                  inputPurchases.map((tx) => (
-                    <tr key={tx.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
-                        {tx.txDate}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-900 font-medium whitespace-nowrap">
-                        {tx.referenceNo}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-xs text-blue-700 whitespace-nowrap">
-                        {tx.workOrderNo || 'Unallocated'}
-                      </td>
-                      <td className="py-3 px-4 font-medium text-slate-900">{tx.vendorName}</td>
-                      <td className="py-3 px-4 text-xs text-slate-600 max-w-xs truncate">
-                        {tx.description || '—'}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                        {formatCurrency(tx.baseAmount, currency)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-amber-700 font-medium whitespace-nowrap">
-                        {formatCurrency(tx.gstAmount, currency)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                        {formatCurrency(tx.amount, currency)}
-                      </td>
-                    </tr>
-                  ))
+                  inputPurchases.map((tx) => {
+                    const settlementStatus =
+                      vendorSettlement.byPurchaseTxId.get(tx.id)?.status ?? 'Unpaid';
+                    return (
+                      <tr key={tx.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                          {tx.txDate}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-slate-900 font-medium whitespace-nowrap">
+                          {tx.referenceNo}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-blue-700 whitespace-nowrap">
+                          {tx.workOrderNo || 'Unallocated'}
+                        </td>
+                        <td className="py-3 px-4 font-medium text-slate-900">
+                          <div>{tx.vendorName}</div>
+                          <span
+                            className={`inline-block mt-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                              settlementStatus === 'Paid'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : settlementStatus === 'Part Paid'
+                                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                  : 'bg-amber-50 text-amber-700 border-amber-200'
+                            }`}
+                          >
+                            {settlementStatus}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-600 max-w-xs truncate">
+                          {tx.description || '—'}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          {formatCurrency(tx.baseAmount, currency)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-amber-700 font-medium whitespace-nowrap">
+                          {formatCurrency(tx.gstAmount, currency)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                          {formatCurrency(tx.amount, currency)}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
               {inputPurchases.length > 0 && (

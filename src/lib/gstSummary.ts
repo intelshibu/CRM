@@ -65,6 +65,8 @@ export function buildGstSummary(params: {
   invoiceScope: GstInvoiceScope;
   paidVendorPurchaseIds?: Set<string>;
   projectFilter?: string;
+  vendorFilter?: string;
+  vendorFilterName?: string;
   search?: string;
 }): GstSummaryData {
   const {
@@ -76,6 +78,8 @@ export function buildGstSummary(params: {
     paidVendorPurchaseIds,
   } = params;
   const projectFilter = params.projectFilter ?? 'ALL';
+  const vendorFilter = params.vendorFilter ?? 'ALL';
+  const vendorFilterNameLower = (params.vendorFilterName ?? '').trim().toLowerCase();
   const q = (params.search ?? '').trim().toLowerCase();
 
   const woMap = new Map<string, WorkOrder>();
@@ -118,6 +122,14 @@ export function buildGstSummary(params: {
       !paidVendorPurchaseIds.has(tx.id)
     ) {
       return false;
+    }
+    if (vendorFilter !== 'ALL') {
+      const txVendorNameLower = tx.vendorName.trim().toLowerCase();
+      const matchesVendor = vendorFilter.startsWith('name:')
+        ? txVendorNameLower === vendorFilter.slice(5)
+        : tx.vendorId === vendorFilter ||
+          (vendorFilterNameLower !== '' && txVendorNameLower === vendorFilterNameLower);
+      if (!matchesVendor) return false;
     }
     const pKey = getGstProjectKey(tx.workOrderNo);
     if (projectFilter !== 'ALL' && pKey !== projectFilter) return false;
