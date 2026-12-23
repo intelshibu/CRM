@@ -126,6 +126,7 @@ export function LoansView({
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [borrowerFilter, setBorrowerFilter] = useState<string>('ALL');
   const [loanActionError, setLoanActionError] = useState<string | null>(null);
   const [expActionError, setExpActionError] = useState<string | null>(null);
 
@@ -203,11 +204,27 @@ export function LoansView({
     return { formPaidTotal: paidSum, formRemaining: rem };
   }, [form.loanAmount, form.repayments]);
 
+  const uniqueBorrowers = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const l of loans) {
+      const label = l.borrowerName.trim();
+      if (!label) continue;
+      const key = label.toLowerCase();
+      if (!map.has(key)) map.set(key, label);
+    }
+    return Array.from(map.entries())
+      .map(([key, label]) => ({ key, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [loans]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return loans
       .filter((l) => {
         if (statusFilter !== 'ALL' && l.status !== statusFilter) return false;
+        if (borrowerFilter !== 'ALL' && l.borrowerName.trim().toLowerCase() !== borrowerFilter) {
+          return false;
+        }
         if (!q) return true;
         const paymentTypeLabel = getLoanPaymentTypeLabel(l).toLowerCase();
         return (
@@ -221,7 +238,7 @@ export function LoansView({
         );
       })
       .sort((a, b) => b.loanDate.localeCompare(a.loanDate));
-  }, [loans, search, statusFilter]);
+  }, [loans, search, statusFilter, borrowerFilter]);
 
   const totals = useMemo(() => {
     const loanTotal = filtered.reduce((s, l) => s + l.loanAmount, 0);
@@ -298,6 +315,12 @@ export function LoansView({
     const q = expSearch.trim().toLowerCase();
     return loanExpenses
       .filter((exp) => {
+        if (
+          borrowerFilter !== 'ALL' &&
+          exp.borrowerName.trim().toLowerCase() !== borrowerFilter
+        ) {
+          return false;
+        }
         if (expLoanFilter !== 'ALL' && exp.loanId !== expLoanFilter) return false;
         if (expClientFilter !== 'ALL' && exp.clientName !== expClientFilter) return false;
         if (expTypeFilter !== 'ALL' && exp.expenseType !== expTypeFilter) return false;
@@ -316,11 +339,16 @@ export function LoansView({
         const dCmp = b.expenseDate.localeCompare(a.expenseDate);
         return dCmp !== 0 ? dCmp : b.id.localeCompare(a.id);
       });
-  }, [loanExpenses, expSearch, expLoanFilter, expClientFilter, expTypeFilter]);
+  }, [loanExpenses, borrowerFilter, expSearch, expLoanFilter, expClientFilter, expTypeFilter]);
 
   const expenseTotals = useMemo(() => {
-    const relevantLoans =
-      expLoanFilter === 'ALL' ? loans : loans.filter((l) => l.id === expLoanFilter);
+    const relevantLoans = loans.filter((l) => {
+      if (borrowerFilter !== 'ALL' && l.borrowerName.trim().toLowerCase() !== borrowerFilter) {
+        return false;
+      }
+      if (expLoanFilter !== 'ALL' && l.id !== expLoanFilter) return false;
+      return true;
+    });
     const totalLoanPool = relevantLoans.reduce((s, l) => s + l.loanAmount, 0);
     const spentOnPool = relevantLoans.reduce(
       (s, l) => s + (expenseStatsByLoan.get(l.id)?.totalSpent ?? 0),
@@ -333,11 +361,16 @@ export function LoansView({
       remainingPool: Math.round((totalLoanPool - spentOnPool) * 100) / 100,
       filteredSpent: Math.round(filteredSpent * 100) / 100,
     };
-  }, [loans, expLoanFilter, expenseStatsByLoan, filteredExpenses]);
+  }, [loans, borrowerFilter, expLoanFilter, expenseStatsByLoan, filteredExpenses]);
 
   const remainingByBorrower = useMemo(() => {
-    const relevantLoans =
-      expLoanFilter === 'ALL' ? loans : loans.filter((l) => l.id === expLoanFilter);
+    const relevantLoans = loans.filter((l) => {
+      if (borrowerFilter !== 'ALL' && l.borrowerName.trim().toLowerCase() !== borrowerFilter) {
+        return false;
+      }
+      if (expLoanFilter !== 'ALL' && l.id !== expLoanFilter) return false;
+      return true;
+    });
     const map = new Map<string, { borrowerName: string; remaining: number }>();
     for (const l of relevantLoans) {
       const spent = expenseStatsByLoan.get(l.id)?.totalSpent ?? 0;
@@ -354,7 +387,78 @@ export function LoansView({
       }
     }
     return Array.from(map.values());
-  }, [loans, expLoanFilter, expenseStatsByLoan]);
+  }, [loans, borrowerFilter, expLoanFilter, expenseStatsByLoan]);
+
+  const selectedBorrowerDetail = useMemo(() => {
+    if (borrowerFilter === 'ALL') return null;
+    const borrowerLoans = loans
+      .filter((l) => l.borrowerName.trim().toLowerCase() === borrowerFilter)
+      .sort((a, b) => b.loanDate.localeCompare(a.loanDate));
+    if (borrowerLoans.length === 0) return null;
+    const borrowerName = borrowerLoans[0].borrowerName.trim();
+    const loanIds = new Set(borrowerLoans.map((l) => l.id));
+    const expenses = loanExpenses
+      .filter(
+        (exp) =>
+          loanIds.has(exp.loanId) ||
+          exp.borrowerName.trim().toLowerCase() === borrowerFilter,
+      )
+      .sort((a, b) => {
+        const dCmp = b.expenseDate.localeCompare(a.expenseDate);
+        return dCmp !== 0 ? dCmp : b.id.localeCompare(a.id);
+      });
+
+    const totalLoanAmount =
+      Math.round(borrowerLoans.reduce((s, l) => s + l.loanAmount, 0) * 100) / 100;
+    const totalPaidBack =
+      Math.round(borrowerLoans.reduce((s, l) => s + l.paidAmount, 0) * 100) / 100;
+    const repaymentRemaining =
+      Math.round(Math.max(0, totalLoanAmount - totalPaidBack) * 100) / 100;
+    const totalSpendAmount =
+      Math.round(expenses.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+    const remainingBalance =
+      Math.round((totalLoanAmount - totalSpendAmount) * 100) / 100;
+
+    const spendByPaymentTypeMap = new Map<
+      string,
+      { type: string; amount: number; count: number }
+    >();
+    const spendByModeMap = new Map<string, number>();
+    for (const exp of expenses) {
+      const prev = spendByPaymentTypeMap.get(exp.expenseType) ?? {
+        type: exp.expenseType,
+        amount: 0,
+        count: 0,
+      };
+      prev.amount = Math.round((prev.amount + exp.amount) * 100) / 100;
+      prev.count += 1;
+      spendByPaymentTypeMap.set(exp.expenseType, prev);
+
+      const modeKey = exp.paymentMode || 'Cash';
+      spendByModeMap.set(modeKey, Math.round(((spendByModeMap.get(modeKey) ?? 0) + exp.amount) * 100) / 100);
+    }
+
+    const receiveDates = Array.from(new Set(borrowerLoans.map((l) => l.loanDate))).sort();
+
+    return {
+      borrowerName,
+      loans: borrowerLoans,
+      expenses,
+      receiveDates,
+      totalLoanAmount,
+      totalPaidBack,
+      repaymentRemaining,
+      totalSpendAmount,
+      remainingBalance,
+      spendByPaymentType: Array.from(spendByPaymentTypeMap.values()).sort(
+        (a, b) => b.amount - a.amount,
+      ),
+      spendByMode: Array.from(spendByModeMap.entries()).map(([mode, amount]) => ({
+        mode,
+        amount,
+      })),
+    };
+  }, [borrowerFilter, loans, loanExpenses]);
 
   const selectedExpenseLoan = loanById.get(expenseForm.loanId) ?? null;
   const expenseLoanSpentExcludingEditing = useMemo(() => {
@@ -1092,6 +1196,20 @@ export function LoansView({
               </option>
             ))}
           </select>
+
+          <select
+            value={borrowerFilter}
+            onChange={(e) => setBorrowerFilter(e.target.value)}
+            aria-label="Select Borrower Name"
+            className="w-full sm:w-auto sm:max-w-[240px] min-w-0 px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+          >
+            <option value="ALL">All Borrowers</option>
+            {uniqueBorrowers.map((b) => (
+              <option key={b.key} value={b.key}>
+                {b.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full xl:w-auto xl:shrink-0">
@@ -1129,6 +1247,292 @@ export function LoansView({
       {loanActionError && (
         <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
           {loanActionError}
+        </div>
+      )}
+
+      {/* Selected Borrower Detail View */}
+      {selectedBorrowerDetail && (
+        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Borrower Detail View — {selectedBorrowerDetail.borrowerName}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {selectedBorrowerDetail.loans.length} loan
+                {selectedBorrowerDetail.loans.length === 1 ? '' : 's'} ·{' '}
+                {selectedBorrowerDetail.expenses.length} spend entr
+                {selectedBorrowerDetail.expenses.length === 1 ? 'y' : 'ies'} · Loan Receive Date
+                {selectedBorrowerDetail.receiveDates.length > 1 ? 's' : ''}:{' '}
+                <span className="font-mono text-slate-700">
+                  {selectedBorrowerDetail.receiveDates.join(', ')}
+                </span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBorrowerFilter('ALL')}
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              Show All Borrowers
+            </button>
+          </div>
+
+          {/* Key Figures */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 sm:p-5 border-b border-slate-100">
+            <div className="bg-slate-50/80 border border-slate-200 rounded-md p-3.5">
+              <div className="text-[11px] font-medium text-slate-500">
+                Loan Receive Date &amp; Amount
+              </div>
+              <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
+                {formatCurrency(selectedBorrowerDetail.totalLoanAmount, currency)}
+              </div>
+              <div className="text-[11px] font-mono text-slate-600 mt-1">
+                Received: {selectedBorrowerDetail.receiveDates.join(', ')}
+              </div>
+            </div>
+
+            <div className="bg-slate-50/80 border border-slate-200 rounded-md p-3.5">
+              <div className="text-[11px] font-medium text-slate-500">Total Spend Amount</div>
+              <div className="text-lg font-bold font-mono tabular-nums text-red-700 mt-1">
+                {formatCurrency(selectedBorrowerDetail.totalSpendAmount, currency)}
+              </div>
+              <div className="text-[11px] text-slate-600 mt-1">
+                Across {selectedBorrowerDetail.expenses.length} expense
+                {selectedBorrowerDetail.expenses.length === 1 ? '' : 's'}
+              </div>
+            </div>
+
+            <div className="bg-slate-50/80 border border-slate-200 rounded-md p-3.5">
+              <div className="text-[11px] font-medium text-slate-500">
+                Remaining Balance (After Spend)
+              </div>
+              <div
+                className={`text-lg font-bold font-mono tabular-nums mt-1 ${
+                  selectedBorrowerDetail.remainingBalance < 0
+                    ? 'text-red-700'
+                    : 'text-blue-700'
+                }`}
+              >
+                {formatCurrency(selectedBorrowerDetail.remainingBalance, currency)}
+              </div>
+              <div className="text-[11px] text-slate-600 mt-1">
+                Loan Amount − Spend Amount
+              </div>
+            </div>
+
+            <div className="bg-slate-50/80 border border-slate-200 rounded-md p-3.5">
+              <div className="text-[11px] font-medium text-slate-500">
+                Repayment &amp; Paid Back
+              </div>
+              <div className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-1">
+                {formatCurrency(selectedBorrowerDetail.totalPaidBack, currency)}
+              </div>
+              <div className="text-[11px] text-slate-600 mt-1">
+                Repayment Due:{' '}
+                <span className="font-mono font-semibold text-slate-800">
+                  {formatCurrency(selectedBorrowerDetail.repaymentRemaining, currency)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Loan Entries & Payment Types Breakdown */}
+          <div className="p-4 sm:p-5 space-y-5">
+            <div>
+              <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wide mb-2.5">
+                Loan Records &amp; Payment Types
+              </h4>
+              <div className="overflow-x-auto border border-slate-200 rounded-md">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 font-medium text-slate-600">
+                      <th className="py-2 px-3 whitespace-nowrap">Loan Receive Date</th>
+                      <th className="py-2 px-3 text-right whitespace-nowrap">Loan Amount</th>
+                      <th className="py-2 px-3 whitespace-nowrap">Receive Mode &amp; Bank</th>
+                      <th className="py-2 px-3 whitespace-nowrap">Payment Type</th>
+                      <th className="py-2 px-3 text-right whitespace-nowrap">Spend Amount</th>
+                      <th className="py-2 px-3 text-right whitespace-nowrap">Remaining Balance</th>
+                      <th className="py-2 px-3 text-right whitespace-nowrap">Paid Back</th>
+                      <th className="py-2 px-3 whitespace-nowrap">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {selectedBorrowerDetail.loans.map((loan) => {
+                      const spent = expenseStatsByLoan.get(loan.id)?.totalSpent ?? 0;
+                      const spendRem = Math.round((loan.loanAmount - spent) * 100) / 100;
+                      const pType = getLoanPaymentTypeLabel(loan);
+                      return (
+                        <tr key={`detail-${loan.id}`} className="hover:bg-slate-50/60">
+                          <td className="py-2 px-3 font-mono tabular-nums text-slate-800 whitespace-nowrap">
+                            {loan.loanDate}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                            {formatCurrency(loan.loanAmount, currency)}
+                          </td>
+                          <td className="py-2 px-3 text-slate-700">
+                            <div>{loan.paymentMode || 'Bank Transfer'}</div>
+                            {loan.bankAccountName && (
+                              <div className="text-[11px] text-blue-700">
+                                {loan.bankAccountName}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap font-medium">
+                            <span
+                              className={
+                                pType === 'Full Payment'
+                                  ? 'text-emerald-700'
+                                  : pType === 'Part Payment'
+                                    ? 'text-blue-700'
+                                    : 'text-slate-600'
+                              }
+                            >
+                              {pType}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700 font-semibold whitespace-nowrap">
+                            {formatCurrency(spent, currency)}
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
+                              spendRem < 0 ? 'text-red-700' : 'text-blue-700'
+                            }`}
+                          >
+                            {formatCurrency(spendRem, currency)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                            {formatCurrency(loan.paidAmount, currency)}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap font-medium">
+                            <span
+                              className={
+                                loan.status === 'Paid'
+                                  ? 'text-emerald-700'
+                                  : loan.status === 'Partially Paid'
+                                    ? 'text-blue-700'
+                                    : 'text-amber-700'
+                              }
+                            >
+                              {loan.status}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {selectedBorrowerDetail.spendByPaymentType.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="border border-slate-200 rounded-md p-3.5">
+                  <h4 className="text-xs font-semibold text-slate-800 mb-2">
+                    Spend by Payment Types
+                  </h4>
+                  <div className="space-y-1.5 text-xs">
+                    {selectedBorrowerDetail.spendByPaymentType.map((item) => (
+                      <div
+                        key={item.type}
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <span className="text-slate-700">
+                          {item.type} ({item.count})
+                        </span>
+                        <span className="font-mono tabular-nums font-semibold text-slate-900">
+                          {formatCurrency(item.amount, currency)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="border border-slate-200 rounded-md p-3.5">
+                  <h4 className="text-xs font-semibold text-slate-800 mb-2">
+                    Spend by Payment Modes
+                  </h4>
+                  <div className="space-y-1.5 text-xs">
+                    {selectedBorrowerDetail.spendByMode.map((item) => (
+                      <div
+                        key={item.mode}
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <span className="text-slate-700">{item.mode}</span>
+                        <span className="font-mono tabular-nums font-semibold text-slate-900">
+                          {formatCurrency(item.amount, currency)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wide mb-2.5">
+                Detailed Spend History ({selectedBorrowerDetail.expenses.length})
+              </h4>
+              {selectedBorrowerDetail.expenses.length === 0 ? (
+                <div className="text-xs text-slate-500 border border-slate-200 rounded-md px-3 py-4 text-center">
+                  No expenses recorded for {selectedBorrowerDetail.borrowerName} yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-slate-200 rounded-md">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 font-medium text-slate-600">
+                        <th className="py-2 px-3 whitespace-nowrap">Spend Date</th>
+                        <th className="py-2 px-3 whitespace-nowrap">Client Name</th>
+                        <th className="py-2 px-3 whitespace-nowrap">Payment Type</th>
+                        <th className="py-2 px-3">Particulars &amp; Mode</th>
+                        <th className="py-2 px-3 text-right whitespace-nowrap">Spend Amount</th>
+                        <th className="py-2 px-3 text-right whitespace-nowrap">Remaining Balance</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {selectedBorrowerDetail.expenses.map((exp) => {
+                        const remBal = runningBalanceByExpenseId.get(exp.id) ?? 0;
+                        return (
+                          <tr key={`detail-exp-${exp.id}`} className="hover:bg-slate-50/60">
+                            <td className="py-2 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                              {exp.expenseDate}
+                            </td>
+                            <td className="py-2 px-3 font-medium text-slate-800">
+                              {exp.clientName}
+                            </td>
+                            <td className="py-2 px-3 text-slate-700 whitespace-nowrap">
+                              {exp.expenseType}
+                            </td>
+                            <td className="py-2 px-3 text-slate-700">
+                              <div className="font-medium text-slate-900">
+                                {exp.title || exp.expenseType}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {exp.paymentMode}
+                                {exp.bankAccountName ? ` · ${exp.bankAccountName}` : ''}
+                                {exp.paidTo ? ` · Paid to: ${exp.paidTo}` : ''}
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-red-700 whitespace-nowrap">
+                              {formatCurrency(exp.amount, currency)}
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
+                                remBal < 0 ? 'text-red-700' : 'text-blue-700'
+                              }`}
+                            >
+                              {formatCurrency(remBal, currency)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
