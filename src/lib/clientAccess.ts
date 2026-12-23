@@ -9,6 +9,7 @@ import type {
   LabourPayment,
   Loan,
   LoanExpense,
+  PettyCashEntry,
   ProjectBill,
   ProjectExpense,
   PurchaseOrder,
@@ -29,6 +30,7 @@ export interface ScopableOperationsData {
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
   projectExpenses: ProjectExpense[];
+  pettyCashEntries: PettyCashEntry[];
   loans: Loan[];
   loanExpenses: LoanExpense[];
   bankAccounts: BankAccount[];

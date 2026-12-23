@@ -72,6 +72,8 @@ import type {
   LoanRepaymentEntry,
   LoanStatus,
   PaymentMode,
+  PettyCashEntry,
+  PettyCashEntryType,
   ProjectBill,
   ProjectBillItem,
   ProjectExpense,
@@ -623,6 +625,32 @@ export async function ensureBankAccountsTable(pool: Pool): Promise<void> {
   bankAccountsTableEnsured = true;
 }
 
+let pettyCashTableEnsured = false;
+
+export async function ensurePettyCashTable(pool: Pool): Promise<void> {
+  if (pettyCashTableEnsured) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS petty_cash_entries (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      entry_date VARCHAR(10) NOT NULL DEFAULT '',
+      entry_type VARCHAR(16) NOT NULL DEFAULT 'Cash Out',
+      category VARCHAR(64) NOT NULL,
+      title VARCHAR(160) NOT NULL,
+      party_name VARCHAR(120) NOT NULL DEFAULT '',
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      voucher_no VARCHAR(64) NOT NULL DEFAULT '',
+      bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+      bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+      remarks VARCHAR(300) NOT NULL DEFAULT '',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_petty_cash_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  pettyCashTableEnsured = true;
+}
+
 let resetTableEnsured = false;
 
 async function ensurePasswordResetTable(pool: Pool): Promise<void> {
@@ -804,6 +832,7 @@ export function createApiRouter(): Router {
       `);
       await ensureProjectBillsTable(pool);
       await ensureBankAccountsTable(pool);
+      await ensurePettyCashTable(pool);
       await ensureUserTotpColumns(pool);
       const bankLinkMigrations: [string, string, string][] = [
         [
@@ -1882,6 +1911,7 @@ export function createApiRouter(): Router {
 
       await ensureProjectBillsTable(pool);
       await ensureBankAccountsTable(pool);
+      await ensurePettyCashTable(pool);
 
       const [
         [wsRows],
@@ -1894,6 +1924,7 @@ export function createApiRouter(): Router {
         [vendorRows],
         [vtxRows],
         [expRows],
+        [pettyCashRows],
         [gstRows],
         [loanRows],
         [loanExpRows],
@@ -1912,6 +1943,7 @@ export function createApiRouter(): Router {
         pool.query<RowDataPacket[]>('SELECT * FROM vendors WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM vendor_transactions WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM project_expenses WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM petty_cash_entries WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM gst_payments WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loan_expenses WHERE owner_id = ?', [uid]),
@@ -2098,6 +2130,21 @@ export function createApiRouter(): Router {
         bankAccountName: String(d.bank_account_name ?? ''),
         status: coerceProjectExpenseStatus(d.status),
         voucherNo: String(d.voucher_no ?? ''),
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const pettyCashEntries: PettyCashEntry[] = pettyCashRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        entryDate: String(d.entry_date ?? ''),
+        entryType: (d.entry_type === 'Cash In' ? 'Cash In' : 'Cash Out') as PettyCashEntryType,
+        category: String(d.category ?? ''),
+        title: String(d.title ?? ''),
+        partyName: String(d.party_name ?? ''),
+        amount: Number(d.amount ?? 0),
+        voucherNo: String(d.voucher_no ?? ''),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
         remarks: String(d.remarks ?? ''),
       }));
 
@@ -2321,6 +2368,7 @@ export function createApiRouter(): Router {
         vendorTransactions,
         gstPayments,
         projectExpenses,
+        pettyCashEntries,
         loans,
         loanExpenses,
         bankAccounts,
@@ -3309,6 +3357,106 @@ export function createApiRouter(): Router {
     '/project-expenses/:id',
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM project_expenses WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.workspaceOwnerId,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Petty Cash
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/petty-cash',
+    asyncHandler(async (req, res) => {
+      await ensurePettyCashTable(pool);
+      const uid = req.authUser!.workspaceOwnerId;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.entryDate ?? ''))) {
+        res.status(400).json({ error: 'Entry Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      if (b.entryType !== 'Cash In' && b.entryType !== 'Cash Out') {
+        res.status(400).json({ error: 'Entry type must be Cash In or Cash Out.' });
+        return;
+      }
+      const bankAccountId =
+        b.entryType === 'Cash In' ? clampString(String(b.bankAccountId ?? ''), 128) : '';
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
+      const id = makeId('pc');
+      await pool.query(
+        `INSERT INTO petty_cash_entries
+         (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          String(b.entryDate),
+          b.entryType,
+          clampString(String(b.category ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.category.maxLength),
+          clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.title.maxLength),
+          clampString(String(b.partyName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.partyName.maxLength),
+          Math.max(0.01, toNonNegNumber(b.amount)),
+          clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.voucherNo.maxLength),
+          bankAccountId,
+          bankAccountName,
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/petty-cash/:id',
+    asyncHandler(async (req, res) => {
+      await ensurePettyCashTable(pool);
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.entryDate ?? ''))) {
+        res.status(400).json({ error: 'Entry Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      if (b.entryType !== 'Cash In' && b.entryType !== 'Cash Out') {
+        res.status(400).json({ error: 'Entry type must be Cash In or Cash Out.' });
+        return;
+      }
+      const bankAccountId =
+        b.entryType === 'Cash In' ? clampString(String(b.bankAccountId ?? ''), 128) : '';
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
+      await pool.query(
+        `UPDATE petty_cash_entries SET
+           entry_date = ?, entry_type = ?, category = ?, title = ?, party_name = ?,
+           amount = ?, voucher_no = ?, bank_account_id = ?, bank_account_name = ?, remarks = ?
+         WHERE id = ? AND owner_id = ?`,
+        [
+          String(b.entryDate),
+          b.entryType,
+          clampString(String(b.category ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.category.maxLength),
+          clampString(String(b.title ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.title.maxLength),
+          clampString(String(b.partyName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.partyName.maxLength),
+          Math.max(0.01, toNonNegNumber(b.amount)),
+          clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.voucherNo.maxLength),
+          bankAccountId,
+          bankAccountName,
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
+          req.params.id,
+          req.authUser!.workspaceOwnerId,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/petty-cash/:id',
+    asyncHandler(async (req, res) => {
+      await ensurePettyCashTable(pool);
+      await pool.query('DELETE FROM petty_cash_entries WHERE id = ? AND owner_id = ?', [
         req.params.id,
         req.authUser!.workspaceOwnerId,
       ]);

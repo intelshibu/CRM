@@ -36,6 +36,7 @@ import { LabourPaymentsView } from './components/LabourPaymentsView';
 import { LoansView } from './components/LoansView';
 import { OfficialDocumentsView } from './components/OfficialDocumentsView';
 import { OverviewView } from './components/OverviewView';
+import { PettyCashView } from './components/PettyCashView';
 import { ProjectExpensesView } from './components/ProjectExpensesView';
 import { ReportsView } from './components/ReportsView';
 import { SecurityDepositView } from './components/SecurityDepositView';
@@ -54,8 +55,9 @@ const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = 
   inventory: { title: 'Inventory Monitoring', breadcrumb: 'Workspace / Inventory Monitor' },
   labour: { title: 'Labour Payment Register', breadcrumb: 'Workspace / Labour Payments' },
   vendors: { title: 'Vendor Purchases & Balances', breadcrumb: 'Workspace / Vendor Ledger' },
-  gst: { title: 'Input & Output GST Summary', breadcrumb: 'Workspace / GST (Input & Output)' },
+  gst: { title: 'GST Details', breadcrumb: 'Workspace / GST Details' },
   expenses: { title: 'Project Expense Ledger', breadcrumb: 'Workspace / Project Expenses' },
+  'petty-cash': { title: 'Petty Cash Book', breadcrumb: 'Workspace / Petty Cash' },
   loans: { title: 'Loans & Repayments', breadcrumb: 'Workspace / Loans & Repayments' },
   'bank-accounts': { title: 'Bank Accounts', breadcrumb: 'Workspace / Bank Accounts' },
   documents: { title: 'Firm Official Documents', breadcrumb: 'Workspace / Official Documents' },
@@ -246,6 +248,7 @@ function DashboardShell() {
     ops.inventoryItems.length > 0 ||
     ops.vendors.length > 0 ||
     ops.projectExpenses.length > 0 ||
+    ops.pettyCashEntries.length > 0 ||
     ops.loans.length > 0;
 
   return (
@@ -546,6 +549,16 @@ function DashboardShell() {
               workOrders={ops.workOrders}
               projectExpenses={ops.projectExpenses}
               loanExpenses={ops.loanExpenses}
+              bankAccounts={ops.bankAccounts}
+              readOnly={!isAdmin}
+            />
+          )}
+
+          {activeSection === 'petty-cash' && (
+            <PettyCashView
+              uid={workspaceUid || user.uid}
+              workspace={ops.workspace}
+              pettyCashEntries={ops.pettyCashEntries}
               bankAccounts={ops.bankAccounts}
               readOnly={!isAdmin}
             />

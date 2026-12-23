@@ -419,6 +419,30 @@ service cloud.firestore {
         && data.remarks is string && data.remarks.size() <= 300;
     }
 
+    function isValidPettyCashEntry(data) {
+      return data.keys().hasAll([
+          'ownerId', 'entryDate', 'entryType', 'category', 'title',
+          'partyName', 'amount', 'voucherNo', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'entryDate', 'entryType', 'category', 'title',
+          'partyName', 'amount', 'voucherNo', 'bankAccountId', 'bankAccountName',
+          'remarks', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && canWriteWorkspace(data.ownerId)
+        && isValidDateString(data.entryDate)
+        && data.entryType in ['Cash In', 'Cash Out']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.partyName is string && data.partyName.size() <= 120
+        && isPosNumber(data.amount)
+        && data.voucherNo is string && data.voucherNo.size() <= 64
+        && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
+        && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
+        && data.remarks is string && data.remarks.size() <= 300;
+    }
+
     function isValidGstPayment(data) {
       return data.keys().hasAll([
           'ownerId', 'workOrderId', 'workOrderNo', 'paymentDate', 'amount',
@@ -978,6 +1002,25 @@ service cloud.firestore {
           'status', 'voucherNo', 'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(expenseId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    match /pettyCashEntries/{entryId} {
+      allow get: if isValidId(entryId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
+      allow create: if isVerifiedUser() && isValidId(entryId)
+        && isValidPettyCashEntry(incoming())
+        && isValidCreateTimestamps(incoming());
+      allow update: if isVerifiedUser() && isValidId(entryId)
+        && canWriteWorkspace(existing().ownerId)
+        && isValidPettyCashEntry(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'entryDate', 'entryType', 'category', 'title', 'partyName',
+          'amount', 'voucherNo', 'bankAccountId', 'bankAccountName',
+          'remarks', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(entryId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /gstPayments/{paymentId} {

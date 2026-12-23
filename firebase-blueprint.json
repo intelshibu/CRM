@@ -861,6 +861,89 @@
         "updatedAt"
       ]
     },
+    "PettyCashEntry": {
+      "title": "PettyCashEntry",
+      "description": "Petty cash ledger entries recording Cash In replenishments (optionally from a bank account) and Cash Out disbursements.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entryDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "entryType": {
+          "type": "string",
+          "enum": ["Cash In", "Cash Out"]
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "partyName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "amount": {
+          "type": "number"
+        },
+        "voucherNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "bankAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "bankAccountName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "entryDate",
+        "entryType",
+        "category",
+        "title",
+        "partyName",
+        "amount",
+        "voucherNo",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "Loan": {
       "title": "Loan",
       "description": "Loan tracking with borrower name, amount, date, custom field, and multiple repayment entries.",
@@ -1944,6 +2027,10 @@
     "/projectExpenses/{expenseId}": {
       "schema": { "$ref": "#/entities/ProjectExpense" },
       "description": "Project operational expense records owned by the authenticated user."
+    },
+    "/pettyCashEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/PettyCashEntry" },
+      "description": "Petty cash receipts and disbursements ledger owned by the authenticated user."
     },
     "/gstPayments/{paymentId}": {
       "schema": { "$ref": "#/entities/GstPayment" },

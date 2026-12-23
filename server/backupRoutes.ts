@@ -45,6 +45,8 @@ import type {
   LoanRepaymentEntry,
   LoanStatus,
   PaymentMode,
+  PettyCashEntry,
+  PettyCashEntryType,
   ProjectBill,
   ProjectBillItem,
   ProjectExpense,
@@ -126,6 +128,7 @@ const DATA_TABLES_WITH_ID = [
   'vendors',
   'vendor_transactions',
   'project_expenses',
+  'petty_cash_entries',
   'gst_payments',
   'loans',
   'loan_expenses',
@@ -241,6 +244,25 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
       const uid = req.authUser!.workspaceOwnerId;
 
       await ensureProjectBillsTableForBackup(pool);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS petty_cash_entries (
+          id VARCHAR(128) NOT NULL PRIMARY KEY,
+          owner_id VARCHAR(128) NOT NULL,
+          entry_date VARCHAR(10) NOT NULL DEFAULT '',
+          entry_type VARCHAR(16) NOT NULL DEFAULT 'Cash Out',
+          category VARCHAR(64) NOT NULL,
+          title VARCHAR(160) NOT NULL,
+          party_name VARCHAR(120) NOT NULL DEFAULT '',
+          amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+          voucher_no VARCHAR(64) NOT NULL DEFAULT '',
+          bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+          bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+          remarks VARCHAR(300) NOT NULL DEFAULT '',
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_petty_cash_owner (owner_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
 
       const [
         [wsRows],
@@ -253,6 +275,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         [vendorRows],
         [vtxRows],
         [expRows],
+        [pettyCashRows],
         [gstRows],
         [loanRows],
         [loanExpRows],
@@ -272,6 +295,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         pool.query<RowDataPacket[]>('SELECT * FROM vendors WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM vendor_transactions WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM project_expenses WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM petty_cash_entries WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM gst_payments WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loan_expenses WHERE owner_id = ?', [uid]),
@@ -462,6 +486,21 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         bankAccountName: String(d.bank_account_name ?? ''),
         status: d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
         voucherNo: String(d.voucher_no ?? ''),
+        remarks: String(d.remarks ?? ''),
+      }));
+
+      const pettyCashEntries: PettyCashEntry[] = pettyCashRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        entryDate: String(d.entry_date ?? ''),
+        entryType: (d.entry_type === 'Cash In' ? 'Cash In' : 'Cash Out') as PettyCashEntryType,
+        category: String(d.category ?? ''),
+        title: String(d.title ?? ''),
+        partyName: String(d.party_name ?? ''),
+        amount: Number(d.amount ?? 0),
+        voucherNo: String(d.voucher_no ?? ''),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
         remarks: String(d.remarks ?? ''),
       }));
 
@@ -701,6 +740,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         vendorTransactions,
         gstPayments,
         projectExpenses,
+        pettyCashEntries,
         loans,
         loanExpenses,
         bankAccounts,
@@ -753,6 +793,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
       const vendors = assertArray(rawBackup.vendors, 'vendors');
       const vendorTransactions = assertArray(rawBackup.vendorTransactions, 'vendorTransactions');
       const projectExpenses = assertArray(rawBackup.projectExpenses, 'projectExpenses');
+      const pettyCashEntries = Array.isArray(rawBackup.pettyCashEntries)
+        ? assertArray(rawBackup.pettyCashEntries, 'pettyCashEntries')
+        : [];
       const gstPayments = assertArray(rawBackup.gstPayments, 'gstPayments');
       const loans = assertArray(rawBackup.loans, 'loans');
       const loanExpenses = Array.isArray(rawBackup.loanExpenses)
@@ -769,6 +812,25 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
       const firmDocumentFiles = assertArray(rawBackup.firmDocumentFiles, 'firmDocumentFiles');
 
       await ensureProjectBillsTableForBackup(pool);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS petty_cash_entries (
+          id VARCHAR(128) NOT NULL PRIMARY KEY,
+          owner_id VARCHAR(128) NOT NULL,
+          entry_date VARCHAR(10) NOT NULL DEFAULT '',
+          entry_type VARCHAR(16) NOT NULL DEFAULT 'Cash Out',
+          category VARCHAR(64) NOT NULL,
+          title VARCHAR(160) NOT NULL,
+          party_name VARCHAR(120) NOT NULL DEFAULT '',
+          amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+          voucher_no VARCHAR(64) NOT NULL DEFAULT '',
+          bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+          bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+          remarks VARCHAR(300) NOT NULL DEFAULT '',
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_petty_cash_owner (owner_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
       const conn = await pool.getConnection();
       try {
         await conn.beginTransaction();
@@ -790,6 +852,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
             vendors: vendors.map((r, i) => sanitizeId(r.id, 'ven', i)),
             vendor_transactions: vendorTransactions.map((r, i) => sanitizeId(r.id, 'vtx', i)),
             project_expenses: projectExpenses.map((r, i) => sanitizeId(r.id, 'exp', i)),
+            petty_cash_entries: pettyCashEntries.map((r, i) => sanitizeId(r.id, 'pc', i)),
             gst_payments: gstPayments.map((r, i) => sanitizeId(r.id, 'gst', i)),
             loans: loans.map((r, i) => sanitizeId(r.id, 'ln', i)),
             loan_expenses: loanExpenses.map((r, i) => sanitizeId(r.id, 'lnx', i)),
@@ -1235,6 +1298,42 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
               clampString(String(d.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
+            ],
+          );
+        }
+
+        for (let i = 0; i < pettyCashEntries.length; i++) {
+          const d = pettyCashEntries[i];
+          const pcType: PettyCashEntryType = d.entryType === 'Cash In' ? 'Cash In' : 'Cash Out';
+          const pcBankId = pcType === 'Cash In' ? clampString(String(d.bankAccountId ?? ''), 128) : '';
+          const pcBankName = pcBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
+          await conn.query(
+            `INSERT INTO petty_cash_entries (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               entry_date = VALUES(entry_date),
+               entry_type = VALUES(entry_type),
+               category = VALUES(category),
+               title = VALUES(title),
+               party_name = VALUES(party_name),
+               amount = VALUES(amount),
+               voucher_no = VALUES(voucher_no),
+               bank_account_id = VALUES(bank_account_id),
+               bank_account_name = VALUES(bank_account_name),
+               remarks = VALUES(remarks)`,
+            [
+              sanitizeId(d.id, 'pc', i),
+              uid,
+              clampString(String(d.entryDate ?? ''), 10),
+              pcType,
+              clampString(String(d.category ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.category.maxLength),
+              clampString(String(d.title ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.title.maxLength),
+              clampString(String(d.partyName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.partyName.maxLength),
+              toNum(d.amount),
+              clampString(String(d.voucherNo ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.voucherNo.maxLength),
+              pcBankId,
+              pcBankName,
+              clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
             ],
           );
         }
@@ -1758,6 +1857,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           vendorTransactions: vendorTransactions.length,
           gstPayments: gstPayments.length,
           projectExpenses: projectExpenses.length,
+          pettyCashEntries: pettyCashEntries.length,
           loans: loans.length,
           loanExpenses: loanExpenses.length,
           bankAccounts: bankAccounts.length,

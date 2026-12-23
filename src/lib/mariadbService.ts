@@ -25,6 +25,7 @@ import type {
   Loan,
   LoanExpense,
   LoanRepaymentEntry,
+  PettyCashEntry,
   ProjectBill,
   ProjectExpense,
   PurchaseOrder,
@@ -77,6 +78,7 @@ export function useMariaOperationsData(
     vendorTransactions: [],
     gstPayments: [],
     projectExpenses: [],
+    pettyCashEntries: [],
     loans: [],
     loanExpenses: [],
     bankAccounts: [],
@@ -100,6 +102,7 @@ export function useMariaOperationsData(
         vendorTransactions: [],
         gstPayments: [],
         projectExpenses: [],
+        pettyCashEntries: [],
         loans: [],
         loanExpenses: [],
         bankAccounts: [],
@@ -512,6 +515,33 @@ export async function updateProjectExpenseMaria(
 
 export async function deleteProjectExpenseMaria(id: string): Promise<void> {
   await apiRequest(`/api/project-expenses/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  notifyOperationsRefresh();
+}
+
+export async function createPettyCashEntryMaria(
+  input: Omit<PettyCashEntry, 'id' | 'ownerId'>,
+): Promise<string> {
+  const res = await apiRequest<{ id: string }>('/api/petty-cash', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+  return res.id;
+}
+
+export async function updatePettyCashEntryMaria(
+  id: string,
+  input: Omit<PettyCashEntry, 'id' | 'ownerId'>,
+): Promise<void> {
+  await apiRequest(`/api/petty-cash/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+}
+
+export async function deletePettyCashEntryMaria(id: string): Promise<void> {
+  await apiRequest(`/api/petty-cash/${encodeURIComponent(id)}`, { method: 'DELETE' });
   notifyOperationsRefresh();
 }
 

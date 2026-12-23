@@ -107,6 +107,24 @@ export const BLUEPRINT_LIMITS = {
     voucherNo: { minLength: 0, maxLength: 64 },
     remarks: { minLength: 0, maxLength: 300 },
   },
+  PettyCashEntry: {
+    entryTypes: ['Cash In', 'Cash Out'] as const,
+    category: { minLength: 1, maxLength: 64 },
+    categories: [
+      'Office & Tea',
+      'Local Conveyance',
+      'Stationery & Print',
+      'Site Misc',
+      'Repairs & Maintenance',
+      'Postage & Courier',
+      'Advance / Imprest',
+      'Other',
+    ] as const,
+    title: { minLength: 1, maxLength: 160 },
+    partyName: { minLength: 0, maxLength: 120 },
+    voucherNo: { minLength: 0, maxLength: 64 },
+    remarks: { minLength: 0, maxLength: 300 },
+  },
   Loan: {
     borrowerName: { minLength: 1, maxLength: 120 },
     customFieldLabel: { minLength: 0, maxLength: 64 },
@@ -280,6 +298,25 @@ export function suggestNextProjectExpenseVoucherNo(
   }
   const nextNum = foundYearMatch ? maxNum + 1 : Math.max(maxNum + 1, existing.length + 101);
   return `EXP-${year}-${nextNum}`;
+}
+
+export function suggestNextPettyCashVoucherNo(
+  existing: { voucherNo?: string }[],
+  year: number = new Date().getFullYear(),
+): string {
+  const pattern = new RegExp(`^PC-${year}-(\\d+)$`, 'i');
+  let maxNum = 100;
+  let foundYearMatch = false;
+  for (const item of existing) {
+    const match = pattern.exec((item.voucherNo || '').trim());
+    if (match) {
+      foundYearMatch = true;
+      const n = Number.parseInt(match[1], 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  const nextNum = foundYearMatch ? maxNum + 1 : Math.max(maxNum + 1, existing.length + 101);
+  return `PC-${year}-${nextNum}`;
 }
 
 export function isValidDateStr(val: string): boolean {

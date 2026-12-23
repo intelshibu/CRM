@@ -213,6 +213,24 @@ CREATE TABLE IF NOT EXISTS project_expenses (
   INDEX idx_project_expenses_owner (owner_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS petty_cash_entries (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  owner_id VARCHAR(128) NOT NULL,
+  entry_date VARCHAR(10) NOT NULL DEFAULT '',
+  entry_type VARCHAR(16) NOT NULL DEFAULT 'Cash Out',
+  category VARCHAR(64) NOT NULL,
+  title VARCHAR(160) NOT NULL,
+  party_name VARCHAR(120) NOT NULL DEFAULT '',
+  amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  voucher_no VARCHAR(64) NOT NULL DEFAULT '',
+  bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+  bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+  remarks VARCHAR(300) NOT NULL DEFAULT '',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_petty_cash_owner (owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS gst_payments (
   id VARCHAR(128) NOT NULL PRIMARY KEY,
   owner_id VARCHAR(128) NOT NULL,

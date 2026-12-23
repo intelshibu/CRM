@@ -17,6 +17,7 @@ import {
   Settings,
   ShieldCheck,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import type { AppUser } from '../lib/authSession';
@@ -33,6 +34,7 @@ export type NavSection =
   | 'vendors'
   | 'gst'
   | 'expenses'
+  | 'petty-cash'
   | 'loans'
   | 'bank-accounts'
   | 'documents'
@@ -61,8 +63,9 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }
   { id: 'inventory', label: 'Inventory Monitor', icon: Package },
   { id: 'labour', label: 'Labour Payments', icon: HardHat },
   { id: 'vendors', label: 'Vendor Ledger', icon: Users },
-  { id: 'gst', label: 'GST (Input & Output)', icon: Percent },
+  { id: 'gst', label: 'GST Details', icon: Percent },
   { id: 'expenses', label: 'Project Expenses', icon: ReceiptIndianRupee },
+  { id: 'petty-cash', label: 'Petty Cash', icon: Wallet },
   { id: 'loans', label: 'Loans & Repayments', icon: HandCoins },
   { id: 'bank-accounts', label: 'Bank Accounts', icon: CreditCard },
   { id: 'documents', label: 'Official Documents', icon: FolderCheck },

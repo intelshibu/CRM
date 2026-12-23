@@ -8,6 +8,7 @@ import type {
   LabourPayment,
   Loan,
   LoanExpense,
+  PettyCashEntry,
   ProjectBill,
   ProjectExpense,
   PurchaseOrder,
@@ -42,6 +43,7 @@ export interface ErpBackupPayload {
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
   projectExpenses: ProjectExpense[];
+  pettyCashEntries?: PettyCashEntry[];
   loans: Loan[];
   loanExpenses?: LoanExpense[];
   bankAccounts?: BankAccount[];
@@ -64,6 +66,7 @@ export interface BackupSummaryCounts {
   vendorTransactions: number;
   gstPayments: number;
   projectExpenses: number;
+  pettyCashEntries?: number;
   loans: number;
   loanExpenses?: number;
   bankAccounts?: number;

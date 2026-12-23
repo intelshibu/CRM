@@ -218,6 +218,23 @@ export interface ProjectExpense {
   remarks: string;
 }
 
+export type PettyCashEntryType = 'Cash In' | 'Cash Out';
+
+export interface PettyCashEntry {
+  id: string;
+  ownerId: string;
+  entryDate: string;
+  entryType: PettyCashEntryType;
+  category: string;
+  title: string;
+  partyName: string;
+  amount: number;
+  voucherNo: string;
+  bankAccountId?: string;
+  bankAccountName?: string;
+  remarks: string;
+}
+
 export interface LoanRepaymentEntry {
   amount: number;
   paidDate: string;

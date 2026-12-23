@@ -29,6 +29,7 @@ import {
   createLabourPaymentMaria,
   createLoanExpenseMaria,
   createLoanMaria,
+  createPettyCashEntryMaria,
   createProjectBillMaria,
   createProjectExpenseMaria,
   createPurchaseOrderMaria,
@@ -45,6 +46,7 @@ import {
   deleteLabourPaymentMaria,
   deleteLoanExpenseMaria,
   deleteLoanMaria,
+  deletePettyCashEntryMaria,
   deleteProjectBillMaria,
   deleteProjectExpenseMaria,
   deletePurchaseOrderMaria,
@@ -67,6 +69,7 @@ import {
   updateLabourPaymentMaria,
   updateLoanExpenseMaria,
   updateLoanMaria,
+  updatePettyCashEntryMaria,
   updateProjectBillMaria,
   updateProjectExpenseMaria,
   updatePurchaseOrderMaria,
@@ -129,6 +132,8 @@ import type {
   LoanRepaymentEntry,
   LoanStatus,
   PaymentMode,
+  PettyCashEntry,
+  PettyCashEntryType,
   ProjectBill,
   ProjectBillItem,
   ProjectExpense,
@@ -170,6 +175,7 @@ export interface OperationsState {
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
   projectExpenses: ProjectExpense[];
+  pettyCashEntries: PettyCashEntry[];
   loans: Loan[];
   loanExpenses: LoanExpense[];
   bankAccounts: BankAccount[];
@@ -190,6 +196,7 @@ type FirebaseCollectionKey =
   | 'vendorTransactions'
   | 'gstPayments'
   | 'projectExpenses'
+  | 'pettyCashEntries'
   | 'loans'
   | 'loanExpenses'
   | 'bankAccounts'
@@ -229,6 +236,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
   const [vendorTransactions, setVendorTransactions] = useState<VendorTransaction[]>([]);
   const [gstPayments, setGstPayments] = useState<GstPayment[]>([]);
   const [projectExpenses, setProjectExpenses] = useState<ProjectExpense[]>([]);
+  const [pettyCashEntries, setPettyCashEntries] = useState<PettyCashEntry[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
   const [loanExpenses, setLoanExpenses] = useState<LoanExpense[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
@@ -250,6 +258,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       setVendorTransactions([]);
       setGstPayments([]);
       setProjectExpenses([]);
+      setPettyCashEntries([]);
       setLoans([]);
       setLoanExpenses([]);
       setBankAccounts([]);
@@ -540,6 +549,21 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       remarks: String(d.remarks ?? ''),
     }));
 
+    subscribeList<PettyCashEntry>('pettyCashEntries', setPettyCashEntries, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      entryDate: String(d.entryDate ?? ''),
+      entryType: (d.entryType === 'Cash In' ? 'Cash In' : 'Cash Out') as PettyCashEntryType,
+      category: String(d.category ?? ''),
+      title: String(d.title ?? ''),
+      partyName: String(d.partyName ?? ''),
+      amount: Number(d.amount ?? 0),
+      voucherNo: String(d.voucherNo ?? ''),
+      bankAccountId: String(d.bankAccountId ?? ''),
+      bankAccountName: String(d.bankAccountName ?? ''),
+      remarks: String(d.remarks ?? ''),
+    }));
+
     subscribeList<GstPayment>('gstPayments', setGstPayments, (id, d) => ({
       id,
       ownerId: String(d.ownerId ?? ''),
@@ -823,6 +847,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     'vendorTransactions',
     'gstPayments',
     'projectExpenses',
+    'pettyCashEntries',
     'loans',
     'loanExpenses',
     'bankAccounts',
@@ -845,6 +870,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     vendorTransactions,
     gstPayments,
     projectExpenses,
+    pettyCashEntries,
     loans,
     loanExpenses,
     bankAccounts,
@@ -1933,6 +1959,113 @@ export async function deleteProjectExpense(id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'projectExpenses', id));
     notifyFirebaseRefresh('projectExpenses');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Petty Cash Operations
+// -----------------------------------------------------------------------------
+export async function createPettyCashEntry(
+  uid: string,
+  input: Omit<PettyCashEntry, 'id' | 'ownerId'>,
+): Promise<string> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return createPettyCashEntryMaria(input);
+  }
+  const id = makeId('pc');
+  const path = `pettyCashEntries/${id}`;
+  if (!isValidDateStr(input.entryDate)) {
+    throw new Error('Entry Date must use YYYY-MM-DD format.');
+  }
+  if (input.entryType !== 'Cash In' && input.entryType !== 'Cash Out') {
+    throw new Error('Entry type must be Cash In or Cash Out.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const bankAccountId =
+    input.entryType === 'Cash In'
+      ? clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength)
+      : '';
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
+  try {
+    await setDoc(doc(db, 'pettyCashEntries', id), {
+      ownerId: uid,
+      entryDate: input.entryDate,
+      entryType: input.entryType,
+      category: clampString(input.category, BLUEPRINT_LIMITS.PettyCashEntry.category.maxLength),
+      title: clampString(input.title, BLUEPRINT_LIMITS.PettyCashEntry.title.maxLength),
+      partyName: clampString(input.partyName, BLUEPRINT_LIMITS.PettyCashEntry.partyName.maxLength),
+      amount,
+      voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.PettyCashEntry.voucherNo.maxLength),
+      bankAccountId,
+      bankAccountName,
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('pettyCashEntries');
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updatePettyCashEntry(
+  id: string,
+  input: Omit<PettyCashEntry, 'id' | 'ownerId'>,
+): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return updatePettyCashEntryMaria(id, input);
+  }
+  const path = `pettyCashEntries/${id}`;
+  if (!isValidDateStr(input.entryDate)) {
+    throw new Error('Entry Date must use YYYY-MM-DD format.');
+  }
+  if (input.entryType !== 'Cash In' && input.entryType !== 'Cash Out') {
+    throw new Error('Entry type must be Cash In or Cash Out.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const bankAccountId =
+    input.entryType === 'Cash In'
+      ? clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength)
+      : '';
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
+  try {
+    await updateDoc(doc(db, 'pettyCashEntries', id), {
+      entryDate: input.entryDate,
+      entryType: input.entryType,
+      category: clampString(input.category, BLUEPRINT_LIMITS.PettyCashEntry.category.maxLength),
+      title: clampString(input.title, BLUEPRINT_LIMITS.PettyCashEntry.title.maxLength),
+      partyName: clampString(input.partyName, BLUEPRINT_LIMITS.PettyCashEntry.partyName.maxLength),
+      amount,
+      voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.PettyCashEntry.voucherNo.maxLength),
+      bankAccountId,
+      bankAccountName,
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('pettyCashEntries');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePettyCashEntry(id: string): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return deletePettyCashEntryMaria(id);
+  }
+  const path = `pettyCashEntries/${id}`;
+  try {
+    await deleteDoc(doc(db, 'pettyCashEntries', id));
+    notifyFirebaseRefresh('pettyCashEntries');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
