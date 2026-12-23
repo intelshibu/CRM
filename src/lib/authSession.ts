@@ -34,7 +34,7 @@ import {
 import {
   buildOtpAuthUri,
   generateTotpSecret,
-  verifyTotpCodeBrowser,
+  verifyTotpCodeBrowserSynced,
 } from './totpClient';
 import {
   normalizeAllowedBorrowers,
@@ -507,7 +507,7 @@ export async function verifySignIn2fa(code: string): Promise<void> {
   if (!pendingFirebase2fa || !currentFirebaseUser) {
     throw new Error('2FA verification session expired. Please sign in again.');
   }
-  const ok = await verifyTotpCodeBrowser(pendingFirebase2fa.secret, cleanedCode);
+  const ok = await verifyTotpCodeBrowserSynced(pendingFirebase2fa.secret, cleanedCode);
   if (!ok) {
     throw new Error(
       'Invalid 6-digit Google Authenticator code. Confirm your device time is synced and try again.',
@@ -611,7 +611,7 @@ export async function confirm2faSetup(secret: string, code: string): Promise<voi
     throw new Error('Verify your email address first before enabling two-factor authentication.');
   }
 
-  const ok = await verifyTotpCodeBrowser(secret, cleanedCode);
+  const ok = await verifyTotpCodeBrowserSynced(secret, cleanedCode);
   if (!ok) {
     throw new Error(
       'Invalid 6-digit verification code. Scan the QR code in Google Authenticator and enter the current code.',
@@ -677,7 +677,7 @@ export async function disable2fa(currentPassword: string, code: string): Promise
     throw new Error('Two-factor authentication is not currently enabled.');
   }
 
-  const ok = await verifyTotpCodeBrowser(activeSecret, cleanedCode);
+  const ok = await verifyTotpCodeBrowserSynced(activeSecret, cleanedCode);
   if (!ok) {
     throw new Error('Invalid 6-digit Google Authenticator code.');
   }

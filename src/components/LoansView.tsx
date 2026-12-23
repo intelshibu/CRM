@@ -561,27 +561,40 @@ export function LoansView({
       status: derivedStatus,
     };
 
-    const oldLoanReceiptDelta = editingLoan?.bankAccountId && editingLoan.loanAmount > 0
-      ? [{ bankAccountId: editingLoan.bankAccountId, delta: -editingLoan.loanAmount }]
-      : [];
-    const newLoanReceiptDelta = loanBankAccountId && loanAmount > 0
-      ? [{ bankAccountId: loanBankAccountId, delta: loanAmount }]
-      : [];
+    const oldLoanReceiptDelta =
+      editingLoan?.bankAccountId && editingLoan.loanAmount > 0
+        ? [{ bankAccountId: editingLoan.bankAccountId, delta: -editingLoan.loanAmount }]
+        : [];
+    const newLoanReceiptDelta =
+      loanBankAccountId && loanAmount > 0
+        ? [{ bankAccountId: loanBankAccountId, delta: loanAmount }]
+        : [];
 
     const oldDeltas = editingLoan ? collectRepaymentBankDeltas(editingLoan.repayments, 1) : [];
     const newDeltas = collectRepaymentBankDeltas(parsedRepayments, -1);
+    const allBankDeltas = [
+      ...oldLoanReceiptDelta,
+      ...newLoanReceiptDelta,
+      ...oldDeltas,
+      ...newDeltas,
+    ];
+    const hasLoanReceiptDebit = oldLoanReceiptDelta.length > 0;
 
     setSaving(true);
     try {
-      await applyBankBalanceAdjustments(
-        bankAccounts,
-        [...oldLoanReceiptDelta, ...newLoanReceiptDelta, ...oldDeltas, ...newDeltas],
-        updateBankAccount,
-      );
+      // Save the loan record first so any validation/permission error never mutates bank balances.
       if (editingLoan) {
         await updateLoan(editingLoan.id, payload);
       } else {
         await createLoan(uid, payload);
+      }
+      if (allBankDeltas.length > 0) {
+        await applyBankBalanceAdjustments(
+          bankAccounts,
+          allBankDeltas,
+          updateBankAccount,
+          hasLoanReceiptDebit ? { allowFloorZero: true } : undefined,
+        );
       }
       setModalOpen(false);
     } catch (err) {
@@ -594,18 +607,20 @@ export function LoansView({
   const handleDeleteLoan = async (loan: Loan) => {
     setLoanActionError(null);
     const repaymentRefunds = collectRepaymentBankDeltas(loan.repayments, 1);
-    const loanReceiptRefund = loan.bankAccountId && loan.loanAmount > 0
-      ? [{ bankAccountId: loan.bankAccountId, delta: -loan.loanAmount }]
-      : [];
+    const loanReceiptRefund =
+      loan.bankAccountId && loan.loanAmount > 0
+        ? [{ bankAccountId: loan.bankAccountId, delta: -loan.loanAmount }]
+        : [];
     try {
+      await deleteLoan(loan.id);
       if (repaymentRefunds.length > 0 || loanReceiptRefund.length > 0) {
         await applyBankBalanceAdjustments(
           bankAccounts,
           [...loanReceiptRefund, ...repaymentRefunds],
           updateBankAccount,
+          { allowFloorZero: true },
         );
       }
-      await deleteLoan(loan.id);
     } catch (err) {
       setLoanActionError(err instanceof Error ? err.message : 'Failed to delete loan record.');
     }
@@ -1536,7 +1551,58 @@ export function LoansView({
                     {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
                   </option>
                 ))}
+                {editingLoan?.bankAccountId &&
+                  !activeBankAccounts.some((b) => b.id === editingLoan.bankAccountId) &&
+                  (() => {
+                    const linkedInactive = bankAccounts.find(
+                      (b) => b.id === editingLoan.bankAccountId,
+                    );
+                    if (!linkedInactive) return null;
+                    return (
+                      <option key={linkedInactive.id} value={linkedInactive.id}>
+                        {buildBankAccountLabel(linkedInactive)} (Inactive) —{' '}
+                        {formatCurrency(linkedInactive.openingBalance, currency)}
+                      </option>
+                    );
+                  })()}
               </select>
+              {(() => {
+                const parsedAmt = Number(form.loanAmount || 0);
+                const prevBankId = editingLoan?.bankAccountId || '';
+                const prevAmt = editingLoan?.loanAmount || 0;
+                const nextBankId = form.bankAccountId || '';
+                if (prevBankId && !nextBankId && prevAmt > 0) {
+                  const prevBank = bankAccounts.find((b) => b.id === prevBankId);
+                  return (
+                    <p className="mt-1 text-[11px] text-amber-700">
+                      Saving will debit {formatCurrency(prevAmt, currency)} from{' '}
+                      {prevBank ? buildBankAccountLabel(prevBank) : 'the previously linked bank'}.
+                    </p>
+                  );
+                }
+                if (!prevBankId && nextBankId && parsedAmt > 0) {
+                  const nextBank = bankAccounts.find((b) => b.id === nextBankId);
+                  return (
+                    <p className="mt-1 text-[11px] text-emerald-700">
+                      Saving will credit {formatCurrency(parsedAmt, currency)} to{' '}
+                      {nextBank ? buildBankAccountLabel(nextBank) : 'selected bank'}.
+                    </p>
+                  );
+                }
+                if (prevBankId && nextBankId && prevBankId !== nextBankId && parsedAmt > 0) {
+                  const prevBank = bankAccounts.find((b) => b.id === prevBankId);
+                  const nextBank = bankAccounts.find((b) => b.id === nextBankId);
+                  return (
+                    <p className="mt-1 text-[11px] text-blue-700">
+                      Will debit {formatCurrency(prevAmt, currency)} from{' '}
+                      {prevBank ? buildBankAccountLabel(prevBank) : 'old bank'} and credit{' '}
+                      {formatCurrency(parsedAmt, currency)} to{' '}
+                      {nextBank ? buildBankAccountLabel(nextBank) : 'new bank'}.
+                    </p>
+                  );
+                }
+                return null;
+              })()}
             </div>
           </div>
 

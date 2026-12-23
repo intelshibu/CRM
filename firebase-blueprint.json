@@ -909,6 +909,17 @@
           "type": "string",
           "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque"]
         },
+        "bankAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "bankAccountName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
         "repayments": {
           "type": "array",
           "description": "Bounded list (max 12) of loan repayment entries with amount, paidDate, and paymentMode."

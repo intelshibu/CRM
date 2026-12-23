@@ -35,6 +35,7 @@ export async function applyBankBalanceAdjustments(
   bankAccounts: BankAccount[],
   adjustments: BankBalanceDelta[],
   updateBankAccountFn: (id: string, input: BankAccountInput) => Promise<void>,
+  options?: { allowFloorZero?: boolean },
 ): Promise<void> {
   const netByBankId = new Map<string, number>();
   for (const adj of adjustments) {
@@ -48,14 +49,14 @@ export async function applyBankBalanceAdjustments(
     if (Math.abs(delta) < 0.005) continue;
     const account = bankAccounts.find((b) => b.id === bankId);
     if (!account) {
-      if (delta < 0) {
+      if (delta < 0 && !options?.allowFloorZero) {
         throw new Error('Selected bank account was not found. Please select an active bank account.');
       }
       continue;
     }
     const currentBalance = Number(account.openingBalance) || 0;
     const nextBalance = round2(currentBalance + delta);
-    if (nextBalance < -0.005) {
+    if (nextBalance < -0.005 && !options?.allowFloorZero) {
       throw new Error(
         `Insufficient balance in ${buildBankAccountLabel(account)}. Available: ${currentBalance.toFixed(2)}, Required deduction: ${Math.abs(delta).toFixed(2)}.`,
       );

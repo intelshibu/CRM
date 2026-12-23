@@ -112,6 +112,8 @@ export const BLUEPRINT_LIMITS = {
     customFieldLabel: { minLength: 0, maxLength: 64 },
     customFieldValue: { minLength: 0, maxLength: 200 },
     paymentModes: ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'] as const,
+    bankAccountId: { minLength: 0, maxLength: 128 },
+    bankAccountName: { minLength: 0, maxLength: 160 },
     paymentDetails: { minLength: 0, maxLength: 300 },
     statuses: ['Pending', 'Partially Paid', 'Paid'] as const,
     maxRepayments: 12,

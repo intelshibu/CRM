@@ -145,6 +145,36 @@ export async function verifyTotpCodeBrowser(
   return matched;
 }
 
+async function fetchServerTimeMs(): Promise<number | null> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return null;
+  }
+  try {
+    const res = await fetch(window.location.origin + '/', {
+      method: 'HEAD',
+      cache: 'no-store',
+    });
+    const dateHeader = res.headers.get('date');
+    if (!dateHeader) return null;
+    const parsed = Date.parse(dateHeader);
+    return Number.isFinite(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyTotpCodeBrowserSynced(
+  secret: string,
+  rawCode: string,
+  windowSteps = 1,
+): Promise<boolean> {
+  const localOk = await verifyTotpCodeBrowser(secret, rawCode, windowSteps, Date.now());
+  if (localOk) return true;
+  const serverNowMs = await fetchServerTimeMs();
+  if (serverNowMs === null) return false;
+  return verifyTotpCodeBrowser(secret, rawCode, windowSteps, serverNowMs);
+}
+
 export function formatSecretForDisplay(secret: string): string {
   const cleaned = secret.toUpperCase().replace(/[\s=-]+/g, '');
   return cleaned.match(/.{1,4}/g)?.join(' ') ?? cleaned;

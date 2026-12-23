@@ -854,6 +854,16 @@ export function createApiRouter(): Router {
           "ALTER TABLE loan_expenses ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id",
         ],
         [
+          'loans',
+          'bank_account_id',
+          "ALTER TABLE loans ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode",
+        ],
+        [
+          'loans',
+          'bank_account_name',
+          "ALTER TABLE loans ADD COLUMN bank_account_name VARCHAR(160) NOT NULL DEFAULT '' AFTER bank_account_id",
+        ],
+        [
           'invoices',
           'gst_hold_status',
           "ALTER TABLE invoices ADD COLUMN gst_hold_status VARCHAR(16) NOT NULL DEFAULT 'None' AFTER status",
@@ -2106,6 +2116,8 @@ export function createApiRouter(): Router {
           paidAmount: Number(d.paid_amount ?? 0),
           paidDate: String(d.paid_date ?? ''),
           paymentMode: coerceLoanPaymentMode(d.payment_mode),
+          bankAccountId: String(d.bank_account_id ?? ''),
+          bankAccountName: String(d.bank_account_name ?? ''),
           repayments,
           paymentDetails: String(d.payment_details ?? ''),
           status: (d.status as LoanStatus) ?? 'Pending',
@@ -3385,11 +3397,14 @@ export function createApiRouter(): Router {
         Array.isArray(b.repayments) ? (b.repayments as LoanRepaymentEntry[]) : [],
         loanAmount,
       );
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId ? clampString(String(b.bankAccountName ?? ''), 160) : '';
+      const finalPaymentMode = coerceLoanPaymentMode(b.paymentMode);
       const id = makeId('ln');
       await pool.query(
         `INSERT INTO loans
-         (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, repayments, payment_details, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, bank_account_id, bank_account_name, repayments, payment_details, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3400,7 +3415,9 @@ export function createApiRouter(): Router {
           clampString(String(b.customFieldValue ?? ''), BLUEPRINT_LIMITS.Loan.customFieldValue.maxLength),
           paidAmount,
           paidDate,
-          paymentMode,
+          finalPaymentMode,
+          bankAccountId,
+          bankAccountName,
           JSON.stringify(repayments),
           clampString(String(b.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
           status,
@@ -3423,10 +3440,13 @@ export function createApiRouter(): Router {
         Array.isArray(b.repayments) ? (b.repayments as LoanRepaymentEntry[]) : [],
         loanAmount,
       );
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
+      const bankAccountName = bankAccountId ? clampString(String(b.bankAccountName ?? ''), 160) : '';
+      const finalPaymentMode = coerceLoanPaymentMode(b.paymentMode);
       await pool.query(
         `UPDATE loans SET
            borrower_name = ?, loan_amount = ?, loan_date = ?, custom_field_label = ?, custom_field_value = ?,
-           paid_amount = ?, paid_date = ?, payment_mode = ?, repayments = ?, payment_details = ?, status = ?
+           paid_amount = ?, paid_date = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, repayments = ?, payment_details = ?, status = ?
          WHERE id = ? AND owner_id = ?`,
         [
           clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.Loan.borrowerName.maxLength),
@@ -3436,7 +3456,9 @@ export function createApiRouter(): Router {
           clampString(String(b.customFieldValue ?? ''), BLUEPRINT_LIMITS.Loan.customFieldValue.maxLength),
           paidAmount,
           paidDate,
-          paymentMode,
+          finalPaymentMode,
+          bankAccountId,
+          bankAccountName,
           JSON.stringify(repayments),
           clampString(String(b.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
           status,

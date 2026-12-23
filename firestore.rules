@@ -447,7 +447,7 @@ service cloud.firestore {
         && entry.keys().hasOnly(['amount', 'paidDate', 'paymentMode', 'bankAccountId', 'bankAccountName'])
         && isPosNumber(entry.amount)
         && isValidDateString(entry.paidDate)
-        && entry.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
+        && entry.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque', 'None', '']
         && (!('bankAccountId' in entry) || isValidOptionalId(entry.bankAccountId))
         && (!('bankAccountName' in entry) || (entry.bankAccountName is string && entry.bankAccountName.size() <= 160));
     }
@@ -460,7 +460,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'borrowerName', 'loanAmount', 'loanDate', 'customFieldLabel',
-          'customFieldValue', 'paidAmount', 'paidDate', 'paymentMode', 'repayments',
+          'customFieldValue', 'paidAmount', 'paidDate', 'paymentMode',
+          'bankAccountId', 'bankAccountName', 'repayments',
           'paymentDetails', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -473,7 +474,9 @@ service cloud.firestore {
         && isNonNegNumber(data.paidAmount)
         && data.paidAmount <= data.loanAmount
         && isValidOptionalDateString(data.paidDate)
-        && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
+        && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque', 'None', '']
+        && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
+        && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
         && data.repayments is list
         && data.repayments.size() <= 12
         && (data.repayments.size() == 0 || isValidLoanRepaymentEntry(data.repayments[0]))
@@ -993,6 +996,35 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isValidId(paymentId) && canWriteWorkspace(existing().ownerId);
     }
 
+    function isValidLoanUpdate(data, ex) {
+      let changed = data.diff(ex).affectedKeys();
+      return data.ownerId == ex.ownerId
+        && !changed.hasAny(['ownerId'])
+        && (!changed.hasAny(['createdAt']) || data.createdAt == request.time || ('createdAt' in ex && data.createdAt == ex.createdAt))
+        && data.updatedAt == request.time
+        && changed.hasOnly([
+          'borrowerName', 'loanAmount', 'loanDate', 'customFieldLabel', 'customFieldValue',
+          'paidAmount', 'paidDate', 'paymentMode', 'bankAccountId', 'bankAccountName',
+          'repayments', 'paymentDetails', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.borrowerName is string && data.borrowerName.size() >= 1 && data.borrowerName.size() <= 120
+        && isPosNumber(data.loanAmount)
+        && isValidDateString(data.loanDate)
+        && data.customFieldLabel is string && data.customFieldLabel.size() <= 64
+        && data.customFieldValue is string && data.customFieldValue.size() <= 200
+        && isNonNegNumber(data.paidAmount)
+        && data.paidAmount <= data.loanAmount
+        && isValidOptionalDateString(data.paidDate)
+        && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque', 'None', '']
+        && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
+        && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
+        && data.repayments is list
+        && data.repayments.size() <= 12
+        && (data.repayments.size() == 0 || isValidLoanRepaymentEntry(data.repayments[0]))
+        && data.paymentDetails is string && data.paymentDetails.size() <= 300
+        && data.status in ['Pending', 'Partially Paid', 'Paid'];
+    }
+
     match /loans/{loanId} {
       allow get: if isValidId(loanId) && canReadWorkspace(existing().ownerId);
       allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
@@ -1001,19 +1033,7 @@ service cloud.firestore {
         && isValidCreateTimestamps(incoming());
       allow update: if isVerifiedUser() && isValidId(loanId)
         && canWriteWorkspace(existing().ownerId)
-        && !(existing().status == 'Paid')
-        && isValidLoan(incoming())
-        && isValidUpdateTimestamps(incoming())
-        && incoming().ownerId == existing().ownerId
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'paidAmount', 'paidDate', 'paymentMode', 'repayments', 'paymentDetails', 'status', 'updatedAt'
-          ])
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'borrowerName', 'loanAmount', 'loanDate', 'customFieldLabel', 'customFieldValue',
-            'paidAmount', 'paidDate', 'paymentMode', 'repayments', 'paymentDetails', 'status', 'updatedAt'
-          ])
-        );
+        && isValidLoanUpdate(incoming(), existing());
       allow delete: if isVerifiedUser() && isValidId(loanId) && canWriteWorkspace(existing().ownerId);
     }
 
