@@ -946,17 +946,23 @@ export function InvoicesView({
 
     let pendingNetReceivable = 0;
     let pendingGstHold = 0;
+    let pendingReleasedGst = 0;
+    let pendingReleasedCount = 0;
     for (const inv of pending) {
       const r = resolveInvoiceGstHold(inv);
       pendingNetReceivable += r.amountToBeReceived;
       pendingGstHold += r.gstOnHold;
+      if (r.holdState === 'Released') {
+        pendingReleasedGst += r.gstTotalAmount;
+        pendingReleasedCount += 1;
+      }
     }
 
     let paidNetReceived = 0;
     let heldPaidGst = 0;
     let heldPaidCount = 0;
-    let releasedGstTotal = 0;
-    let releasedGstCount = 0;
+    let releasedPaidGst = 0;
+    let releasedPaidCount = 0;
     for (const inv of paid) {
       const r = resolveInvoiceGstHold(inv);
       paidNetReceived += r.amountReceived;
@@ -964,17 +970,20 @@ export function InvoicesView({
         heldPaidGst += r.gstOnHold;
         heldPaidCount += 1;
       } else if (r.holdState === 'Released') {
-        releasedGstTotal += r.gstTotalAmount;
-        releasedGstCount += 1;
+        releasedPaidGst += r.gstTotalAmount;
+        releasedPaidCount += 1;
       }
     }
 
     pendingNetReceivable = round2(pendingNetReceivable);
     pendingGstHold = round2(pendingGstHold);
+    pendingReleasedGst = round2(pendingReleasedGst);
     paidNetReceived = round2(paidNetReceived);
     heldPaidGst = round2(heldPaidGst);
-    releasedGstTotal = round2(releasedGstTotal);
+    releasedPaidGst = round2(releasedPaidGst);
     const totalGstOnHold = round2(pendingGstHold + heldPaidGst);
+    const releasedGstTotal = round2(pendingReleasedGst + releasedPaidGst);
+    const releasedGstCount = pendingReleasedCount + releasedPaidCount;
 
     return {
       totalCount: invoices.length,
@@ -992,8 +1001,26 @@ export function InvoicesView({
       totalGstOnHold,
       releasedGstTotal,
       releasedGstCount,
+      releasedPaidGst,
+      releasedPaidCount,
+      pendingReleasedGst,
+      pendingReleasedCount,
     };
   }, [invoices]);
+
+  const tableGstHeader = useMemo(() => {
+    let hasHold = false;
+    let hasRelease = false;
+    for (const inv of filteredInvoices) {
+      if (inv.status === 'Cancelled') continue;
+      const r = resolveInvoiceGstHold(inv);
+      if (r.holdState === 'Held' || r.holdState === 'Pending') hasHold = true;
+      else if (r.holdState === 'Released') hasRelease = true;
+    }
+    if (hasHold && hasRelease) return 'GST on Hold / GST Release';
+    if (hasRelease && !hasHold) return 'GST Release';
+    return 'GST on Hold';
+  }, [filteredInvoices]);
 
   // Live computed line items & totals in the form
   const computedItems = useMemo(
@@ -1403,10 +1430,20 @@ export function InvoicesView({
       {(() => {
         const hasAnyGstOnHold =
           metrics.totalGstOnHold > 0 || metrics.heldPaidCount > 0 || metrics.pendingGstHold > 0;
+        const hasAnyGstReleased =
+          metrics.releasedGstTotal > 0 || metrics.releasedGstCount > 0;
+        const showGstCard = hasAnyGstOnHold || hasAnyGstReleased;
+        const gstCardTitle =
+          hasAnyGstOnHold && hasAnyGstReleased
+            ? 'GST on Hold / GST Release'
+            : hasAnyGstReleased
+              ? 'GST Release'
+              : 'GST on Hold';
+        const isOnlyReleased = !hasAnyGstOnHold && hasAnyGstReleased;
         return (
           <div
             className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 ${
-              hasAnyGstOnHold ? 'xl:grid-cols-6' : 'xl:grid-cols-5'
+              showGstCard ? 'xl:grid-cols-6' : 'xl:grid-cols-5'
             } gap-4`}
           >
             <div className="bg-white/95 border border-slate-200 rounded-lg p-4">
@@ -1469,29 +1506,59 @@ export function InvoicesView({
                 <div className="mt-1 text-xs text-slate-500">
                   {hasAnyGstOnHold
                     ? 'Excl. GST on Hold & deductions'
-                    : 'After APDCL deductions'}
+                    : hasAnyGstReleased
+                      ? 'Incl. GST Release (after deductions)'
+                      : 'After APDCL deductions'}
                   {metrics.paidCount > 0
                     ? ` · Received: ${formatCurrency(metrics.paidNetReceived, currency)}`
                     : ''}
                 </div>
               </div>
             )}
-            {hasAnyGstOnHold && (
-              <div className="bg-white/95 border border-amber-200 rounded-lg p-4">
-                <div className="text-xs font-medium text-amber-800">GST on Hold</div>
-                <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
-                  {formatCurrency(metrics.totalGstOnHold, currency)}
+            {showGstCard && (
+              <div
+                className={`bg-white/95 rounded-lg p-4 border ${
+                  isOnlyReleased ? 'border-emerald-200' : 'border-amber-200'
+                }`}
+              >
+                <div
+                  className={`text-xs font-medium ${
+                    isOnlyReleased ? 'text-emerald-800' : 'text-amber-800'
+                  }`}
+                >
+                  {gstCardTitle}
+                </div>
+                <div
+                  className={`mt-1 text-2xl font-bold font-mono tabular-nums ${
+                    isOnlyReleased ? 'text-emerald-700' : 'text-amber-700'
+                  }`}
+                >
+                  {formatCurrency(
+                    isOnlyReleased ? metrics.releasedGstTotal : metrics.totalGstOnHold,
+                    currency,
+                  )}
                 </div>
                 <div className="mt-1 text-xs text-slate-500">
-                  {metrics.heldPaidCount > 0
-                    ? `Paid Held: ${formatCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
-                    : 'No paid GST held'}
-                  {metrics.pendingGstHold > 0
-                    ? ` · Pending: ${formatCurrency(metrics.pendingGstHold, currency)}`
-                    : ''}
-                  {metrics.releasedGstCount > 0
-                    ? ` · Released: ${formatCurrency(metrics.releasedGstTotal, currency)}`
-                    : ''}
+                  {isOnlyReleased ? (
+                    <>
+                      {metrics.releasedGstCount} invoice(s) GST Release
+                      {metrics.releasedPaidCount > 0 && metrics.pendingReleasedCount > 0
+                        ? ` · Paid: ${formatCurrency(metrics.releasedPaidGst, currency)} · Pending: ${formatCurrency(metrics.pendingReleasedGst, currency)}`
+                        : ''}
+                    </>
+                  ) : (
+                    <>
+                      {metrics.heldPaidCount > 0
+                        ? `Paid Hold: ${formatCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
+                        : 'No paid GST on Hold'}
+                      {metrics.pendingGstHold > 0
+                        ? ` · Pending Hold: ${formatCurrency(metrics.pendingGstHold, currency)}`
+                        : ''}
+                      {metrics.releasedGstCount > 0
+                        ? ` · GST Release: ${formatCurrency(metrics.releasedGstTotal, currency)} (${metrics.releasedGstCount})`
+                        : ''}
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -1588,7 +1655,7 @@ export function InvoicesView({
                 <th className="px-4 py-3 text-right whitespace-nowrap">Taxable / GST</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">Rounded Total</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">Receivable / Received</th>
-                <th className="px-4 py-3 text-right whitespace-nowrap">GST on Hold</th>
+                <th className="px-4 py-3 text-right whitespace-nowrap">{tableGstHeader}</th>
                 <th className="px-4 py-3 whitespace-nowrap">Status</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>
               </tr>
@@ -1698,14 +1765,16 @@ export function InvoicesView({
                             <div className="font-semibold font-mono tabular-nums text-amber-700">
                               {formatCurrency(gstHold.gstOnHold, currency)}
                             </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">GST Hold (After Paid)</div>
+                            <div className="text-[11px] font-medium text-amber-700 mt-0.5">
+                              GST on Hold
+                            </div>
                           </div>
                         ) : gstHold.holdState === 'Held' ? (
                           <div className="flex flex-col items-end gap-1">
                             <div className="font-bold font-mono tabular-nums text-amber-700">
                               {formatCurrency(gstHold.gstOnHold, currency)}
                             </div>
-                            <div className="text-[11px] font-medium text-amber-700">Held by APDCL</div>
+                            <div className="text-[11px] font-medium text-amber-700">GST on Hold</div>
                             {!readOnly && (
                               <button
                                 type="button"
@@ -1722,7 +1791,7 @@ export function InvoicesView({
                               {formatCurrency(gstHold.gstTotalAmount, currency)}
                             </div>
                             <div className="text-[11px] font-medium text-emerald-700 mt-0.5">
-                              GST Release Selected
+                              GST Release
                             </div>
                           </div>
                         ) : (
@@ -1731,7 +1800,7 @@ export function InvoicesView({
                               {formatCurrency(gstHold.gstTotalAmount, currency)}
                             </div>
                             <div className="text-[11px] font-medium text-emerald-700 mt-0.5">
-                              Released{inv.gstReleasedDate ? ` · ${formatDisplayDate(inv.gstReleasedDate)}` : ''}
+                              GST Release{inv.gstReleasedDate ? ` · ${formatDisplayDate(inv.gstReleasedDate)}` : ''}
                             </div>
                             {inv.gstReleasedBankName && (
                               <div className="text-[10px] text-slate-500 truncate max-w-[140px]">
@@ -1985,7 +2054,7 @@ export function InvoicesView({
                       }`}
                     >
                       {isFormReleased
-                        ? `GST Release Selected (${formatCurrency(formCalc.gstOnHoldAmount, currency)} included)`
+                        ? `GST Release: ${formatCurrency(formCalc.gstOnHoldAmount, currency)} (included)`
                         : `GST on Hold: ${formatCurrency(formCalc.gstOnHoldAmount, currency)} (credited separately when GST is released)`}
                     </span>
                   </div>
@@ -2218,42 +2287,98 @@ export function InvoicesView({
                 )}
               </div>
 
-              {form.gstHoldOption === 'Held' && (() => {
+              {(form.gstHoldOption === 'Held' || form.gstHoldOption === 'Released') && (() => {
                 const holdPreviewCalc = computeApdclBillCalculation({
                   totalTaxableAmount: computedTotals.totalTaxableAmount,
                   totalCgstAmount: computedTotals.totalCgstAmount,
                   totalSgstAmount: computedTotals.totalSgstAmount,
                   totalAmount: computedTotals.roundedOffTotal,
                 });
+                const isReleasedPreview = form.gstHoldOption === 'Released';
                 return (
-                  <div className="md:col-span-4 bg-amber-50/80 border border-amber-300 rounded-md p-3">
+                  <div
+                    className={`md:col-span-4 rounded-md p-3 border ${
+                      isReleasedPreview
+                        ? 'bg-emerald-50/80 border-emerald-300'
+                        : 'bg-amber-50/80 border-amber-300'
+                    }`}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                      <span className="text-xs font-bold text-amber-900 uppercase tracking-wide">
-                        GST on Hold
+                      <span
+                        className={`text-xs font-bold uppercase tracking-wide ${
+                          isReleasedPreview ? 'text-emerald-900' : 'text-amber-900'
+                        }`}
+                      >
+                        {isReleasedPreview ? 'GST Release' : 'GST on Hold'}
                       </span>
-                      <span className="text-[11px] text-amber-800">
-                        GST stays on hold until released separately
+                      <span
+                        className={`text-[11px] ${
+                          isReleasedPreview ? 'text-emerald-800' : 'text-amber-800'
+                        }`}
+                      >
+                        {isReleasedPreview
+                          ? 'GST is included in net receivable / payment credit'
+                          : 'GST stays on hold until released separately'}
                       </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                      <div className="bg-white/90 border border-amber-200 rounded px-3 py-2">
-                        <div className="text-[11px] text-amber-800 font-medium">GST on Hold (CGST + SGST)</div>
-                        <div className="font-mono font-bold text-amber-700 mt-0.5">
+                      <div
+                        className={`bg-white/90 rounded px-3 py-2 border ${
+                          isReleasedPreview ? 'border-emerald-200' : 'border-amber-200'
+                        }`}
+                      >
+                        <div
+                          className={`text-[11px] font-medium ${
+                            isReleasedPreview ? 'text-emerald-800' : 'text-amber-800'
+                          }`}
+                        >
+                          {isReleasedPreview
+                            ? 'GST Release (CGST + SGST)'
+                            : 'GST on Hold (CGST + SGST)'}
+                        </div>
+                        <div
+                          className={`font-mono font-bold mt-0.5 ${
+                            isReleasedPreview ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
+                        >
                           {formatCurrency(holdPreviewCalc.gstOnHoldAmount, currency)}
                         </div>
                       </div>
-                      <div className="bg-white/90 border border-amber-200 rounded px-3 py-2">
+                      <div
+                        className={`bg-white/90 rounded px-3 py-2 border ${
+                          isReleasedPreview ? 'border-emerald-200' : 'border-amber-200'
+                        }`}
+                      >
                         <div className="text-[11px] text-slate-600 font-medium">
-                          {form.status === 'Paid'
-                            ? 'Without GST Credited to Bank'
-                            : 'Actual Amount To Be Received (Excl. GST)'}
+                          {isReleasedPreview
+                            ? form.status === 'Paid'
+                              ? 'Amount Credited to Bank (Incl. GST Release)'
+                              : 'Actual Amount To Be Received (Incl. GST Release)'
+                            : form.status === 'Paid'
+                              ? 'Without GST Credited to Bank'
+                              : 'Actual Amount To Be Received (Excl. GST)'}
                         </div>
-                        <div className="font-mono font-bold text-indigo-700 mt-0.5">
-                          {formatCurrency(holdPreviewCalc.withoutGstAmount, currency)}
+                        <div
+                          className={`font-mono font-bold mt-0.5 ${
+                            isReleasedPreview ? 'text-emerald-700' : 'text-indigo-700'
+                          }`}
+                        >
+                          {formatCurrency(
+                            isReleasedPreview
+                              ? holdPreviewCalc.sayAmount
+                              : holdPreviewCalc.withoutGstAmount,
+                            currency,
+                          )}
                         </div>
                       </div>
-                      <div className="bg-white/90 border border-amber-200 rounded px-3 py-2">
-                        <div className="text-[11px] text-slate-600 font-medium">Net After APDCL Deductions (SAY)</div>
+                      <div
+                        className={`bg-white/90 rounded px-3 py-2 border ${
+                          isReleasedPreview ? 'border-emerald-200' : 'border-amber-200'
+                        }`}
+                      >
+                        <div className="text-[11px] text-slate-600 font-medium">
+                          Net After APDCL Deductions (SAY)
+                        </div>
                         <div className="font-mono font-semibold text-slate-900 mt-0.5">
                           {formatCurrency(holdPreviewCalc.sayAmount, currency)}
                         </div>
@@ -3226,12 +3351,10 @@ export function InvoicesView({
                 </div>
                 <div>
                   <div className={isPayPreReleased ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
-                    {isPayPreReleased ? 'GST Status' : 'GST on Hold'}
+                    {isPayPreReleased ? 'GST Release' : 'GST on Hold'}
                   </div>
                   <div className={`font-mono font-semibold mt-0.5 ${isPayPreReleased ? 'text-emerald-700' : 'text-amber-700'}`}>
-                    {isPayPreReleased
-                      ? `Released (${formatCurrency(payCalc.gstOnHoldAmount, currency)})`
-                      : formatCurrency(payCalc.gstOnHoldAmount, currency)}
+                    {formatCurrency(payCalc.gstOnHoldAmount, currency)}
                   </div>
                 </div>
                 <div>
