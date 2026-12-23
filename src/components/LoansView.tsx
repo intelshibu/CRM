@@ -822,7 +822,10 @@ export function LoansView({
 
   const openEditExpenseModal = (exp: LoanExpense) => {
     setEditingExpense(exp);
-    const isNoClient = !exp.workOrderId && exp.clientName.trim().toLowerCase() === 'none';
+    const isNoClient =
+      !exp.workOrderId &&
+      (exp.clientName.trim().toLowerCase() === 'none' ||
+        exp.clientName.trim().toLowerCase() === 'petty cash');
     const matchedWo = isNoClient
       ? undefined
       : workOrders.find((w) => w.id === exp.workOrderId) ||
@@ -1025,7 +1028,8 @@ export function LoansView({
       if (existingLinkedProj) {
         await deleteProjectExpense(existingLinkedProj.id);
       }
-      if (exp.amount > 0 && exp.bankAccountId) {
+      const isSyncedFromPettyCash = Boolean(exp.projectExpenseId?.startsWith('ptc_'));
+      if (exp.amount > 0 && exp.bankAccountId && !isSyncedFromPettyCash) {
         await applyBankBalanceAdjustments(
           bankAccounts,
           [{ bankAccountId: exp.bankAccountId, delta: exp.amount }],

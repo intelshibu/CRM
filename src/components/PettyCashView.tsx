@@ -9,9 +9,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  createLoanExpense,
   createPettyCashEntry,
+  deleteLoanExpense,
   deletePettyCashEntry,
   updateBankAccount,
+  updateLoanExpense,
   updatePettyCashEntry,
 } from '../lib/firestoreService';
 import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
@@ -27,6 +30,7 @@ import type {
   CurrencyCode,
   Loan,
   LoanExpense,
+  PaymentMode,
   PettyCashEntry,
   PettyCashEntryType,
   WorkspaceProfile,
@@ -244,6 +248,25 @@ export function PettyCashView({
       return;
     }
 
+    const existingLinkedLoanExpense = editingEntry
+      ? loanExpenses.find((le) => le.projectExpenseId === editingEntry.id)
+      : undefined;
+
+    if (form.entryType === 'Cash In' && selectedLoan) {
+      const otherSpent = round2(
+        loanExpenses
+          .filter((le) => le.loanId === selectedLoan.id && le.id !== existingLinkedLoanExpense?.id)
+          .reduce((s, le) => s + le.amount, 0),
+      );
+      const remaining = round2(selectedLoan.loanAmount - otherSpent);
+      if (amount > remaining + 0.001) {
+        setFormError(
+          `Amount cannot exceed ${selectedLoan.borrowerName}'s remaining loan balance (${formatCurrency(Math.max(0, remaining), currency)}).`,
+        );
+        return;
+      }
+    }
+
     const nextBankId = form.entryType === 'Cash In' ? form.bankAccountId.trim() : '';
     const selectedBank = nextBankId ? bankAccounts.find((b) => b.id === nextBankId) : undefined;
     const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
@@ -300,11 +323,41 @@ export function PettyCashView({
 
     setSaving(true);
     try {
+      let savedPettyCashId: string;
       if (editingEntry) {
         await updatePettyCashEntry(editingEntry.id, payload);
+        savedPettyCashId = editingEntry.id;
       } else {
-        await createPettyCashEntry(uid, payload);
+        savedPettyCashId = await createPettyCashEntry(uid, payload);
       }
+
+      if (form.entryType === 'Cash In' && selectedLoan) {
+        const loanExpPayload = {
+          loanId: selectedLoan.id,
+          borrowerName: selectedLoan.borrowerName,
+          workOrderId: '',
+          workOrderNo: '',
+          clientName: 'Petty Cash',
+          expenseDate: form.entryDate,
+          expenseType: 'Misc Exp' as const,
+          title: payload.title,
+          paidTo: payload.partyName,
+          projectExpenseId: savedPettyCashId,
+          amount,
+          paymentMode: (nextBankId ? 'Bank Transfer' : 'Cash') as PaymentMode,
+          bankAccountId: nextBankId,
+          bankAccountName,
+          remarks: payload.remarks,
+        };
+        if (existingLinkedLoanExpense) {
+          await updateLoanExpense(existingLinkedLoanExpense.id, loanExpPayload);
+        } else {
+          await createLoanExpense(uid, loanExpPayload);
+        }
+      } else if (existingLinkedLoanExpense) {
+        await deleteLoanExpense(existingLinkedLoanExpense.id);
+      }
+
       if (adjustments.length > 0) {
         await applyBankBalanceAdjustments(bankAccounts, adjustments, updateBankAccount);
       }
@@ -319,8 +372,12 @@ export function PettyCashView({
   const handleDelete = async (entry: PettyCashEntry) => {
     setActionError(null);
     if (!window.confirm(`Delete petty cash entry "${entry.title}"?`)) return;
+    const linkedLoanExpense = loanExpenses.find((le) => le.projectExpenseId === entry.id);
     try {
       await deletePettyCashEntry(entry.id);
+      if (linkedLoanExpense) {
+        await deleteLoanExpense(linkedLoanExpense.id);
+      }
       const eff = getBankWithdrawalEffect(entry);
       if (eff.bankAccountId && eff.amount > 0) {
         await applyBankBalanceAdjustments(
@@ -772,6 +829,9 @@ export function PettyCashView({
                     );
                   })}
                 </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Select None to skip Loans &amp; Repayments, or pick a borrower to deduct from their loan balance.
+                </p>
               </div>
 
               <div>
