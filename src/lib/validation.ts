@@ -124,6 +124,8 @@ export const BLUEPRINT_LIMITS = {
     ] as const,
     title: { minLength: 1, maxLength: 160 },
     partyName: { minLength: 0, maxLength: 120 },
+    loanId: { minLength: 0, maxLength: 128 },
+    borrowerName: { minLength: 0, maxLength: 120 },
     voucherNo: { minLength: 0, maxLength: 64 },
     remarks: { minLength: 0, maxLength: 300 },
   },

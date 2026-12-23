@@ -259,6 +259,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           voucher_no VARCHAR(64) NOT NULL DEFAULT '',
           bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
           bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+          loan_id VARCHAR(128) NOT NULL DEFAULT '',
+          borrower_name VARCHAR(120) NOT NULL DEFAULT '',
           remarks VARCHAR(300) NOT NULL DEFAULT '',
           created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -505,6 +507,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         voucherNo: String(d.voucher_no ?? ''),
         bankAccountId: String(d.bank_account_id ?? ''),
         bankAccountName: String(d.bank_account_name ?? ''),
+        loanId: String(d.loan_id ?? ''),
+        borrowerName: String(d.borrower_name ?? ''),
         remarks: String(d.remarks ?? ''),
       }));
 
@@ -829,6 +833,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           voucher_no VARCHAR(64) NOT NULL DEFAULT '',
           bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
           bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+          loan_id VARCHAR(128) NOT NULL DEFAULT '',
+          borrower_name VARCHAR(120) NOT NULL DEFAULT '',
           remarks VARCHAR(300) NOT NULL DEFAULT '',
           created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -1319,9 +1325,16 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           const pcType: PettyCashEntryType = d.entryType === 'Cash In' ? 'Cash In' : 'Cash Out';
           const pcBankId = pcType === 'Cash In' ? clampString(String(d.bankAccountId ?? ''), 128) : '';
           const pcBankName = pcBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
+          const pcLoanId =
+            pcType === 'Cash In'
+              ? clampString(String(d.loanId ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength)
+              : '';
+          const pcBorrowerName = pcLoanId
+            ? clampString(String(d.borrowerName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength)
+            : '';
           await conn.query(
-            `INSERT INTO petty_cash_entries (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO petty_cash_entries (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, loan_id, borrower_name, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                entry_date = VALUES(entry_date),
                entry_type = VALUES(entry_type),
@@ -1332,6 +1345,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                voucher_no = VALUES(voucher_no),
                bank_account_id = VALUES(bank_account_id),
                bank_account_name = VALUES(bank_account_name),
+               loan_id = VALUES(loan_id),
+               borrower_name = VALUES(borrower_name),
                remarks = VALUES(remarks)`,
             [
               sanitizeId(d.id, 'pc', i),
@@ -1345,6 +1360,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.voucherNo ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.voucherNo.maxLength),
               pcBankId,
               pcBankName,
+              pcLoanId,
+              pcBorrowerName,
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
             ],
           );

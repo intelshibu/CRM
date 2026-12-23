@@ -251,7 +251,7 @@ export function ProjectExpensesView({
       title: entry.title,
       paidTo: entry.paidTo,
       amount: String(entry.amount),
-      paymentMode: entry.paymentMode || 'None',
+      paymentMode: entry.paymentMode && entry.paymentMode !== 'None' ? entry.paymentMode : 'Bank Transfer',
       bankAccountId: entry.bankAccountId || '',
       loanId: entry.loanId || linkedLoanExpense?.loanId || '',
       status: entry.status === 'Unpaid' ? 'Unpaid' : 'Paid',
@@ -287,30 +287,36 @@ export function ProjectExpensesView({
     }
 
     const selectedLoan = form.loanId ? loans.find((l) => l.id === form.loanId) : undefined;
+    if (!selectedLoan) {
+      setFormError('Borrower Name is required.');
+      return;
+    }
     const existingLinkedLoanExpense = editingEntry
       ? findLinkedLoanExpense(editingEntry, loanExpenses)
       : undefined;
 
-    if (selectedLoan) {
-      const otherSpent = round2(
-        loanExpenses
-          .filter((le) => le.loanId === selectedLoan.id && le.id !== existingLinkedLoanExpense?.id)
-          .reduce((s, le) => s + le.amount, 0),
+    const otherSpent = round2(
+      loanExpenses
+        .filter((le) => le.loanId === selectedLoan.id && le.id !== existingLinkedLoanExpense?.id)
+        .reduce((s, le) => s + le.amount, 0),
+    );
+    const remaining = round2(selectedLoan.loanAmount - otherSpent);
+    if (amount > remaining + 0.001) {
+      setFormError(
+        `Expense amount cannot exceed ${selectedLoan.borrowerName}'s remaining loan balance (${formatCurrency(Math.max(0, remaining), currency)}).`,
       );
-      const remaining = round2(selectedLoan.loanAmount - otherSpent);
-      if (amount > remaining + 0.001) {
-        setFormError(
-          `Expense amount cannot exceed ${selectedLoan.borrowerName}'s remaining loan balance (${formatCurrency(Math.max(0, remaining), currency)}).`,
-        );
-        return;
-      }
+      return;
     }
 
     const effectiveBankId = form.paymentMode === 'None' ? '' : form.bankAccountId;
     const selectedBank = effectiveBankId
       ? bankAccounts.find((b) => b.id === effectiveBankId)
       : undefined;
-    const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
+    if (form.paymentMode === 'None' || !selectedBank) {
+      setFormError('Bank Account is required.');
+      return;
+    }
+    const bankAccountName = buildBankAccountLabel(selectedBank);
 
     const payload: Omit<ProjectExpense, 'id' | 'ownerId'> = {
       workOrderId: wo.id,
@@ -763,14 +769,15 @@ export function ProjectExpensesView({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Borrower Name
+              Borrower Name *
             </label>
             <select
+              required
               value={form.loanId}
               onChange={(e) => setForm({ ...form, loanId: e.target.value })}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
             >
-              <option value="">None (Do not add to Loans & Repayments)</option>
+              <option value="">Select Borrower Name</option>
               {sortedLoans.map((loan) => {
                 const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
                 return (
@@ -781,7 +788,7 @@ export function ProjectExpensesView({
               })}
             </select>
             <p className="text-[11px] text-slate-500 mt-1">
-              Select a borrower to record this expense in Loans & Repayments and deduct from their remaining balance.
+              Required. Expenses are linked to Loans & Repayments and deducted from the borrower&apos;s remaining balance.
             </p>
           </div>
 
@@ -791,32 +798,34 @@ export function ProjectExpensesView({
                 Payment Mode *
               </label>
               <select
-                value={form.paymentMode}
+                required
+                value={form.paymentMode === 'None' ? 'Bank Transfer' : form.paymentMode}
                 onChange={(e) => {
                   const nextMode = e.target.value as ProjectExpensePaymentMode;
                   setForm({
                     ...form,
                     paymentMode: nextMode,
-                    bankAccountId: nextMode === 'None' ? '' : form.bankAccountId,
                   });
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                {BLUEPRINT_LIMITS.ProjectExpense.paymentModes.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {mode}
-                  </option>
-                ))}
+                {BLUEPRINT_LIMITS.ProjectExpense.paymentModes
+                  .filter((mode) => mode !== 'None')
+                  .map((mode) => (
+                    <option key={mode} value={mode}>
+                      {mode}
+                    </option>
+                  ))}
               </select>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Bank Account
+                Bank Account *
               </label>
               <select
-                disabled={form.paymentMode === 'None'}
-                value={form.paymentMode === 'None' ? '' : form.bankAccountId}
+                required
+                value={form.bankAccountId}
                 onChange={(e) => {
                   const nextBankId = e.target.value;
                   setForm({
@@ -825,9 +834,9 @@ export function ProjectExpensesView({
                     status: nextBankId ? 'Paid' : form.status,
                   });
                 }}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100 disabled:text-slate-400"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                <option value="">None (No Bank Deduction)</option>
+                <option value="">Select Bank Account</option>
                 {activeBankAccounts.map((b) => (
                   <option key={b.id} value={b.id}>
                     {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}

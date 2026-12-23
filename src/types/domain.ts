@@ -234,6 +234,8 @@ export interface PettyCashEntry {
   voucherNo: string;
   bankAccountId?: string;
   bankAccountName?: string;
+  loanId?: string;
+  borrowerName?: string;
   remarks: string;
 }
 

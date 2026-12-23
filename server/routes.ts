@@ -642,12 +642,24 @@ export async function ensurePettyCashTable(pool: Pool): Promise<void> {
       voucher_no VARCHAR(64) NOT NULL DEFAULT '',
       bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
       bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+      loan_id VARCHAR(128) NOT NULL DEFAULT '',
+      borrower_name VARCHAR(120) NOT NULL DEFAULT '',
       remarks VARCHAR(300) NOT NULL DEFAULT '',
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       INDEX idx_petty_cash_owner (owner_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  const extraCols: [string, string][] = [
+    ['loan_id', "ALTER TABLE petty_cash_entries ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
+    ['borrower_name', "ALTER TABLE petty_cash_entries ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
+  ];
+  for (const [col, ddl] of extraCols) {
+    const [rows] = await pool.query<RowDataPacket[]>('SHOW COLUMNS FROM petty_cash_entries LIKE ?', [col]);
+    if (rows.length === 0) {
+      await pool.query(ddl);
+    }
+  }
   pettyCashTableEnsured = true;
 }
 
@@ -2157,6 +2169,8 @@ export function createApiRouter(): Router {
         voucherNo: String(d.voucher_no ?? ''),
         bankAccountId: String(d.bank_account_id ?? ''),
         bankAccountName: String(d.bank_account_name ?? ''),
+        loanId: String(d.loan_id ?? ''),
+        borrowerName: String(d.borrower_name ?? ''),
         remarks: String(d.remarks ?? ''),
       }));
 
@@ -3410,11 +3424,18 @@ export function createApiRouter(): Router {
       const bankAccountName = bankAccountId
         ? clampString(String(b.bankAccountName ?? ''), 160)
         : '';
+      const loanId =
+        b.entryType === 'Cash In'
+          ? clampString(String(b.loanId ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength)
+          : '';
+      const borrowerName = loanId
+        ? clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength)
+        : '';
       const id = makeId('pc');
       await pool.query(
         `INSERT INTO petty_cash_entries
-         (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, loan_id, borrower_name, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3427,6 +3448,8 @@ export function createApiRouter(): Router {
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.voucherNo.maxLength),
           bankAccountId,
           bankAccountName,
+          loanId,
+          borrowerName,
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
         ],
       );
@@ -3452,10 +3475,17 @@ export function createApiRouter(): Router {
       const bankAccountName = bankAccountId
         ? clampString(String(b.bankAccountName ?? ''), 160)
         : '';
+      const loanId =
+        b.entryType === 'Cash In'
+          ? clampString(String(b.loanId ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength)
+          : '';
+      const borrowerName = loanId
+        ? clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength)
+        : '';
       await pool.query(
         `UPDATE petty_cash_entries SET
            entry_date = ?, entry_type = ?, category = ?, title = ?, party_name = ?,
-           amount = ?, voucher_no = ?, bank_account_id = ?, bank_account_name = ?, remarks = ?
+           amount = ?, voucher_no = ?, bank_account_id = ?, bank_account_name = ?, loan_id = ?, borrower_name = ?, remarks = ?
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.entryDate),
@@ -3467,6 +3497,8 @@ export function createApiRouter(): Router {
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.voucherNo.maxLength),
           bankAccountId,
           bankAccountName,
+          loanId,
+          borrowerName,
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
           req.params.id,
           req.authUser!.workspaceOwnerId,

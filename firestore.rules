@@ -429,7 +429,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'entryDate', 'entryType', 'category', 'title',
           'partyName', 'amount', 'voucherNo', 'bankAccountId', 'bankAccountName',
-          'remarks', 'createdAt', 'updatedAt'
+          'loanId', 'borrowerName', 'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -442,6 +442,8 @@ service cloud.firestore {
         && data.voucherNo is string && data.voucherNo.size() <= 64
         && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
         && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
+        && (!('loanId' in data) || isValidOptionalId(data.loanId))
+        && (!('borrowerName' in data) || (data.borrowerName is string && data.borrowerName.size() <= 120))
         && data.remarks is string && data.remarks.size() <= 300;
     }
 
@@ -1013,16 +1015,18 @@ service cloud.firestore {
       allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
       allow create: if isVerifiedUser() && isValidId(entryId)
         && isValidPettyCashEntry(incoming())
-        && isValidCreateTimestamps(incoming());
+        && isValidCreateTimestamps(incoming())
+        && (!('loanId' in incoming()) || incoming().loanId == '' || ownsLoan(incoming().loanId));
       allow update: if isVerifiedUser() && isValidId(entryId)
         && canWriteWorkspace(existing().ownerId)
         && isValidPettyCashEntry(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
+        && (!('loanId' in incoming()) || incoming().loanId == '' || ownsLoan(incoming().loanId))
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'entryDate', 'entryType', 'category', 'title', 'partyName',
           'amount', 'voucherNo', 'bankAccountId', 'bankAccountName',
-          'remarks', 'updatedAt'
+          'loanId', 'borrowerName', 'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(entryId) && canWriteWorkspace(existing().ownerId);
     }

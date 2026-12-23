@@ -563,6 +563,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       voucherNo: String(d.voucherNo ?? ''),
       bankAccountId: String(d.bankAccountId ?? ''),
       bankAccountName: String(d.bankAccountName ?? ''),
+      loanId: String(d.loanId ?? ''),
+      borrowerName: String(d.borrowerName ?? ''),
       remarks: String(d.remarks ?? ''),
     }));
 
@@ -2005,6 +2007,13 @@ export async function createPettyCashEntry(
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
     : '';
+  const loanId =
+    input.entryType === 'Cash In'
+      ? clampString(String(input.loanId ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength)
+      : '';
+  const borrowerName = loanId
+    ? clampString(String(input.borrowerName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength)
+    : '';
   try {
     await setDoc(doc(db, 'pettyCashEntries', id), {
       ownerId: uid,
@@ -2017,6 +2026,8 @@ export async function createPettyCashEntry(
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.PettyCashEntry.voucherNo.maxLength),
       bankAccountId,
       bankAccountName,
+      loanId,
+      borrowerName,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -2051,6 +2062,13 @@ export async function updatePettyCashEntry(
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
     : '';
+  const loanId =
+    input.entryType === 'Cash In'
+      ? clampString(String(input.loanId ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength)
+      : '';
+  const borrowerName = loanId
+    ? clampString(String(input.borrowerName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength)
+    : '';
   try {
     await updateDoc(doc(db, 'pettyCashEntries', id), {
       entryDate: input.entryDate,
@@ -2062,6 +2080,8 @@ export async function updatePettyCashEntry(
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.PettyCashEntry.voucherNo.maxLength),
       bankAccountId,
       bankAccountName,
+      loanId,
+      borrowerName,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
       updatedAt: serverTimestamp(),
     });

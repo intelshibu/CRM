@@ -433,6 +433,7 @@ function DashboardShell() {
           {activeSection === 'overview' && (
             <OverviewView
               uid={workspaceUid || user.uid}
+              userName={user.fullName.trim() || user.email || undefined}
               loading={ops.loading}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
@@ -561,6 +562,8 @@ function DashboardShell() {
               workspace={ops.workspace}
               pettyCashEntries={ops.pettyCashEntries}
               bankAccounts={ops.bankAccounts}
+              loans={ops.loans}
+              loanExpenses={ops.loanExpenses}
               readOnly={!isAdmin}
             />
           )}

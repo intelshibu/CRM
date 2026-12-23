@@ -25,6 +25,8 @@ import {
 import type {
   BankAccount,
   CurrencyCode,
+  Loan,
+  LoanExpense,
   PettyCashEntry,
   PettyCashEntryType,
   WorkspaceProfile,
@@ -36,6 +38,8 @@ interface PettyCashViewProps {
   workspace: WorkspaceProfile | null;
   pettyCashEntries: PettyCashEntry[];
   bankAccounts: BankAccount[];
+  loans: Loan[];
+  loanExpenses: LoanExpense[];
   readOnly?: boolean;
 }
 
@@ -52,6 +56,8 @@ export function PettyCashView({
   workspace,
   pettyCashEntries,
   bankAccounts,
+  loans,
+  loanExpenses,
   readOnly = false,
 }: PettyCashViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -71,6 +77,7 @@ export function PettyCashView({
     amount: '',
     voucherNo: '',
     bankAccountId: '',
+    loanId: '',
     remarks: '',
   });
   const [saving, setSaving] = useState(false);
@@ -79,6 +86,24 @@ export function PettyCashView({
   const activeBankAccounts = useMemo(
     () => bankAccounts.filter((b) => b.status === 'Active'),
     [bankAccounts],
+  );
+
+  const loanRemainingById = useMemo(() => {
+    const spent = new Map<string, number>();
+    for (const le of loanExpenses) {
+      if (!le.loanId) continue;
+      spent.set(le.loanId, round2((spent.get(le.loanId) ?? 0) + le.amount));
+    }
+    const rem = new Map<string, number>();
+    for (const loan of loans) {
+      rem.set(loan.id, round2(loan.loanAmount - (spent.get(loan.id) ?? 0)));
+    }
+    return rem;
+  }, [loans, loanExpenses]);
+
+  const sortedLoans = useMemo(
+    () => [...loans].sort((a, b) => b.loanDate.localeCompare(a.loanDate)),
+    [loans],
   );
 
   // Compute running balance chronologically across all entries
@@ -132,6 +157,7 @@ export function PettyCashView({
           e.category.toLowerCase().includes(q) ||
           e.voucherNo.toLowerCase().includes(q) ||
           e.remarks.toLowerCase().includes(q) ||
+          (e.borrowerName || '').toLowerCase().includes(q) ||
           (e.bankAccountName || '').toLowerCase().includes(q)
         );
       })
@@ -168,6 +194,7 @@ export function PettyCashView({
       amount: '',
       voucherNo: suggestNextPettyCashVoucherNo(pettyCashEntries),
       bankAccountId: '',
+      loanId: '',
       remarks: '',
     });
     setModalOpen(true);
@@ -185,6 +212,7 @@ export function PettyCashView({
       amount: String(entry.amount),
       voucherNo: entry.voucherNo,
       bankAccountId: entry.entryType === 'Cash In' ? entry.bankAccountId || '' : '',
+      loanId: entry.entryType === 'Cash In' ? entry.loanId || '' : '',
       remarks: entry.remarks,
     });
     setModalOpen(true);
@@ -204,6 +232,15 @@ export function PettyCashView({
       return;
     }
 
+    const selectedLoan =
+      form.entryType === 'Cash In' && form.loanId
+        ? loans.find((l) => l.id === form.loanId)
+        : undefined;
+    if (form.entryType === 'Cash In' && !selectedLoan) {
+      setFormError('Borrower Name is required when adding cash.');
+      return;
+    }
+
     const nextBankId = form.entryType === 'Cash In' ? form.bankAccountId.trim() : '';
     const selectedBank = nextBankId ? bankAccounts.find((b) => b.id === nextBankId) : undefined;
     const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
@@ -218,6 +255,8 @@ export function PettyCashView({
       voucherNo: form.voucherNo.trim(),
       bankAccountId: nextBankId,
       bankAccountName,
+      loanId: selectedLoan ? selectedLoan.id : '',
+      borrowerName: selectedLoan ? selectedLoan.borrowerName : '',
       remarks: form.remarks.trim(),
     };
 
@@ -301,6 +340,7 @@ export function PettyCashView({
       'Particulars',
       'Paid To / Received From',
       'Voucher No',
+      'Borrower Name',
       'Source Bank',
       'Cash In',
       'Cash Out',
@@ -314,6 +354,7 @@ export function PettyCashView({
       entry.title,
       entry.partyName || '',
       entry.voucherNo || '',
+      entry.borrowerName || '',
       entry.bankAccountName || '',
       entry.entryType === 'Cash In' ? entry.amount.toFixed(2) : '',
       entry.entryType === 'Cash Out' ? entry.amount.toFixed(2) : '',
@@ -503,6 +544,11 @@ export function PettyCashView({
                       </td>
                       <td className="py-3 px-4">
                         <div className="font-medium text-slate-900">{entry.title}</div>
+                        {entry.borrowerName && (
+                          <div className="text-[11px] font-medium text-blue-700 mt-0.5">
+                            Borrower: {entry.borrowerName}
+                          </div>
+                        )}
                         {entry.partyName && (
                           <div className="text-xs text-slate-500">
                             {isIn ? 'Received from' : 'Paid to'}: {entry.partyName}
@@ -598,6 +644,7 @@ export function PettyCashView({
                     ...form,
                     entryType: nextType,
                     bankAccountId: nextType === 'Cash In' ? form.bankAccountId : '',
+                    loanId: nextType === 'Cash In' ? form.loanId : '',
                     category:
                       nextType === 'Cash In' && !editingEntry
                         ? 'Advance / Imprest'
@@ -700,26 +747,50 @@ export function PettyCashView({
           </div>
 
           {form.entryType === 'Cash In' && (
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Source Bank Account (Optional Withdrawal)
-              </label>
-              <select
-                value={form.bankAccountId}
-                onChange={(e) => setForm({ ...form, bankAccountId: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
-              >
-                <option value="">None (Cash in hand / External source)</option>
-                {activeBankAccounts.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
-                  </option>
-                ))}
-              </select>
-              <p className="text-[11px] text-slate-500 mt-1">
-                Selecting a bank account deducts this replenishment from that bank balance.
-              </p>
-            </div>
+            <>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Borrower Name *
+                </label>
+                <select
+                  required
+                  value={form.loanId}
+                  onChange={(e) => setForm({ ...form, loanId: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                >
+                  <option value="">Select Borrower Name</option>
+                  {sortedLoans.map((loan) => {
+                    const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
+                    return (
+                      <option key={loan.id} value={loan.id}>
+                        {loan.borrowerName} — Bal: {formatCurrency(rem, currency)} ({loan.loanDate})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Source Bank Account (Optional Withdrawal)
+                </label>
+                <select
+                  value={form.bankAccountId}
+                  onChange={(e) => setForm({ ...form, bankAccountId: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                >
+                  <option value="">None (Cash in hand / External source)</option>
+                  {activeBankAccounts.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Selecting a bank account deducts this replenishment from that bank balance.
+                </p>
+              </div>
+            </>
           )}
 
           <div>

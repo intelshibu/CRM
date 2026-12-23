@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Bell, Database, FileDown, FileSpreadsheet, ArrowUpRight } from 'lucide-react';
 import { formatCurrency, formatDisplayDate, formatNumber } from '../lib/format';
 import { seedSampleOperationsData } from '../lib/firestoreService';
@@ -27,6 +27,7 @@ import type { NavSection } from './Sidebar';
 
 interface OverviewViewProps {
   uid: string;
+  userName?: string;
   loading: boolean;
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
@@ -47,6 +48,7 @@ interface OverviewViewProps {
 
 export function OverviewView({
   uid,
+  userName,
   loading,
   workspace,
   workOrders,
@@ -65,7 +67,35 @@ export function OverviewView({
   readOnly = false,
 }: OverviewViewProps) {
   const [seeding, setSeeding] = useState(false);
+  const [now, setNow] = useState(() => new Date());
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const displayName = userName?.trim() || 'User';
+  const formattedDate = useMemo(
+    () =>
+      now.toLocaleDateString('en-IN', {
+        weekday: 'long',
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric',
+      }),
+    [now],
+  );
+  const formattedTime = useMemo(
+    () =>
+      now.toLocaleTimeString('en-IN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true,
+      }),
+    [now],
+  );
 
   const metrics = useMemo(() => {
     const totalContract = workOrders.reduce((s, w) => s + w.contractValue, 0);
@@ -242,6 +272,23 @@ export function OverviewView({
 
   return (
     <div className="space-y-6">
+      <div className="bg-white border border-slate-200 rounded-lg px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-bold text-slate-900 tracking-tight">
+            Welcome, {displayName}
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Here is your live financial overview.
+          </p>
+        </div>
+        <div className="sm:text-right">
+          <div className="text-xs font-medium text-slate-600">{formattedDate}</div>
+          <div className="text-base font-bold font-mono tabular-nums text-slate-900 mt-0.5">
+            {formattedTime}
+          </div>
+        </div>
+      </div>
+
       {!hasAnyData && (
         <div className="bg-white border border-slate-200 rounded-lg p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
