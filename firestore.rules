@@ -595,8 +595,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'loanId', 'borrowerName', 'workOrderId', 'workOrderNo',
           'clientName', 'expenseDate', 'expenseType', 'title', 'paidTo', 'projectExpenseId',
-          'amount', 'paymentMode', 'bankAccountId', 'bankAccountName', 'remarks',
-          'createdAt', 'updatedAt'
+          'vendorId', 'vendorName', 'amount', 'paymentMode', 'bankAccountId', 'bankAccountName',
+          'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -614,6 +614,8 @@ service cloud.firestore {
         && (!('title' in data) || (data.title is string && data.title.size() <= 160))
         && (!('paidTo' in data) || (data.paidTo is string && data.paidTo.size() <= 120))
         && (!('projectExpenseId' in data) || isValidOptionalId(data.projectExpenseId))
+        && (!('vendorId' in data) || isValidOptionalId(data.vendorId))
+        && (!('vendorName' in data) || (data.vendorName is string && data.vendorName.size() <= 120))
         && isPosNumber(data.amount)
         && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
         && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
@@ -1166,8 +1168,8 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'loanId', 'borrowerName', 'workOrderId', 'workOrderNo', 'clientName',
           'expenseDate', 'expenseType', 'title', 'paidTo', 'projectExpenseId',
-          'amount', 'paymentMode', 'bankAccountId', 'bankAccountName',
-          'remarks', 'updatedAt'
+          'vendorId', 'vendorName', 'amount', 'paymentMode', 'bankAccountId',
+          'bankAccountName', 'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(expenseId) && canWriteWorkspace(existing().ownerId);
     }

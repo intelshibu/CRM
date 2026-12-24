@@ -15,14 +15,17 @@ import {
   createLoan,
   createLoanExpense,
   createProjectExpense,
+  createVendorTransaction,
   deleteLoan,
   deleteLoanExpense,
   deleteProjectExpense,
+  deleteVendorTransaction,
   recordLoanPayment,
   updateBankAccount,
   updateLoan,
   updateLoanExpense,
   updateProjectExpense,
+  updateVendorTransaction,
 } from '../lib/firestoreService';
 import { applyBankBalanceAdjustments, buildBankAccountLabel, type BankBalanceDelta } from '../lib/bankBalance';
 import { formatCurrency, todayIsoDate } from '../lib/format';
@@ -36,7 +39,12 @@ import {
   exportLoanExpensesPdf,
   exportLoansPdf,
 } from '../lib/pdfExport';
-import { BLUEPRINT_LIMITS, suggestNextProjectExpenseVoucherNo } from '../lib/validation';
+import {
+  BLUEPRINT_LIMITS,
+  clampString,
+  computeVendorPurchaseFromTotal,
+  suggestNextProjectExpenseVoucherNo,
+} from '../lib/validation';
 import type {
   BankAccount,
   CurrencyCode,
@@ -48,6 +56,9 @@ import type {
   PaymentMode,
   ProjectExpense,
   ProjectExpenseStatus,
+  ProjectExpenseVendorAllocation,
+  Vendor,
+  VendorTransaction,
   WorkOrder,
   WorkspaceProfile,
 } from '../types/domain';
@@ -60,6 +71,8 @@ interface LoansViewProps {
   loans: Loan[];
   loanExpenses: LoanExpense[];
   projectExpenses: ProjectExpense[];
+  vendors?: Vendor[];
+  vendorTransactions?: VendorTransaction[];
   bankAccounts: BankAccount[];
   readOnly?: boolean;
 }
@@ -133,6 +146,8 @@ export function LoansView({
   loans,
   loanExpenses,
   projectExpenses,
+  vendors = [],
+  vendorTransactions = [],
   bankAccounts,
   readOnly = false,
 }: LoansViewProps) {
@@ -182,6 +197,7 @@ export function LoansView({
     expenseType: BLUEPRINT_LIMITS.LoanExpense.expenseTypes[0] as LoanExpenseType,
     title: '',
     paidTo: '',
+    vendorId: '',
     amount: '',
     paymentMode: 'Bank Transfer' as PaymentMode,
     bankAccountId: '',
@@ -193,6 +209,26 @@ export function LoansView({
     () => bankAccounts.filter((b) => b.status === 'Active'),
     [bankAccounts],
   );
+
+  const sortedVendors = useMemo(
+    () => [...vendors].sort((a, b) => a.vendorName.localeCompare(b.vendorName)),
+    [vendors],
+  );
+
+  const selectedExpenseVendorObj = useMemo(
+    () =>
+      expenseForm.vendorId
+        ? vendors.find((v) => v.id === expenseForm.vendorId) ?? null
+        : null,
+    [vendors, expenseForm.vendorId],
+  );
+
+  const expenseVendorPurchasePreview = useMemo(() => {
+    if (!selectedExpenseVendorObj) return null;
+    const amt = Number(expenseForm.amount || 0);
+    if (!Number.isFinite(amt) || amt <= 0) return null;
+    return computeVendorPurchaseFromTotal(amt);
+  }, [selectedExpenseVendorObj, expenseForm.amount]);
 
   const collectRepaymentBankDeltas = (
     repayments: { amount: number; bankAccountId?: string }[],
@@ -783,8 +819,17 @@ export function LoansView({
     const allDeltas = [...loanReceiptRefund, ...repaymentRefunds, ...expenseRefunds];
     try {
       const deletedProjIds = new Set<string>();
+      const deletedVendorTxIds = new Set<string>();
       for (const exp of linkedExpenses) {
         const linkedProj = findLinkedProjectExpense(exp, projectExpenses);
+        const matchKeys = new Set<string>([exp.id]);
+        if (linkedProj) matchKeys.add(linkedProj.id);
+        for (const vtx of vendorTransactions) {
+          if (vtx.projectExpenseId && matchKeys.has(vtx.projectExpenseId) && !deletedVendorTxIds.has(vtx.id)) {
+            deletedVendorTxIds.add(vtx.id);
+            await deleteVendorTransaction(vtx.id);
+          }
+        }
         if (linkedProj && !deletedProjIds.has(linkedProj.id)) {
           deletedProjIds.add(linkedProj.id);
           await deleteProjectExpense(linkedProj.id);
@@ -928,6 +973,7 @@ export function LoansView({
       expenseType: BLUEPRINT_LIMITS.LoanExpense.expenseTypes[0],
       title: '',
       paidTo: '',
+      vendorId: '',
       amount: '',
       paymentMode: 'Bank Transfer',
       bankAccountId: activeBankAccounts[0]?.id ?? '',
@@ -948,6 +994,18 @@ export function LoansView({
       ? undefined
       : workOrders.find((w) => w.id === exp.workOrderId) ||
         workOrders.find((w) => (w.clientName || w.title) === exp.clientName);
+    const linkedProj = findLinkedProjectExpense(exp, projectExpenses);
+    const matchKeys = new Set<string>([exp.id]);
+    if (linkedProj) matchKeys.add(linkedProj.id);
+    const linkedVendorId =
+      exp.vendorId ||
+      linkedProj?.vendorAllocations?.[0]?.vendorId ||
+      vendorTransactions.find(
+        (t) => t.projectExpenseId && matchKeys.has(t.projectExpenseId) && t.txType === 'Purchase',
+      )?.vendorId ||
+      vendorTransactions.find((t) => t.projectExpenseId && matchKeys.has(t.projectExpenseId))
+        ?.vendorId ||
+      '';
     setExpenseForm({
       loanId: exp.loanId,
       workOrderId: isNoClient ? NO_CLIENT_VALUE : (matchedWo?.id ?? exp.workOrderId),
@@ -955,6 +1013,7 @@ export function LoansView({
       expenseType: exp.expenseType,
       title: exp.title || exp.expenseType,
       paidTo: exp.paidTo || '',
+      vendorId: linkedVendorId,
       amount: String(exp.amount),
       paymentMode: exp.paymentMode,
       bankAccountId: exp.bankAccountId || '',
@@ -1040,6 +1099,25 @@ export function LoansView({
       }
     }
 
+    const selectedVendor = expenseForm.vendorId
+      ? vendors.find((v) => v.id === expenseForm.vendorId)
+      : undefined;
+    if (expenseForm.vendorId && !selectedVendor) {
+      setExpenseError('Selected vendor was not found. Please pick a valid vendor or None.');
+      return;
+    }
+    const purchaseBreakdown = selectedVendor ? computeVendorPurchaseFromTotal(amount) : null;
+    const selectedVendorAllocs: ProjectExpenseVendorAllocation[] =
+      selectedVendor && purchaseBreakdown
+        ? [
+            {
+              vendorId: selectedVendor.id,
+              vendorName: selectedVendor.vendorName,
+              amount: purchaseBreakdown.totalAmount,
+            },
+          ]
+        : [];
+
     const existingLinkedProj = editingExpense
       ? findLinkedProjectExpense(editingExpense, projectExpenses)
       : undefined;
@@ -1049,6 +1127,7 @@ export function LoansView({
     try {
       // Sync to Project Expenses only when a real Client Name is selected (never for None).
       let nextProjectExpenseId = '';
+      let linkedVoucherNo = '';
       if (!isNoClient && wo) {
         const projStatus: ProjectExpenseStatus = bankAccountId ? 'Paid' : 'Unpaid';
         const existingVoucher = (existingLinkedProj?.voucherNo ?? '').trim();
@@ -1057,6 +1136,7 @@ export function LoansView({
           existingVoucher && !isLegacyVoucher
             ? existingVoucher
             : suggestNextProjectExpenseVoucherNo(projectExpenses);
+        linkedVoucherNo = voucherNo;
         const projPayload = {
           workOrderId: wo.id,
           workOrderNo: wo.workOrderNo,
@@ -1070,9 +1150,10 @@ export function LoansView({
           bankAccountName,
           loanId: loan.id,
           borrowerName: loan.borrowerName,
+          vendorAllocations: selectedVendorAllocs,
           status: projStatus,
           voucherNo,
-          remarks: '',
+          remarks: expenseForm.remarks.trim(),
         };
         if (existingLinkedProj) {
           await updateProjectExpense(existingLinkedProj.id, projPayload);
@@ -1094,6 +1175,8 @@ export function LoansView({
         title,
         paidTo,
         projectExpenseId: nextProjectExpenseId,
+        vendorId: selectedVendor ? selectedVendor.id : '',
+        vendorName: selectedVendor ? selectedVendor.vendorName : '',
         amount,
         paymentMode: expenseForm.paymentMode,
         bankAccountId,
@@ -1101,12 +1184,143 @@ export function LoansView({
         remarks: expenseForm.remarks.trim(),
       };
 
+      let savedLoanExpenseId: string;
       if (editingExpense) {
         await updateLoanExpense(editingExpense.id, payload);
+        savedLoanExpenseId = editingExpense.id;
       } else {
-        await createLoanExpense(uid, payload);
+        savedLoanExpenseId = await createLoanExpense(uid, payload);
       }
       createdProjIdForRollback = null;
+
+      // Sync Vendor Ledger Purchase + Payment (Paid) when a Vendor Name is selected.
+      // CRITICAL: Keep bankAccountId empty ('') on synced VendorTransaction rows so
+      // Bank Accounts are NEVER double-debited.
+      const vendorLinkKey = nextProjectExpenseId || savedLoanExpenseId;
+      const oldMatchKeys = new Set<string>([vendorLinkKey]);
+      if (editingExpense) oldMatchKeys.add(editingExpense.id);
+      if (existingLinkedProj) oldMatchKeys.add(existingLinkedProj.id);
+      const existingLinkedVendorTxs = editingExpense
+        ? vendorTransactions.filter(
+            (t) => t.projectExpenseId && oldMatchKeys.has(t.projectExpenseId),
+          )
+        : [];
+      const claimedTxIds = new Set<string>();
+
+      if (selectedVendor && purchaseBreakdown) {
+        const baseRef = (
+          linkedVoucherNo || `LE-${savedLoanExpenseId.slice(-8).toUpperCase()}`
+        ).trim();
+        const purchaseRefNo = clampString(
+          baseRef,
+          BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength,
+        );
+        const paymentRefNo = clampString(
+          `PAY-${baseRef}`,
+          BLUEPRINT_LIMITS.VendorTransaction.referenceNo.maxLength,
+        );
+        const syncedPaymentMode = clampString(
+          expenseForm.paymentMode || 'Cash',
+          BLUEPRINT_LIMITS.VendorTransaction.paymentMode.maxLength,
+        );
+        const purchaseDescription = clampString(
+          `Purchase via Loan Expense (${loan.borrowerName}): ${title}`,
+          BLUEPRINT_LIMITS.VendorTransaction.description.maxLength,
+        );
+        const paymentDescription = clampString(
+          `Paid via Loan Expense (${loan.borrowerName}): ${title}${bankAccountName ? ` (${bankAccountName})` : ''}`,
+          BLUEPRINT_LIMITS.VendorTransaction.description.maxLength,
+        );
+        const woNo = isNoClient ? '' : wo!.workOrderNo;
+
+        const matchedPurchase = existingLinkedVendorTxs.find(
+          (t) =>
+            t.txType === 'Purchase' &&
+            t.vendorId === selectedVendor.id &&
+            !claimedTxIds.has(t.id),
+        );
+        if (matchedPurchase) {
+          claimedTxIds.add(matchedPurchase.id);
+          await updateVendorTransaction(matchedPurchase.id, {
+            workOrderNo: woNo,
+            txType: 'Purchase',
+            txDate: expenseForm.expenseDate,
+            amount: purchaseBreakdown.totalAmount,
+            baseAmount: purchaseBreakdown.baseAmount,
+            gstAmount: purchaseBreakdown.gstAmount,
+            referenceNo: purchaseRefNo,
+            paymentMode: syncedPaymentMode,
+            bankAccountId: '',
+            bankAccountName: '',
+            projectExpenseId: vendorLinkKey,
+            description: purchaseDescription,
+          });
+        } else {
+          await createVendorTransaction(uid, {
+            vendorId: selectedVendor.id,
+            vendorName: selectedVendor.vendorName,
+            workOrderNo: woNo,
+            txType: 'Purchase',
+            txDate: expenseForm.expenseDate,
+            amount: purchaseBreakdown.totalAmount,
+            baseAmount: purchaseBreakdown.baseAmount,
+            gstAmount: purchaseBreakdown.gstAmount,
+            referenceNo: purchaseRefNo,
+            paymentMode: syncedPaymentMode,
+            bankAccountId: '',
+            bankAccountName: '',
+            projectExpenseId: vendorLinkKey,
+            description: purchaseDescription,
+          });
+        }
+
+        const matchedPayment = existingLinkedVendorTxs.find(
+          (t) =>
+            t.txType === 'Payment' &&
+            t.vendorId === selectedVendor.id &&
+            !claimedTxIds.has(t.id),
+        );
+        if (matchedPayment) {
+          claimedTxIds.add(matchedPayment.id);
+          await updateVendorTransaction(matchedPayment.id, {
+            workOrderNo: woNo,
+            txType: 'Payment',
+            txDate: expenseForm.expenseDate,
+            amount: purchaseBreakdown.totalAmount,
+            baseAmount: 0,
+            gstAmount: 0,
+            referenceNo: paymentRefNo,
+            paymentMode: syncedPaymentMode,
+            bankAccountId: '',
+            bankAccountName: '',
+            projectExpenseId: vendorLinkKey,
+            description: paymentDescription,
+          });
+        } else {
+          await createVendorTransaction(uid, {
+            vendorId: selectedVendor.id,
+            vendorName: selectedVendor.vendorName,
+            workOrderNo: woNo,
+            txType: 'Payment',
+            txDate: expenseForm.expenseDate,
+            amount: purchaseBreakdown.totalAmount,
+            baseAmount: 0,
+            gstAmount: 0,
+            referenceNo: paymentRefNo,
+            paymentMode: syncedPaymentMode,
+            bankAccountId: '',
+            bankAccountName: '',
+            projectExpenseId: vendorLinkKey,
+            description: paymentDescription,
+          });
+        }
+      }
+
+      for (const oldTx of existingLinkedVendorTxs) {
+        if (!claimedTxIds.has(oldTx.id)) {
+          await deleteVendorTransaction(oldTx.id);
+        }
+      }
 
       if (isNoClient && existingLinkedProj) {
         await deleteProjectExpense(existingLinkedProj.id);
@@ -1143,6 +1357,14 @@ export function LoansView({
     try {
       await deleteLoanExpense(exp.id);
       const existingLinkedProj = findLinkedProjectExpense(exp, projectExpenses);
+      const matchKeys = new Set<string>([exp.id]);
+      if (existingLinkedProj) matchKeys.add(existingLinkedProj.id);
+      const linkedVendorTxs = vendorTransactions.filter(
+        (t) => t.projectExpenseId && matchKeys.has(t.projectExpenseId),
+      );
+      for (const vtx of linkedVendorTxs) {
+        await deleteVendorTransaction(vtx.id);
+      }
       if (existingLinkedProj) {
         await deleteProjectExpense(existingLinkedProj.id);
       }
@@ -1995,6 +2217,11 @@ export function LoansView({
                           <div className="text-xs font-medium text-slate-800">
                             {exp.paymentMode}
                           </div>
+                          {exp.vendorName && (
+                            <div className="inline-flex items-center gap-1 mt-0.5 text-[11px] font-medium px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-800 border-emerald-200">
+                              Vendor: {exp.vendorName} (Paid)
+                            </div>
+                          )}
                           {exp.paidTo && (
                             <div className="text-[11px] text-slate-600">Paid to: {exp.paidTo}</div>
                           )}
@@ -2731,6 +2958,52 @@ export function LoansView({
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Vendor Name (Optional — Reflects in Vendor Ledger as Paid)
+            </label>
+            <select
+              value={expenseForm.vendorId}
+              onChange={(e) => setExpenseForm({ ...expenseForm, vendorId: e.target.value })}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+            >
+              <option value="">None</option>
+              {sortedVendors.map((vendor) => (
+                <option key={vendor.id} value={vendor.id}>
+                  {vendor.vendorName}
+                </option>
+              ))}
+            </select>
+            {selectedExpenseVendorObj ? (
+              <div className="mt-1.5 text-[11px] rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-emerald-900">
+                {expenseVendorPurchasePreview ? (
+                  <>
+                    A Purchase + Payment entry for{' '}
+                    <span className="font-semibold">{selectedExpenseVendorObj.vendorName}</span>{' '}
+                    (Total:{' '}
+                    <span className="font-mono font-semibold">
+                      {formatCurrency(expenseVendorPurchasePreview.totalAmount, currency)}
+                    </span>
+                    , Base: {formatCurrency(expenseVendorPurchasePreview.baseAmount, currency)}, GST 18%:{' '}
+                    {formatCurrency(expenseVendorPurchasePreview.gstAmount, currency)}) will be recorded
+                    in Vendor Ledger as <span className="font-semibold">Paid</span> without
+                    double-debiting Bank Accounts.
+                  </>
+                ) : (
+                  <>
+                    Enter an Expense Amount above to record a <span className="font-semibold">Paid</span>{' '}
+                    entry for <span className="font-semibold">{selectedExpenseVendorObj.vendorName}</span>{' '}
+                    in Vendor Ledger.
+                  </>
+                )}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500 mt-1">
+                Optional. Select a vendor to record both the Purchase and Payment in Vendor Ledger as Paid.
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

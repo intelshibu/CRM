@@ -668,6 +668,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       title: String(d.title ?? ''),
       paidTo: String(d.paidTo ?? ''),
       projectExpenseId: String(d.projectExpenseId ?? ''),
+      vendorId: String(d.vendorId ?? ''),
+      vendorName: String(d.vendorName ?? ''),
       amount: Number(d.amount ?? 0),
       paymentMode: coerceLoanPaymentMode(d.paymentMode),
       bankAccountId: String(d.bankAccountId ?? ''),
@@ -2525,6 +2527,13 @@ export async function createLoanExpense(
     String(input.projectExpenseId ?? ''),
     BLUEPRINT_LIMITS.LoanExpense.projectExpenseId.maxLength,
   );
+  const vendorId = clampString(
+    String(input.vendorId ?? ''),
+    BLUEPRINT_LIMITS.LoanExpense.vendorId.maxLength,
+  );
+  const vendorName = vendorId
+    ? clampString(String(input.vendorName ?? ''), BLUEPRINT_LIMITS.LoanExpense.vendorName.maxLength)
+    : '';
   const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
@@ -2542,6 +2551,8 @@ export async function createLoanExpense(
       title,
       paidTo,
       projectExpenseId,
+      vendorId,
+      vendorName,
       amount,
       paymentMode: coerceLoanPaymentMode(input.paymentMode),
       bankAccountId,
@@ -2581,6 +2592,13 @@ export async function updateLoanExpense(
     String(input.projectExpenseId ?? ''),
     BLUEPRINT_LIMITS.LoanExpense.projectExpenseId.maxLength,
   );
+  const vendorId = clampString(
+    String(input.vendorId ?? ''),
+    BLUEPRINT_LIMITS.LoanExpense.vendorId.maxLength,
+  );
+  const vendorName = vendorId
+    ? clampString(String(input.vendorName ?? ''), BLUEPRINT_LIMITS.LoanExpense.vendorName.maxLength)
+    : '';
   const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
@@ -2597,6 +2615,8 @@ export async function updateLoanExpense(
       title,
       paidTo,
       projectExpenseId,
+      vendorId,
+      vendorName,
       amount,
       paymentMode: coerceLoanPaymentMode(input.paymentMode),
       bankAccountId,

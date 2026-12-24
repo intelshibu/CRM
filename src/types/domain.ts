@@ -306,6 +306,8 @@ export interface LoanExpense {
   title?: string;
   paidTo?: string;
   projectExpenseId?: string;
+  vendorId?: string;
+  vendorName?: string;
   amount: number;
   paymentMode: PaymentMode;
   bankAccountId?: string;

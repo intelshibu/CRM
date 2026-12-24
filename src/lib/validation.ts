@@ -152,6 +152,8 @@ export const BLUEPRINT_LIMITS = {
     title: { minLength: 1, maxLength: 160 },
     paidTo: { minLength: 0, maxLength: 120 },
     projectExpenseId: { minLength: 0, maxLength: 128 },
+    vendorId: { minLength: 0, maxLength: 128 },
+    vendorName: { minLength: 0, maxLength: 120 },
     expenseTypes: [
       'Transportation',
       'Material Purchase',
