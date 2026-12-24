@@ -13,6 +13,7 @@ import {
 } from './mariadbClient';
 import type {
   BankAccount,
+  BankTransaction,
   CurrencyCode,
   EarnestMoney,
   EarnestMoneyStatus,
@@ -82,6 +83,7 @@ export function useMariaOperationsData(
     loans: [],
     loanExpenses: [],
     bankAccounts: [],
+    bankTransactions: [],
     firmDocuments: [],
     invoices: [],
     projectBills: [],
@@ -106,6 +108,7 @@ export function useMariaOperationsData(
         loans: [],
         loanExpenses: [],
         bankAccounts: [],
+        bankTransactions: [],
         firmDocuments: [],
         invoices: [],
         projectBills: [],
@@ -664,6 +667,22 @@ export async function updateBankAccountMaria(
 
 export async function deleteBankAccountMaria(id: string): Promise<void> {
   await apiRequest(`/api/bank-accounts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  notifyOperationsRefresh();
+}
+
+export async function createBankTransactionMaria(
+  input: Omit<BankTransaction, 'id' | 'ownerId'>,
+): Promise<string> {
+  const res = await apiRequest<{ id: string }>('/api/bank-transactions', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+  return res.id;
+}
+
+export async function deleteBankTransactionMaria(id: string): Promise<void> {
+  await apiRequest(`/api/bank-transactions/${encodeURIComponent(id)}`, { method: 'DELETE' });
   notifyOperationsRefresh();
 }
 

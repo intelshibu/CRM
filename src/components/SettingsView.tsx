@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   Copy,
   Lock,
@@ -30,7 +31,8 @@ import {
   normalizeAllowedBorrowers,
   normalizeAllowedClients,
 } from '../lib/clientAccess';
-import { upsertWorkspaceProfile } from '../lib/firestoreService';
+import { getUserInitials, processProfilePictureFile } from '../lib/avatarImage';
+import { updateWorkspaceOwnerPhoto, upsertWorkspaceProfile } from '../lib/firestoreService';
 import { formatSecretForDisplay, generateQrDataUrl } from '../lib/totpClient';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
 import type {
@@ -107,8 +109,11 @@ export function SettingsView({
     role: 'Operator' as UserRole,
     allowedClients: [] as string[],
     allowedBorrowers: [] as string[],
+    photoDataUrl: '',
     password: '',
   });
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const [photoProcessing, setPhotoProcessing] = useState(false);
   const [clientSearch, setClientSearch] = useState('');
   const [borrowerSearch, setBorrowerSearch] = useState('');
   const [userSaving, setUserSaving] = useState(false);
@@ -256,14 +261,14 @@ export function SettingsView({
     setMembersLoading(true);
     setMembersError(null);
     try {
-      const list = await listWorkspaceMembers(user);
+      const list = await listWorkspaceMembers(user, workspace?.ownerPhotoDataUrl || '');
       setMembers(list);
     } catch (err) {
       setMembersError(err instanceof Error ? err.message : 'Unable to load workspace users.');
     } finally {
       setMembersLoading(false);
     }
-  }, [user]);
+  }, [user, workspace?.ownerPhotoDataUrl]);
 
   useEffect(() => {
     void refreshMembers();
@@ -279,6 +284,7 @@ export function SettingsView({
       role: 'Operator',
       allowedClients: [],
       allowedBorrowers: [],
+      photoDataUrl: '',
       password: '',
     });
     setClientSearch('');
@@ -299,6 +305,7 @@ export function SettingsView({
         member.role === 'Operator' ? normalizeAllowedClients(member.allowedClients) : [],
       allowedBorrowers:
         member.role === 'Operator' ? normalizeAllowedBorrowers(member.allowedBorrowers) : [],
+      photoDataUrl: member.photoDataUrl || '',
       password: '',
     });
     setClientSearch('');
@@ -307,10 +314,41 @@ export function SettingsView({
     setUserModalOpen(true);
   };
 
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUserFormError(null);
+    setPhotoProcessing(true);
+    try {
+      const dataUrl = await processProfilePictureFile(file);
+      setUserForm((f) => ({ ...f, photoDataUrl: dataUrl }));
+    } catch (err) {
+      setUserFormError(err instanceof Error ? err.message : 'Unable to process image.');
+    } finally {
+      setPhotoProcessing(false);
+    }
+  };
+
   const handleSaveMember = async (e: React.FormEvent) => {
     e.preventDefault();
     setUserFormError(null);
     setMembersNotice(null);
+
+    if (editingMember?.isPrimaryOwner && !IS_MARIADB_MODE) {
+      setUserSaving(true);
+      try {
+        await updateWorkspaceOwnerPhoto(uid, Boolean(workspace), userForm.photoDataUrl);
+        setMembersNotice('Updated profile picture for Primary Administrator.');
+        setUserModalOpen(false);
+        await refreshMembers();
+      } catch (err) {
+        setUserFormError(err instanceof Error ? err.message : 'Unable to save profile picture.');
+      } finally {
+        setUserSaving(false);
+      }
+      return;
+    }
 
     if (!userForm.name.trim()) {
       setUserFormError('Name is required.');
@@ -344,6 +382,7 @@ export function SettingsView({
           role: userForm.role,
           allowedClients,
           allowedBorrowers,
+          photoDataUrl: userForm.photoDataUrl,
           password: IS_MARIADB_MODE ? userForm.password : undefined,
         });
         setMembersNotice(`Updated user ${userForm.name.trim()} (${userForm.role}).`);
@@ -356,6 +395,7 @@ export function SettingsView({
           role: userForm.role,
           allowedClients,
           allowedBorrowers,
+          photoDataUrl: userForm.photoDataUrl,
           password: userForm.password,
         });
         setMembersNotice(`Added ${created.name} (${created.email}) as ${created.role}.`);
@@ -1047,7 +1087,7 @@ export function SettingsView({
                 ) : (
                   members.map((member) => {
                     const isSelf = member.id === user.uid;
-                    const canEdit = !(member.isPrimaryOwner && !IS_MARIADB_MODE);
+                    const canEdit = true;
                     const canDelete = !member.isPrimaryOwner && !isSelf;
                     const assignedClients =
                       member.role === 'Operator'
@@ -1057,27 +1097,44 @@ export function SettingsView({
                       member.role === 'Operator'
                         ? normalizeAllowedBorrowers(member.allowedBorrowers)
                         : [];
+                    const displayLabel =
+                      member.name || (member.isPrimaryOwner ? 'Primary Administrator' : member.email);
 
                     return (
                       <tr key={member.id} className="hover:bg-slate-50/70">
                         <td className="py-3 px-3.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-semibold text-slate-900">
-                              {member.name || (member.isPrimaryOwner ? 'Primary Administrator' : member.email)}
-                            </span>
-                            {member.isPrimaryOwner && (
-                              <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                                Primary Owner
-                              </span>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {member.photoDataUrl ? (
+                              <img
+                                src={member.photoDataUrl}
+                                alt={`${displayLabel} avatar`}
+                                className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0 bg-slate-100"
+                              />
+                            ) : (
+                              <div className="w-8 h-8 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                                {getUserInitials(member.name, member.email)}
+                              </div>
                             )}
-                            {isSelf && (
-                              <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
-                                You
-                              </span>
-                            )}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-500 mt-0.5">
-                            {member.email}
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-slate-900">
+                                  {displayLabel}
+                                </span>
+                                {member.isPrimaryOwner && (
+                                  <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                    Primary Owner
+                                  </span>
+                                )}
+                                {isSelf && (
+                                  <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                                    You
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-mono text-[11px] text-slate-500 mt-0.5 truncate">
+                                {member.email}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="py-3 px-3.5 font-mono text-slate-700 whitespace-nowrap">
@@ -1200,6 +1257,72 @@ export function SettingsView({
             </div>
           )}
 
+          {/* Profile Picture Uploader */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-3.5 rounded-md border border-slate-200 bg-slate-50/70">
+            <div className="relative shrink-0">
+              {userForm.photoDataUrl ? (
+                <img
+                  src={userForm.photoDataUrl}
+                  alt="User profile preview"
+                  className="w-16 h-16 rounded-full object-cover border border-slate-300 bg-white"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-full bg-slate-900 text-white text-base font-bold flex items-center justify-center border border-slate-300">
+                  {getUserInitials(userForm.name, userForm.email)}
+                </div>
+              )}
+            </div>
+            <div className="flex-1 min-w-0 space-y-1.5">
+              <div className="text-xs font-semibold text-slate-800">Profile Picture</div>
+              <p className="text-[11px] text-slate-500">
+                Upload a photo (JPG, PNG, or WebP). Automatically cropped and resized to fit cleanly in the sidebar.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handlePhotoSelect}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={photoProcessing || userSaving}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-md cursor-pointer disabled:opacity-50"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>
+                    {photoProcessing
+                      ? 'Processing...'
+                      : userForm.photoDataUrl
+                        ? 'Change Photo'
+                        : 'Upload Photo'}
+                  </span>
+                </button>
+                {userForm.photoDataUrl && (
+                  <button
+                    type="button"
+                    disabled={photoProcessing || userSaving}
+                    onClick={() => setUserForm((f) => ({ ...f, photoDataUrl: '' }))}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 border border-red-200 rounded-md cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Remove</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {editingMember?.isPrimaryOwner && !IS_MARIADB_MODE && (
+            <div className="p-3 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              Your Primary Owner email, name, and role are managed by your owner authentication account. Use the photo uploader above to update your sidebar profile picture.
+            </div>
+          )}
+
+          {!(editingMember?.isPrimaryOwner && !IS_MARIADB_MODE) && (
+            <>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label
@@ -1557,6 +1680,8 @@ export function SettingsView({
             <div className="p-2.5 rounded-md bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
               In Firebase mode, users can update or reset their own password via Forgot Password on the sign-in page.
             </div>
+          )}
+            </>
           )}
 
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">

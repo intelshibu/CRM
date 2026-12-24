@@ -7,6 +7,7 @@ export const BLUEPRINT_LIMITS = {
     companyName: { minLength: 1, maxLength: 120 },
     companyAddress: { minLength: 0, maxLength: 240 },
     currencyCodes: ['INR', 'USD', 'EUR', 'GBP'] as const,
+    ownerPhotoDataUrlMaxLength: 55000,
   },
   WorkspaceMember: {
     name: { minLength: 1, maxLength: 120 },
@@ -18,6 +19,7 @@ export const BLUEPRINT_LIMITS = {
     clientNameMaxLength: 120,
     maxAllowedBorrowers: 50,
     borrowerNameMaxLength: 120,
+    photoDataUrlMaxLength: 55000,
   },
   WorkOrder: {
     workOrderNo: { minLength: 1, maxLength: 64 },
@@ -250,6 +252,13 @@ export const BLUEPRINT_LIMITS = {
     upiId: { minLength: 0, maxLength: 80 },
     statuses: ['Active', 'Inactive'] as const,
     remarks: { minLength: 0, maxLength: 300 },
+  },
+  BankTransaction: {
+    bankAccountName: { minLength: 1, maxLength: 160 },
+    txTypes: ['Credit', 'Debit'] as const,
+    paymentModes: ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'] as const,
+    referenceNo: { minLength: 0, maxLength: 64 },
+    description: { minLength: 0, maxLength: 300 },
   },
 } as const;
 

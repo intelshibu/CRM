@@ -23,6 +23,7 @@ export interface WorkspaceMember {
   role: UserRole;
   allowedClients?: string[];
   allowedBorrowers?: string[];
+  photoDataUrl?: string;
   isPrimaryOwner?: boolean;
   totpEnabled?: boolean;
 }
@@ -33,6 +34,7 @@ export interface WorkspaceProfile {
   companyName: string;
   companyAddress: string;
   currencyCode: CurrencyCode;
+  ownerPhotoDataUrl?: string;
   seeded: boolean;
 }
 
@@ -321,6 +323,22 @@ export interface BankAccount {
   upiId: string;
   status: BankAccountStatus;
   remarks: string;
+}
+
+export type BankTxType = 'Credit' | 'Debit';
+
+export interface BankTransaction {
+  id: string;
+  ownerId: string;
+  bankAccountId: string;
+  bankAccountName: string;
+  txDate: string;
+  txType: BankTxType;
+  amount: number;
+  paymentMode: PaymentMode;
+  referenceNo: string;
+  description: string;
+  balanceAfter: number;
 }
 
 export interface FirmDocument {

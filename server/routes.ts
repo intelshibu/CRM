@@ -51,11 +51,14 @@ import {
   normalizeAllowedBorrowers,
   normalizeAllowedClients,
 } from '../src/lib/clientAccess.ts';
+import { isValidPhotoDataUrl } from '../src/lib/avatarImage.ts';
 import type {
   BalancePaymentEntry,
   BankAccount,
   BankAccountStatus,
   BankAccountType,
+  BankTransaction,
+  BankTxType,
   CurrencyCode,
   EarnestMoney,
   EarnestMoneyStatus,
@@ -627,6 +630,32 @@ export async function ensureBankAccountsTable(pool: Pool): Promise<void> {
   bankAccountsTableEnsured = true;
 }
 
+let bankTransactionsTableEnsured = false;
+
+export async function ensureBankTransactionsTable(pool: Pool): Promise<void> {
+  if (bankTransactionsTableEnsured) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS bank_transactions (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      bank_account_id VARCHAR(128) NOT NULL,
+      bank_account_name VARCHAR(160) NOT NULL,
+      tx_date VARCHAR(10) NOT NULL,
+      tx_type VARCHAR(16) NOT NULL,
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+      reference_no VARCHAR(64) NOT NULL DEFAULT '',
+      description VARCHAR(300) NOT NULL DEFAULT '',
+      balance_after DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_bank_tx_owner (owner_id),
+      INDEX idx_bank_tx_account (bank_account_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  bankTransactionsTableEnsured = true;
+}
+
 let pettyCashTableEnsured = false;
 
 export async function ensurePettyCashTable(pool: Pool): Promise<void> {
@@ -716,6 +745,10 @@ async function ensureUserTotpColumns(pool: Pool): Promise<void> {
         [
           'allowed_borrowers',
           'ALTER TABLE users ADD COLUMN allowed_borrowers TEXT NULL AFTER allowed_clients',
+        ],
+        [
+          'photo_data_url',
+          'ALTER TABLE users ADD COLUMN photo_data_url MEDIUMTEXT NULL AFTER allowed_borrowers',
         ],
         [
           'totp_enabled',
@@ -1199,7 +1232,7 @@ export function createApiRouter(): Router {
       }
 
       const [rows] = await pool.query<RowDataPacket[]>(
-        'SELECT id, email, password_hash, email_verified, workspace_owner_id, role, allowed_clients, allowed_borrowers, full_name, totp_enabled, totp_secret FROM users WHERE LOWER(email) = ? LIMIT 1',
+        'SELECT id, email, password_hash, email_verified, workspace_owner_id, role, allowed_clients, allowed_borrowers, photo_data_url, full_name, totp_enabled, totp_secret FROM users WHERE LOWER(email) = ? LIMIT 1',
         [email],
       );
       const userRow = rows[0];
@@ -1216,6 +1249,8 @@ export function createApiRouter(): Router {
         role === 'Operator' ? normalizeAllowedClients(userRow.allowed_clients) : [];
       const allowedBorrowers =
         role === 'Operator' ? normalizeAllowedBorrowers(userRow.allowed_borrowers) : [];
+      const rawPhoto = String(userRow.photo_data_url ?? '');
+      const photoDataUrl = isValidPhotoDataUrl(rawPhoto) ? rawPhoto : '';
       const user = {
         uid,
         email: String(userRow.email),
@@ -1238,7 +1273,7 @@ export function createApiRouter(): Router {
 
       const token = signAuthToken(user);
       setSessionCookie(req, res, token);
-      res.json({ token, user });
+      res.json({ token, user: { ...user, photoDataUrl } });
     }),
   );
 
@@ -1262,7 +1297,7 @@ export function createApiRouter(): Router {
       }
 
       const [rows] = await pool.query<RowDataPacket[]>(
-        'SELECT id, email, email_verified, workspace_owner_id, role, allowed_clients, allowed_borrowers, full_name, totp_enabled, totp_secret FROM users WHERE id = ? LIMIT 1',
+        'SELECT id, email, email_verified, workspace_owner_id, role, allowed_clients, allowed_borrowers, photo_data_url, full_name, totp_enabled, totp_secret FROM users WHERE id = ? LIMIT 1',
         [challengeUser.uid],
       );
       const userRow = rows[0];
@@ -1288,6 +1323,8 @@ export function createApiRouter(): Router {
         role === 'Operator' ? normalizeAllowedClients(userRow.allowed_clients) : [];
       const allowedBorrowers =
         role === 'Operator' ? normalizeAllowedBorrowers(userRow.allowed_borrowers) : [];
+      const rawPhoto = String(userRow.photo_data_url ?? '');
+      const photoDataUrl = isValidPhotoDataUrl(rawPhoto) ? rawPhoto : '';
       const user = {
         uid,
         email: String(userRow.email),
@@ -1300,7 +1337,7 @@ export function createApiRouter(): Router {
       };
       const token = signAuthToken(user);
       setSessionCookie(req, res, token);
-      res.json({ token, user });
+      res.json({ token, user: { ...user, photoDataUrl } });
     }),
   );
 
@@ -1353,8 +1390,15 @@ export function createApiRouter(): Router {
     requireAuth,
     hydrateAuthUserFromDb,
     asyncHandler(async (req, res) => {
+      await ensureUserTotpColumns(pool);
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT photo_data_url FROM users WHERE id = ? LIMIT 1',
+        [req.authUser!.uid],
+      );
+      const rawPhoto = String(rows[0]?.photo_data_url ?? '');
+      const photoDataUrl = isValidPhotoDataUrl(rawPhoto) ? rawPhoto : '';
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ user: req.authUser });
+      res.json({ user: { ...req.authUser!, photoDataUrl } });
     }),
   );
 
@@ -1698,7 +1742,7 @@ export function createApiRouter(): Router {
       await ensureUserTotpColumns(pool);
       const workspaceOwnerId = req.authUser!.workspaceOwnerId;
       const [rows] = await pool.query<RowDataPacket[]>(
-        `SELECT id, email, full_name, address, phone, role, allowed_clients, allowed_borrowers, workspace_owner_id, totp_enabled, created_at
+        `SELECT id, email, full_name, address, phone, role, allowed_clients, allowed_borrowers, photo_data_url, workspace_owner_id, totp_enabled, created_at
          FROM users
          WHERE workspace_owner_id = ? OR id = ?
          ORDER BY (id = ?) DESC, created_at ASC, email ASC`,
@@ -1708,6 +1752,7 @@ export function createApiRouter(): Router {
         const id = String(row.id);
         const isPrimaryOwner = id === workspaceOwnerId;
         const role = isPrimaryOwner ? 'Administrator' : coerceUserRole(row.role);
+        const rawPhoto = String(row.photo_data_url ?? '');
         return {
           id,
           workspaceOwnerId,
@@ -1719,6 +1764,7 @@ export function createApiRouter(): Router {
           allowedClients: role === 'Operator' ? normalizeAllowedClients(row.allowed_clients) : [],
           allowedBorrowers:
             role === 'Operator' ? normalizeAllowedBorrowers(row.allowed_borrowers) : [],
+          photoDataUrl: isValidPhotoDataUrl(rawPhoto) ? rawPhoto : '',
           isPrimaryOwner,
           totpEnabled: Number(row.totp_enabled) === 1,
         };
@@ -1783,12 +1829,19 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const rawPhoto = String(b.photoDataUrl ?? '').trim();
+      if (rawPhoto && !isValidPhotoDataUrl(rawPhoto)) {
+        res.status(400).json({ error: 'Invalid profile picture format or image is too large.' });
+        return;
+      }
+      const photoDataUrl = rawPhoto;
+
       const id = makeId('usr');
       const passwordHash = hashPassword(password);
       await pool.query(
         `INSERT INTO users
-         (id, email, password_hash, email_verified, workspace_owner_id, full_name, address, phone, role, allowed_clients, allowed_borrowers)
-         VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, email, password_hash, email_verified, workspace_owner_id, full_name, address, phone, role, allowed_clients, allowed_borrowers, photo_data_url)
+         VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           email,
@@ -1800,6 +1853,7 @@ export function createApiRouter(): Router {
           rawRole,
           JSON.stringify(allowedClients),
           JSON.stringify(allowedBorrowers),
+          photoDataUrl || null,
         ],
       );
 
@@ -1813,6 +1867,7 @@ export function createApiRouter(): Router {
         role: rawRole,
         allowedClients,
         allowedBorrowers,
+        photoDataUrl,
         isPrimaryOwner: false,
         totpEnabled: false,
       };
@@ -1877,9 +1932,47 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const hasPhotoField = Object.prototype.hasOwnProperty.call(b, 'photoDataUrl');
+      const rawPhoto = hasPhotoField ? String(b.photoDataUrl ?? '').trim() : '';
+      if (hasPhotoField && rawPhoto && !isValidPhotoDataUrl(rawPhoto)) {
+        res.status(400).json({ error: 'Invalid profile picture format or image is too large.' });
+        return;
+      }
+
       if (newPassword) {
+        if (hasPhotoField) {
+          await pool.query(
+            'UPDATE users SET full_name = ?, address = ?, phone = ?, role = ?, allowed_clients = ?, allowed_borrowers = ?, photo_data_url = ?, password_hash = ? WHERE id = ?',
+            [
+              name,
+              address,
+              phone,
+              rawRole,
+              JSON.stringify(allowedClients),
+              JSON.stringify(allowedBorrowers),
+              rawPhoto || null,
+              hashPassword(newPassword),
+              targetId,
+            ],
+          );
+        } else {
+          await pool.query(
+            'UPDATE users SET full_name = ?, address = ?, phone = ?, role = ?, allowed_clients = ?, allowed_borrowers = ?, password_hash = ? WHERE id = ?',
+            [
+              name,
+              address,
+              phone,
+              rawRole,
+              JSON.stringify(allowedClients),
+              JSON.stringify(allowedBorrowers),
+              hashPassword(newPassword),
+              targetId,
+            ],
+          );
+        }
+      } else if (hasPhotoField) {
         await pool.query(
-          'UPDATE users SET full_name = ?, address = ?, phone = ?, role = ?, allowed_clients = ?, allowed_borrowers = ?, password_hash = ? WHERE id = ?',
+          'UPDATE users SET full_name = ?, address = ?, phone = ?, role = ?, allowed_clients = ?, allowed_borrowers = ?, photo_data_url = ? WHERE id = ?',
           [
             name,
             address,
@@ -1887,7 +1980,7 @@ export function createApiRouter(): Router {
             rawRole,
             JSON.stringify(allowedClients),
             JSON.stringify(allowedBorrowers),
-            hashPassword(newPassword),
+            rawPhoto || null,
             targetId,
           ],
         );
@@ -1945,6 +2038,7 @@ export function createApiRouter(): Router {
 
       await ensureProjectBillsTable(pool);
       await ensureBankAccountsTable(pool);
+      await ensureBankTransactionsTable(pool);
       await ensurePettyCashTable(pool);
 
       const [
@@ -1963,6 +2057,7 @@ export function createApiRouter(): Router {
         [loanRows],
         [loanExpRows],
         [bankAccRows],
+        [bankTxRows],
         [docRows],
         [invoiceRows],
         [billRows],
@@ -1982,6 +2077,7 @@ export function createApiRouter(): Router {
         pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loan_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM bank_accounts WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM bank_transactions WHERE owner_id = ? ORDER BY tx_date DESC, created_at DESC', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM firm_documents WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM invoices WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM project_bills WHERE owner_id = ?', [uid]),
@@ -2396,6 +2492,24 @@ export function createApiRouter(): Router {
         };
       });
 
+      const bankTransactions: BankTransaction[] = bankTxRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
+        txDate: String(d.tx_date ?? ''),
+        txType: d.tx_type === 'Debit' ? 'Debit' : 'Credit',
+        amount: Number(d.amount ?? 0),
+        paymentMode: (BLUEPRINT_LIMITS.BankTransaction.paymentModes as readonly string[]).includes(
+          String(d.payment_mode ?? ''),
+        )
+          ? (d.payment_mode as PaymentMode)
+          : 'Bank Transfer',
+        referenceNo: String(d.reference_no ?? ''),
+        description: String(d.description ?? ''),
+        balanceAfter: Number(d.balance_after ?? 0),
+      }));
+
       const payload = {
         workspace,
         workOrders,
@@ -2412,6 +2526,7 @@ export function createApiRouter(): Router {
         loans,
         loanExpenses,
         bankAccounts,
+        bankTransactions,
         firmDocuments,
         invoices,
         projectBills,
@@ -4053,6 +4168,77 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       await ensureBankAccountsTable(pool);
       await pool.query('DELETE FROM bank_accounts WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.workspaceOwnerId,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Bank Transactions (Manual Credit / Debit Statement Log)
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/bank-transactions',
+    asyncHandler(async (req, res) => {
+      await ensureBankAccountsTable(pool);
+      await ensureBankTransactionsTable(pool);
+      const uid = req.authUser!.workspaceOwnerId;
+      const b = req.body ?? {};
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
+      if (!bankAccountId) {
+        res.status(400).json({ error: 'Bank account is required.' });
+        return;
+      }
+      const bankAccountName = clampString(
+        String(b.bankAccountName ?? 'Bank Account'),
+        BLUEPRINT_LIMITS.BankTransaction.bankAccountName.maxLength,
+      );
+      const txDate = isValidDateStr(String(b.txDate ?? '')) ? String(b.txDate) : todayIsoDate();
+      const txType: BankTxType = b.txType === 'Debit' ? 'Debit' : 'Credit';
+      const amount = Math.max(0.01, toNonNegNumber(b.amount));
+      const paymentMode: PaymentMode = (
+        BLUEPRINT_LIMITS.BankTransaction.paymentModes as readonly string[]
+      ).includes(String(b.paymentMode ?? ''))
+        ? (String(b.paymentMode) as PaymentMode)
+        : 'Bank Transfer';
+      const referenceNo = clampString(
+        String(b.referenceNo ?? ''),
+        BLUEPRINT_LIMITS.BankTransaction.referenceNo.maxLength,
+      );
+      const description = clampString(
+        String(b.description ?? ''),
+        BLUEPRINT_LIMITS.BankTransaction.description.maxLength,
+      );
+      const balanceAfter = toNonNegNumber(b.balanceAfter);
+      const id = makeId('btx');
+      await pool.query(
+        `INSERT INTO bank_transactions
+         (id, owner_id, bank_account_id, bank_account_name, tx_date, tx_type, amount, payment_mode, reference_no, description, balance_after)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          bankAccountId,
+          bankAccountName,
+          txDate,
+          txType,
+          amount,
+          paymentMode,
+          referenceNo,
+          description,
+          balanceAfter,
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.delete(
+    '/bank-transactions/:id',
+    asyncHandler(async (req, res) => {
+      await ensureBankTransactionsTable(pool);
+      await pool.query('DELETE FROM bank_transactions WHERE id = ? AND owner_id = ?', [
         req.params.id,
         req.authUser!.workspaceOwnerId,
       ]);

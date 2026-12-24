@@ -25,6 +25,12 @@
           "type": "string",
           "enum": ["INR", "USD", "EUR", "GBP"]
         },
+        "ownerPhotoDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 55000,
+          "description": "Optional resized JPEG/PNG/WebP data URL for the primary workspace owner profile picture."
+        },
         "seeded": {
           "type": "boolean"
         },
@@ -1300,6 +1306,82 @@
         "updatedAt"
       ]
     },
+    "BankTransaction": {
+      "title": "BankTransaction",
+      "description": "Manual bank account Credit and Debit statement entries with date, mode, reference, description, and resulting balance.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "bankAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "bankAccountName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "txDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "txType": {
+          "type": "string",
+          "enum": ["Credit", "Debit"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque"]
+        },
+        "referenceNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "balanceAfter": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "bankAccountId",
+        "bankAccountName",
+        "txDate",
+        "txType",
+        "amount",
+        "paymentMode",
+        "referenceNo",
+        "description",
+        "balanceAfter",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "FirmDocument": {
       "title": "FirmDocument",
       "description": "Official firm certificates, licenses, and registration document metadata.",
@@ -1883,6 +1965,12 @@
             "maxLength": 120
           }
         },
+        "photoDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 55000,
+          "description": "Optional resized JPEG/PNG/WebP data URL for the user profile picture."
+        },
         "createdByUid": {
           "type": "string",
           "minLength": 1,
@@ -2100,6 +2188,10 @@
     "/bankAccounts/{bankAccountId}": {
       "schema": { "$ref": "#/entities/BankAccount" },
       "description": "Firm bank accounts owned by the authenticated workspace administrator."
+    },
+    "/bankTransactions/{bankTxId}": {
+      "schema": { "$ref": "#/entities/BankTransaction" },
+      "description": "Manual Credit and Debit bank statement entries owned by the authenticated workspace administrator."
     },
     "/firmDocuments/{docId}": {
       "schema": { "$ref": "#/entities/FirmDocument" },

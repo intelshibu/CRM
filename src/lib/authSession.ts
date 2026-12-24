@@ -40,6 +40,7 @@ import {
   normalizeAllowedBorrowers,
   normalizeAllowedClients,
 } from './clientAccess';
+import { isValidPhotoDataUrl } from './avatarImage';
 import { BLUEPRINT_LIMITS, clampString } from './validation';
 import type { UserRole, WorkspaceMember } from '../types/domain';
 
@@ -50,6 +51,7 @@ export interface AppUser {
   workspaceOwnerId: string;
   role: UserRole;
   fullName: string;
+  photoDataUrl?: string;
   allowedClients: string[];
   allowedBorrowers: string[];
 }
@@ -137,6 +139,7 @@ let resolvedFirebaseMember: {
   workspaceOwnerId: string;
   role: UserRole;
   fullName: string;
+  photoDataUrl: string;
   allowedClients: string[];
   allowedBorrowers: string[];
 } | null = null;
@@ -161,6 +164,10 @@ function normalizeAppUser(
     role === 'Operator' ? normalizeAllowedClients(raw.allowedClients) : [];
   const allowedBorrowers =
     role === 'Operator' ? normalizeAllowedBorrowers(raw.allowedBorrowers) : [];
+  const photoDataUrl =
+    typeof raw.photoDataUrl === 'string' && isValidPhotoDataUrl(raw.photoDataUrl)
+      ? raw.photoDataUrl
+      : '';
   return {
     uid,
     email: raw.email ?? null,
@@ -168,6 +175,7 @@ function normalizeAppUser(
     workspaceOwnerId,
     role,
     fullName: String(raw.fullName ?? ''),
+    photoDataUrl,
     allowedClients,
     allowedBorrowers,
   };
@@ -268,6 +276,7 @@ async function fetchFirebaseMemberProfile(fbUser: FirebaseUser): Promise<{
   workspaceOwnerId: string;
   role: UserRole;
   fullName: string;
+  photoDataUrl: string;
   allowedClients: string[];
   allowedBorrowers: string[];
 }> {
@@ -279,6 +288,7 @@ async function fetchFirebaseMemberProfile(fbUser: FirebaseUser): Promise<{
     workspaceOwnerId: fbUser.uid,
     role: 'Administrator' as UserRole,
     fullName: '',
+    photoDataUrl: '',
     allowedClients: [] as string[],
     allowedBorrowers: [] as string[],
   };
@@ -297,11 +307,13 @@ async function fetchFirebaseMemberProfile(fbUser: FirebaseUser): Promise<{
         role === 'Operator' ? normalizeAllowedClients(data?.allowedClients) : [];
       const allowedBorrowers =
         role === 'Operator' ? normalizeAllowedBorrowers(data?.allowedBorrowers) : [];
+      const rawPhoto = typeof data?.photoDataUrl === 'string' ? data.photoDataUrl : '';
       profile = {
         uid: fbUser.uid,
         workspaceOwnerId,
         role,
         fullName: String(data?.name ?? ''),
+        photoDataUrl: isValidPhotoDataUrl(rawPhoto) ? rawPhoto : '',
         allowedClients,
         allowedBorrowers,
       };
@@ -340,6 +352,7 @@ async function resolveFirebaseUserGate(fbUser: FirebaseUser | null): Promise<voi
         workspaceOwnerId: memberProfile.workspaceOwnerId,
         role: memberProfile.role,
         fullName: memberProfile.fullName,
+        photoDataUrl: memberProfile.photoDataUrl,
         allowedClients: memberProfile.allowedClients,
         allowedBorrowers: memberProfile.allowedBorrowers,
       }),
@@ -386,6 +399,7 @@ async function resolveFirebaseUserGate(fbUser: FirebaseUser | null): Promise<voi
       workspaceOwnerId: memberProfile.workspaceOwnerId,
       role: memberProfile.role,
       fullName: memberProfile.fullName,
+      photoDataUrl: memberProfile.photoDataUrl,
       allowedClients: memberProfile.allowedClients,
       allowedBorrowers: memberProfile.allowedBorrowers,
     }),
@@ -526,6 +540,7 @@ export async function verifySignIn2fa(code: string): Promise<void> {
       workspaceOwnerId: memberProfile.workspaceOwnerId,
       role: memberProfile.role,
       fullName: memberProfile.fullName,
+      photoDataUrl: memberProfile.photoDataUrl,
       allowedClients: memberProfile.allowedClients,
       allowedBorrowers: memberProfile.allowedBorrowers,
     }),
@@ -761,6 +776,7 @@ export async function reloadCurrentUser(): Promise<AppUser | null> {
     workspaceOwnerId: memberProfile.workspaceOwnerId,
     role: memberProfile.role,
     fullName: memberProfile.fullName,
+    photoDataUrl: memberProfile.photoDataUrl,
     allowedClients: memberProfile.allowedClients,
     allowedBorrowers: memberProfile.allowedBorrowers,
   });
@@ -801,10 +817,23 @@ export interface WorkspaceMemberInput {
   role: UserRole;
   allowedClients?: string[];
   allowedBorrowers?: string[];
+  photoDataUrl?: string;
   password?: string;
 }
 
-export async function listWorkspaceMembers(currentUser: AppUser): Promise<WorkspaceMember[]> {
+function sanitizePhotoInput(raw: string | undefined): string {
+  const val = typeof raw === 'string' ? raw.trim() : '';
+  if (!val) return '';
+  if (!isValidPhotoDataUrl(val)) {
+    throw new Error('Invalid profile picture format or image is too large.');
+  }
+  return val;
+}
+
+export async function listWorkspaceMembers(
+  currentUser: AppUser,
+  ownerPhotoDataUrl = '',
+): Promise<WorkspaceMember[]> {
   if (currentUser.role !== 'Administrator') {
     return [];
   }
@@ -813,6 +842,10 @@ export async function listWorkspaceMembers(currentUser: AppUser): Promise<Worksp
     return Array.isArray(res?.users)
       ? res.users.map((u) => ({
           ...u,
+          photoDataUrl:
+            typeof u.photoDataUrl === 'string' && isValidPhotoDataUrl(u.photoDataUrl)
+              ? u.photoDataUrl
+              : '',
           allowedClients:
             u.role === 'Operator' ? normalizeAllowedClients(u.allowedClients) : [],
           allowedBorrowers:
@@ -830,6 +863,7 @@ export async function listWorkspaceMembers(currentUser: AppUser): Promise<Worksp
   const members: WorkspaceMember[] = snap.docs.map((docSnap) => {
     const d = docSnap.data();
     const role: UserRole = d.role === 'Operator' ? 'Operator' : 'Administrator';
+    const rawPhoto = typeof d.photoDataUrl === 'string' ? d.photoDataUrl : '';
     return {
       id: docSnap.id,
       workspaceOwnerId: String(d.workspaceOwnerId ?? currentUser.workspaceOwnerId),
@@ -840,6 +874,7 @@ export async function listWorkspaceMembers(currentUser: AppUser): Promise<Worksp
       role,
       allowedClients: role === 'Operator' ? normalizeAllowedClients(d.allowedClients) : [],
       allowedBorrowers: role === 'Operator' ? normalizeAllowedBorrowers(d.allowedBorrowers) : [],
+      photoDataUrl: isValidPhotoDataUrl(rawPhoto) ? rawPhoto : '',
       isPrimaryOwner: false,
     };
   });
@@ -861,6 +896,7 @@ export async function listWorkspaceMembers(currentUser: AppUser): Promise<Worksp
     role: 'Administrator',
     allowedClients: [],
     allowedBorrowers: [],
+    photoDataUrl: isValidPhotoDataUrl(ownerPhotoDataUrl) ? ownerPhotoDataUrl : '',
     isPrimaryOwner: true,
   };
   return [primaryOwnerRow, ...members];
@@ -882,6 +918,7 @@ export async function createWorkspaceMember(
   const allowedClients = role === 'Operator' ? normalizeAllowedClients(input.allowedClients) : [];
   const allowedBorrowers =
     role === 'Operator' ? normalizeAllowedBorrowers(input.allowedBorrowers) : [];
+  const photoDataUrl = sanitizePhotoInput(input.photoDataUrl);
   const password = String(input.password ?? '');
 
   if (!name) throw new Error('User Name is required.');
@@ -903,6 +940,7 @@ export async function createWorkspaceMember(
         role,
         allowedClients,
         allowedBorrowers,
+        photoDataUrl,
         password,
       }),
     });
@@ -911,6 +949,10 @@ export async function createWorkspaceMember(
     }
     return {
       ...res.user,
+      photoDataUrl:
+        typeof res.user.photoDataUrl === 'string' && isValidPhotoDataUrl(res.user.photoDataUrl)
+          ? res.user.photoDataUrl
+          : '',
       allowedClients:
         res.user.role === 'Operator' ? normalizeAllowedClients(res.user.allowedClients) : [],
       allowedBorrowers:
@@ -948,6 +990,7 @@ export async function createWorkspaceMember(
     role,
     allowedClients,
     allowedBorrowers,
+    photoDataUrl,
     createdByUid: currentUser.uid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -963,6 +1006,7 @@ export async function createWorkspaceMember(
     role,
     allowedClients,
     allowedBorrowers,
+    photoDataUrl,
     isPrimaryOwner: false,
   };
 }
@@ -980,6 +1024,7 @@ export async function updateWorkspaceMember(
   const allowedClients = role === 'Operator' ? normalizeAllowedClients(input.allowedClients) : [];
   const allowedBorrowers =
     role === 'Operator' ? normalizeAllowedBorrowers(input.allowedBorrowers) : [];
+  const photoDataUrl = sanitizePhotoInput(input.photoDataUrl);
 
   if (!name) throw new Error('User Name is required.');
   if (memberId === currentUser.workspaceOwnerId && role !== 'Administrator') {
@@ -999,11 +1044,12 @@ export async function updateWorkspaceMember(
         role,
         allowedClients,
         allowedBorrowers,
+        photoDataUrl,
         password: input.password || '',
       }),
     });
     if (memberId === currentUser.uid && currentMariaUser) {
-      currentMariaUser = { ...currentMariaUser, fullName: name };
+      currentMariaUser = { ...currentMariaUser, fullName: name, photoDataUrl };
       emitMariaAuth();
     }
     return;
@@ -1020,8 +1066,15 @@ export async function updateWorkspaceMember(
     role,
     allowedClients,
     allowedBorrowers,
+    photoDataUrl,
     updatedAt: serverTimestamp(),
   });
+  if (memberId === currentUser.uid && currentFirebaseAppUser) {
+    if (resolvedFirebaseMember && resolvedFirebaseMember.uid === memberId) {
+      resolvedFirebaseMember = { ...resolvedFirebaseMember, fullName: name, photoDataUrl };
+    }
+    emitFirebaseAuth({ ...currentFirebaseAppUser, fullName: name, photoDataUrl });
+  }
 }
 
 export async function deleteWorkspaceMember(

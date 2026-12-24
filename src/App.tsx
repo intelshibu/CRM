@@ -47,7 +47,7 @@ import { WorkOrdersView } from './components/WorkOrdersView';
 import type { VendorBalanceSummary } from './types/domain';
 
 const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = {
-  overview: { title: 'Financial Tracking Overview', breadcrumb: 'Workspace / Financial Overview' },
+  overview: { title: 'Dashboard', breadcrumb: 'Workspace / Dashboard' },
   'work-orders': { title: 'Work Orders & P.O. Ledger', breadcrumb: 'Workspace / Work Orders & P.O.' },
   invoices: { title: 'APDCL Invoices', breadcrumb: 'Workspace / APDCL Invoices' },
   'earnest-money': { title: 'Earnest Money Withdrawals', breadcrumb: 'Workspace / Earnest Money (EMD)' },
@@ -268,6 +268,11 @@ function DashboardShell() {
           active={activeSection}
           onSelect={setActiveSection}
           user={user}
+          userPhotoDataUrl={
+            !IS_MARIADB_MODE && user.uid === user.workspaceOwnerId
+              ? ops.workspace?.ownerPhotoDataUrl || user.photoDataUrl || ''
+              : user.photoDataUrl || ''
+          }
           companyName={ops.workspace?.companyName || 'Shiv Enterprise ERP'}
           lowStockCount={lowStockCount}
           sdDueCount={sdWithdrawalAlerts.length}
@@ -589,6 +594,15 @@ function DashboardShell() {
               uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               bankAccounts={ops.bankAccounts}
+              bankTransactions={ops.bankTransactions}
+              invoices={ops.invoices}
+              vendorTransactions={ops.vendorTransactions}
+              labourPayments={ops.labourPayments}
+              gstPayments={ops.gstPayments}
+              projectExpenses={ops.projectExpenses}
+              pettyCashEntries={ops.pettyCashEntries}
+              loans={ops.loans}
+              loanExpenses={ops.loanExpenses}
               readOnly={!isAdmin}
             />
           )}

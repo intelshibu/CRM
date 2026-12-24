@@ -21,6 +21,7 @@ import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   adjustInventoryQuantityMaria,
   createBankAccountMaria,
+  createBankTransactionMaria,
   createEarnestMoneyMaria,
   createFirmDocumentMaria,
   createGstPaymentMaria,
@@ -38,6 +39,7 @@ import {
   createVendorTransactionMaria,
   createWorkOrderMaria,
   deleteBankAccountMaria,
+  deleteBankTransactionMaria,
   deleteEarnestMoneyMaria,
   deleteFirmDocumentMaria,
   deleteGstPaymentMaria,
@@ -109,6 +111,7 @@ import {
   saveDocumentBlob,
   saveDocumentFile,
 } from './documentStorage';
+import { isValidPhotoDataUrl } from './avatarImage';
 import { numberToIndianRupeesWords, todayIsoDate } from './format';
 import { coerceCircleName } from './sdReminder';
 import type {
@@ -116,6 +119,8 @@ import type {
   BankAccount,
   BankAccountStatus,
   BankAccountType,
+  BankTransaction,
+  BankTxType,
   CurrencyCode,
   EarnestMoney,
   EarnestMoneyStatus,
@@ -181,6 +186,7 @@ export interface OperationsState {
   loans: Loan[];
   loanExpenses: LoanExpense[];
   bankAccounts: BankAccount[];
+  bankTransactions: BankTransaction[];
   firmDocuments: FirmDocument[];
   invoices: Invoice[];
   projectBills: ProjectBill[];
@@ -202,6 +208,7 @@ type FirebaseCollectionKey =
   | 'loans'
   | 'loanExpenses'
   | 'bankAccounts'
+  | 'bankTransactions'
   | 'firmDocuments'
   | 'invoices'
   | 'projectBills';
@@ -242,6 +249,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
   const [loans, setLoans] = useState<Loan[]>([]);
   const [loanExpenses, setLoanExpenses] = useState<LoanExpense[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const [bankTransactions, setBankTransactions] = useState<BankTransaction[]>([]);
   const [firmDocuments, setFirmDocuments] = useState<FirmDocument[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [projectBills, setProjectBills] = useState<ProjectBill[]>([]);
@@ -264,6 +272,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       setLoans([]);
       setLoanExpenses([]);
       setBankAccounts([]);
+      setBankTransactions([]);
       setFirmDocuments([]);
       setInvoices([]);
       setProjectBills([]);
@@ -297,12 +306,14 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         if (cancelled) return;
         if (snap.exists()) {
           const d = snap.data();
+          const rawOwnerPhoto = typeof d.ownerPhotoDataUrl === 'string' ? d.ownerPhotoDataUrl : '';
           setWorkspace({
             id: snap.id,
             ownerId: String(d.ownerId ?? uid),
             companyName: String(d.companyName ?? 'Shiv Enterprise ERP'),
             companyAddress: String(d.companyAddress ?? ''),
             currencyCode: (d.currencyCode as CurrencyCode) ?? 'INR',
+            ownerPhotoDataUrl: isValidPhotoDataUrl(rawOwnerPhoto) ? rawOwnerPhoto : '',
             seeded: Boolean(d.seeded),
           });
         } else {
@@ -687,6 +698,24 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       remarks: String(d.remarks ?? ''),
     }));
 
+    subscribeList<BankTransaction>('bankTransactions', setBankTransactions, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      bankAccountId: String(d.bankAccountId ?? ''),
+      bankAccountName: String(d.bankAccountName ?? ''),
+      txDate: String(d.txDate ?? ''),
+      txType: d.txType === 'Debit' ? 'Debit' : 'Credit',
+      amount: Number(d.amount ?? 0),
+      paymentMode: (BLUEPRINT_LIMITS.BankTransaction.paymentModes as readonly string[]).includes(
+        String(d.paymentMode ?? ''),
+      )
+        ? (d.paymentMode as PaymentMode)
+        : 'Bank Transfer',
+      referenceNo: String(d.referenceNo ?? ''),
+      description: String(d.description ?? ''),
+      balanceAfter: Number(d.balanceAfter ?? 0),
+    }));
+
     subscribeList<FirmDocument>('firmDocuments', setFirmDocuments, (id, d) => ({
       id,
       ownerId: String(d.ownerId ?? ''),
@@ -859,6 +888,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     'loans',
     'loanExpenses',
     'bankAccounts',
+    'bankTransactions',
     'firmDocuments',
     'invoices',
     'projectBills',
@@ -882,6 +912,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     loans,
     loanExpenses,
     bankAccounts,
+    bankTransactions,
     firmDocuments,
     invoices,
     projectBills,
@@ -921,6 +952,44 @@ export async function upsertWorkspaceProfile(
         companyName: payload.companyName,
         companyAddress: payload.companyAddress,
         currencyCode: payload.currencyCode,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    notifyFirebaseRefresh('workspace');
+  } catch (error) {
+    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function updateWorkspaceOwnerPhoto(
+  uid: string,
+  exists: boolean,
+  photoDataUrl: string,
+): Promise<void> {
+  assertAdminAccess();
+  const cleanPhoto = photoDataUrl.trim();
+  if (cleanPhoto && !isValidPhotoDataUrl(cleanPhoto)) {
+    throw new Error('Invalid profile picture format or image is too large.');
+  }
+  if (IS_MARIADB_MODE) {
+    return;
+  }
+  const path = `workspaces/${uid}`;
+  try {
+    if (!exists) {
+      await setDoc(doc(db, 'workspaces', uid), {
+        ownerId: uid,
+        companyName: 'Shiv Enterprise ERP',
+        companyAddress: '',
+        currencyCode: 'INR',
+        ownerPhotoDataUrl: cleanPhoto,
+        seeded: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'workspaces', uid), {
+        ownerPhotoDataUrl: cleanPhoto,
         updatedAt: serverTimestamp(),
       });
     }
@@ -2658,6 +2727,80 @@ export async function deleteBankAccount(id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'bankAccounts', id));
     notifyFirebaseRefresh('bankAccounts');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createBankTransaction(
+  uid: string,
+  input: Omit<BankTransaction, 'id' | 'ownerId'>,
+): Promise<string> {
+  assertAdminAccess();
+  const bankAccountId = clampString(input.bankAccountId, BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = clampString(
+    input.bankAccountName || 'Bank Account',
+    BLUEPRINT_LIMITS.BankTransaction.bankAccountName.maxLength,
+  );
+  const txDate = isValidDateStr(input.txDate) ? input.txDate : todayIsoDate();
+  const txType: BankTxType = input.txType === 'Debit' ? 'Debit' : 'Credit';
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const paymentMode: PaymentMode = (
+    BLUEPRINT_LIMITS.BankTransaction.paymentModes as readonly string[]
+  ).includes(input.paymentMode)
+    ? input.paymentMode
+    : 'Bank Transfer';
+  const referenceNo = clampString(
+    input.referenceNo || '',
+    BLUEPRINT_LIMITS.BankTransaction.referenceNo.maxLength,
+  );
+  const description = clampString(
+    input.description || '',
+    BLUEPRINT_LIMITS.BankTransaction.description.maxLength,
+  );
+  const balanceAfter = toNonNegNumber(input.balanceAfter);
+
+  const sanitized: Omit<BankTransaction, 'id' | 'ownerId'> = {
+    bankAccountId,
+    bankAccountName,
+    txDate,
+    txType,
+    amount,
+    paymentMode,
+    referenceNo,
+    description,
+    balanceAfter,
+  };
+
+  if (IS_MARIADB_MODE) {
+    return createBankTransactionMaria(sanitized);
+  }
+
+  const id = makeId('btx');
+  const path = `bankTransactions/${id}`;
+  try {
+    await setDoc(doc(db, 'bankTransactions', id), {
+      ownerId: uid,
+      ...sanitized,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('bankTransactions');
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteBankTransaction(id: string): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return deleteBankTransactionMaria(id);
+  }
+  const path = `bankTransactions/${id}`;
+  try {
+    await deleteDoc(doc(db, 'bankTransactions', id));
+    notifyFirebaseRefresh('bankTransactions');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

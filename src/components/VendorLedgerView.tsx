@@ -787,9 +787,7 @@ export function VendorLedgerView({
                 <th className="py-2.5 px-3 whitespace-nowrap">Date &amp; Type</th>
                 <th className="py-2.5 px-3">Vendor / Bill &amp; WO</th>
                 <th className="py-2.5 px-3">Description &amp; Mode</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">Base Value</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">GST 18%</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">Total Amount (+)</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Total Amount</th>
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">Payment (−)</th>
                 {!readOnly && <th className="py-2.5 px-3 text-right whitespace-nowrap">Action</th>}
               </tr>
@@ -797,7 +795,7 @@ export function VendorLedgerView({
             <tbody className="divide-y divide-slate-100 text-xs">
               {filteredTransactions.length === 0 ? (
                 <tr>
-                  <td colSpan={readOnly ? 7 : 8} className="py-10 px-4 text-center text-sm text-slate-500">
+                  <td colSpan={readOnly ? 5 : 6} className="py-10 px-4 text-center text-sm text-slate-500">
                     No purchase or payment entries recorded for this selection.
                   </td>
                 </tr>
@@ -869,12 +867,6 @@ export function VendorLedgerView({
                         ) : null}
                       </div>
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap align-top">
-                      {tx.txType === 'Purchase' ? formatCurrency(tx.baseAmount, currency) : '—'}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap align-top">
-                      {tx.txType === 'Purchase' ? formatCurrency(tx.gstAmount, currency) : '—'}
-                    </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 font-semibold whitespace-nowrap align-top">
                       {tx.txType === 'Purchase' ? formatCurrency(tx.amount, currency) : '—'}
                     </td>
@@ -912,12 +904,6 @@ export function VendorLedgerView({
                 <tr className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
                   <td colSpan={3} className="py-2.5 px-3">
                     Totals ({filteredTransactions.length} Entries)
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                    {formatCurrency(txTotals.basePurchased, currency)}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap">
-                    {formatCurrency(txTotals.gstAmount, currency)}
                   </td>
                   <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
                     {formatCurrency(txTotals.totalPurchased, currency)}

@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AppUser } from '../lib/authSession';
+import { getUserInitials } from '../lib/avatarImage';
 import { isClientRestrictedOperator } from '../lib/clientAccess';
 
 export type NavSection =
@@ -46,6 +47,7 @@ interface SidebarProps {
   active: NavSection;
   onSelect: (section: NavSection) => void;
   user: AppUser;
+  userPhotoDataUrl?: string;
   companyName: string;
   lowStockCount: number;
   sdDueCount: number;
@@ -55,7 +57,7 @@ interface SidebarProps {
 }
 
 const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'overview', label: 'Financial Overview', icon: LayoutDashboard },
+  { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'work-orders', label: 'Work Orders & P.O.', icon: ClipboardList },
   { id: 'invoices', label: 'APDCL Invoices', icon: FileText },
   { id: 'earnest-money', label: 'Earnest Money (EMD)', icon: Landmark },
@@ -78,6 +80,7 @@ export function Sidebar({
   active,
   onSelect,
   user,
+  userPhotoDataUrl,
   companyName,
   lowStockCount,
   sdDueCount,
@@ -172,34 +175,52 @@ export function Sidebar({
       </nav>
 
       <div className="p-4 pb-6 lg:pb-4 border-t border-slate-800 space-y-3 shrink-0">
-        <div className="min-w-0">
-          {user.fullName.trim() ? (
-            <>
-              <p className="text-xs font-semibold text-white truncate">{user.fullName.trim()}</p>
-              <p className="text-xs text-slate-400 truncate">{user.email}</p>
-            </>
-          ) : (
-            <>
-              <p className="text-[11px] text-slate-400 truncate">Signed in as</p>
-              <p className="text-xs font-semibold text-white truncate">{user.email}</p>
-            </>
-          )}
-          <p className="text-[11px] text-slate-400 mt-0.5 truncate">
-            {isAdmin
-              ? 'Administrator · Full Access'
-              : isRestrictedOperator
-                ? `Operator · ${[
-                    user.allowedClients.length > 0
-                      ? `${user.allowedClients.length} ${user.allowedClients.length === 1 ? 'client' : 'clients'}`
-                      : '',
-                    user.allowedBorrowers.length > 0
-                      ? `${user.allowedBorrowers.length} ${user.allowedBorrowers.length === 1 ? 'borrower' : 'borrowers'}`
-                      : '',
-                  ]
-                    .filter(Boolean)
-                    .join(', ')}`
-                : 'Operator · View & Export'}
-          </p>
+        <div className="min-w-0 space-y-1.5">
+          <p className="text-[11px] text-slate-400 truncate">Signed in as</p>
+          <div className="flex items-center gap-2.5 min-w-0">
+            {(() => {
+              const photo = (userPhotoDataUrl || user.photoDataUrl || '').trim();
+              const label = user.fullName.trim() || user.email || 'User';
+              if (photo) {
+                return (
+                  <img
+                    src={photo}
+                    alt={`${label} profile picture`}
+                    className="w-9 h-9 rounded-full object-cover border border-slate-700 shrink-0 bg-slate-800"
+                  />
+                );
+              }
+              return (
+                <div className="w-9 h-9 rounded-full bg-blue-700/90 border border-slate-700 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                  {getUserInitials(user.fullName, user.email)}
+                </div>
+              );
+            })()}
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white truncate">
+                {user.fullName.trim() || user.email}
+              </p>
+              {user.fullName.trim() && user.email && (
+                <p className="text-[11px] text-slate-400 truncate">{user.email}</p>
+              )}
+              <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                {isAdmin
+                  ? 'Administrator · Full Access'
+                  : isRestrictedOperator
+                    ? `Operator · ${[
+                        user.allowedClients.length > 0
+                          ? `${user.allowedClients.length} ${user.allowedClients.length === 1 ? 'client' : 'clients'}`
+                          : '',
+                        user.allowedBorrowers.length > 0
+                          ? `${user.allowedBorrowers.length} ${user.allowedBorrowers.length === 1 ? 'borrower' : 'borrowers'}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(', ')}`
+                    : 'Operator · View & Export'}
+              </p>
+            </div>
+          </div>
         </div>
         <button
           type="button"

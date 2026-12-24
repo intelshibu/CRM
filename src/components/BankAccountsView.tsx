@@ -3,9 +3,11 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Building2,
+  Calendar,
   Check,
   Copy,
   CreditCard,
+  FileText,
   Pencil,
   Plus,
   Search,
@@ -14,16 +16,29 @@ import {
 } from 'lucide-react';
 import {
   createBankAccount,
+  createBankTransaction,
   deleteBankAccount,
+  deleteBankTransaction,
   updateBankAccount,
 } from '../lib/firestoreService';
 import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
-import { formatCurrency } from '../lib/format';
+import { formatCurrency, todayIsoDate } from '../lib/format';
 import { BLUEPRINT_LIMITS, round2 } from '../lib/validation';
 import type {
   BankAccount,
   BankAccountStatus,
   BankAccountType,
+  BankTransaction,
+  BankTxType,
+  GstPayment,
+  Invoice,
+  LabourPayment,
+  Loan,
+  LoanExpense,
+  PaymentMode,
+  PettyCashEntry,
+  ProjectExpense,
+  VendorTransaction,
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
@@ -32,7 +47,31 @@ interface BankAccountsViewProps {
   uid: string;
   workspace: WorkspaceProfile | null;
   bankAccounts: BankAccount[];
+  bankTransactions?: BankTransaction[];
+  invoices?: Invoice[];
+  vendorTransactions?: VendorTransaction[];
+  labourPayments?: LabourPayment[];
+  gstPayments?: GstPayment[];
+  projectExpenses?: ProjectExpense[];
+  pettyCashEntries?: PettyCashEntry[];
+  loans?: Loan[];
+  loanExpenses?: LoanExpense[];
   readOnly?: boolean;
+}
+
+interface StatementRow {
+  id: string;
+  date: string;
+  bankAccountId: string;
+  bankAccountName: string;
+  txType: BankTxType;
+  amount: number;
+  source: string;
+  particulars: string;
+  paymentMode: string;
+  referenceNo: string;
+  manualTx?: BankTransaction;
+  balanceAfter?: number;
 }
 
 interface BankAccountFormState {
@@ -65,6 +104,15 @@ export function BankAccountsView({
   uid,
   workspace,
   bankAccounts,
+  bankTransactions = [],
+  invoices = [],
+  vendorTransactions = [],
+  labourPayments = [],
+  gstPayments = [],
+  projectExpenses = [],
+  pettyCashEntries = [],
+  loans = [],
+  loanExpenses = [],
   readOnly = false,
 }: BankAccountsViewProps) {
   const currency = workspace?.currencyCode ?? 'INR';
@@ -85,11 +133,31 @@ export function BankAccountsView({
 
   const [adjustTarget, setAdjustTarget] = useState<BankAccount | null>(null);
   const [adjustMode, setAdjustMode] = useState<'CREDIT' | 'DEBIT'>('CREDIT');
+  const [adjustDate, setAdjustDate] = useState<string>(todayIsoDate());
   const [adjustAmount, setAdjustAmount] = useState('');
+  const [adjustPaymentMode, setAdjustPaymentMode] = useState<PaymentMode>('Bank Transfer');
+  const [adjustRefNo, setAdjustRefNo] = useState('');
+  const [adjustDescription, setAdjustDescription] = useState('');
   const [adjustSaving, setAdjustSaving] = useState(false);
   const [adjustError, setAdjustError] = useState<string | null>(null);
 
+  const [stmtAccountFilter, setStmtAccountFilter] = useState('ALL');
+  const [stmtTypeFilter, setStmtTypeFilter] = useState<'ALL' | BankTxType>('ALL');
+  const [stmtFromDate, setStmtFromDate] = useState('');
+  const [stmtToDate, setStmtToDate] = useState('');
+  const [stmtSearch, setStmtSearch] = useState('');
+  const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
+  const [stmtError, setStmtError] = useState<string | null>(null);
+
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const bankNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const acc of bankAccounts) {
+      map.set(acc.id, buildBankAccountLabel(acc));
+    }
+    return map;
+  }, [bankAccounts]);
 
   const handleCopy = async (text: string, key: string) => {
     try {
@@ -145,6 +213,284 @@ export function BankAccountsView({
       activeBalance: Math.round(activeBalance * 100) / 100,
     };
   }, [bankAccounts]);
+
+  // Combined bank statement built from manual Credit/Debit entries + linked ERP entries
+  const statementRows = useMemo<StatementRow[]>(() => {
+    const rows: StatementRow[] = [];
+    const resolveName = (id: string, fallback?: string) =>
+      bankNameById.get(id) || (fallback || '').trim() || 'Bank Account';
+
+    // 1. Manual Credit / Debit entries recorded directly in Bank Accounts
+    for (const tx of bankTransactions) {
+      if (!tx.bankAccountId) continue;
+      rows.push({
+        id: `manual-${tx.id}`,
+        date: tx.txDate || '',
+        bankAccountId: tx.bankAccountId,
+        bankAccountName: resolveName(tx.bankAccountId, tx.bankAccountName),
+        txType: tx.txType === 'Debit' ? 'Debit' : 'Credit',
+        amount: round2(Number(tx.amount) || 0),
+        source: tx.txType === 'Credit' ? 'Manual Credit' : 'Manual Debit',
+        particulars: tx.description || (tx.txType === 'Credit' ? 'Manual bank credit' : 'Manual bank debit'),
+        paymentMode: tx.paymentMode || 'Bank Transfer',
+        referenceNo: tx.referenceNo || '',
+        manualTx: tx,
+        balanceAfter: round2(Number(tx.balanceAfter) || 0),
+      });
+    }
+
+    // 2. APDCL Invoices — GST Released into bank (Credit)
+    for (const inv of invoices) {
+      if (inv.gstHoldStatus === 'Released' && inv.gstReleasedBankAccountId) {
+        const amt = round2(Number(inv.gstHoldAmount || (inv.totalCgstAmount + inv.totalSgstAmount)) || 0);
+        if (amt <= 0) continue;
+        rows.push({
+          id: `inv-gst-${inv.id}`,
+          date: inv.gstReleasedDate || inv.invoiceDate || '',
+          bankAccountId: inv.gstReleasedBankAccountId,
+          bankAccountName: resolveName(inv.gstReleasedBankAccountId, inv.gstReleasedBankName),
+          txType: 'Credit',
+          amount: amt,
+          source: 'Invoice GST Release',
+          particulars: `${inv.billedToName || 'Client'} · ${inv.invoiceNo}${inv.workOrderNo ? ` (${inv.workOrderNo})` : ''}`,
+          paymentMode: 'Bank Transfer',
+          referenceNo: inv.invoiceNo || '',
+        });
+      }
+    }
+
+    // 3. Vendor Payments paid from bank (Debit)
+    for (const vtx of vendorTransactions) {
+      if (vtx.txType === 'Payment' && vtx.bankAccountId && Number(vtx.amount) > 0) {
+        rows.push({
+          id: `vendor-${vtx.id}`,
+          date: vtx.txDate || '',
+          bankAccountId: vtx.bankAccountId,
+          bankAccountName: resolveName(vtx.bankAccountId, vtx.bankAccountName),
+          txType: 'Debit',
+          amount: round2(Number(vtx.amount) || 0),
+          source: 'Vendor Payment',
+          particulars: `${vtx.vendorName || 'Vendor'}${vtx.description ? ` — ${vtx.description}` : ''}`,
+          paymentMode: vtx.paymentMode || 'Bank Transfer',
+          referenceNo: vtx.referenceNo || '',
+        });
+      }
+    }
+
+    // 4. Labour Payments (initial paid + balance installments) paid from bank (Debit)
+    for (const lp of labourPayments) {
+      const initialAmt = round2(Number(lp.initialPaid) || 0);
+      if (lp.bankAccountId && initialAmt > 0) {
+        rows.push({
+          id: `lab-init-${lp.id}`,
+          date: lp.paymentDate || '',
+          bankAccountId: lp.bankAccountId,
+          bankAccountName: resolveName(lp.bankAccountId, lp.bankAccountName),
+          txType: 'Debit',
+          amount: initialAmt,
+          source: 'Labour Payment',
+          particulars: `${lp.workerName || 'Worker'}${lp.trade ? ` (${lp.trade})` : ''}${lp.workOrderNo ? ` · ${lp.workOrderNo}` : ''}`,
+          paymentMode: lp.paymentMode || 'Bank Transfer',
+          referenceNo: lp.voucherNo || '',
+        });
+      }
+      if (Array.isArray(lp.balancePayments)) {
+        lp.balancePayments.forEach((bp, idx) => {
+          const bpAmt = round2(Number(bp.amount) || 0);
+          if (!bp.bankAccountId || bpAmt <= 0) return;
+          rows.push({
+            id: `lab-bp-${lp.id}-${idx}`,
+            date: bp.paymentDate || lp.paymentDate || '',
+            bankAccountId: bp.bankAccountId,
+            bankAccountName: resolveName(bp.bankAccountId, bp.bankAccountName),
+            txType: 'Debit',
+            amount: bpAmt,
+            source: 'Labour Balance Paid',
+            particulars: `${lp.workerName || 'Worker'}${lp.workOrderNo ? ` · ${lp.workOrderNo}` : ''}`,
+            paymentMode: bp.paymentMode || lp.paymentMode || 'Bank Transfer',
+            referenceNo: bp.voucherNo || '',
+          });
+        });
+      }
+    }
+
+    // 5. GST Challan Payments (Debit)
+    for (const gp of gstPayments) {
+      const amt = round2(Number(gp.amount) || 0);
+      if (!gp.bankAccountId || amt <= 0) continue;
+      rows.push({
+        id: `gst-${gp.id}`,
+        date: gp.paymentDate || '',
+        bankAccountId: gp.bankAccountId,
+        bankAccountName: resolveName(gp.bankAccountId, gp.bankAccountName),
+        txType: 'Debit',
+        amount: amt,
+        source: 'GST Payment',
+        particulars: `${gp.workOrderNo || 'GST Challan'}${gp.remarks ? ` — ${gp.remarks}` : ''}`,
+        paymentMode: gp.paymentMode || 'Bank Transfer',
+        referenceNo: gp.challanNo || '',
+      });
+    }
+
+    // 6. Project Expenses paid from bank (Debit)
+    const projectExpById = new Map<string, ProjectExpense>();
+    for (const exp of projectExpenses) {
+      projectExpById.set(exp.id, exp);
+      const amt = round2(Number(exp.amount) || 0);
+      if (exp.status === 'Paid' && exp.bankAccountId && amt > 0) {
+        rows.push({
+          id: `exp-${exp.id}`,
+          date: exp.expenseDate || '',
+          bankAccountId: exp.bankAccountId,
+          bankAccountName: resolveName(exp.bankAccountId, exp.bankAccountName),
+          txType: 'Debit',
+          amount: amt,
+          source: 'Project Expense',
+          particulars: `${exp.title || exp.category}${exp.paidTo ? ` · ${exp.paidTo}` : ''}${exp.workOrderNo ? ` (${exp.workOrderNo})` : ''}`,
+          paymentMode: exp.paymentMode || 'Bank Transfer',
+          referenceNo: exp.voucherNo || '',
+        });
+      }
+    }
+
+    // 7. Petty Cash funded from bank (Cash In = Debit from bank account)
+    for (const pc of pettyCashEntries) {
+      const amt = round2(Number(pc.amount) || 0);
+      if (pc.entryType === 'Cash In' && pc.bankAccountId && amt > 0) {
+        rows.push({
+          id: `pc-${pc.id}`,
+          date: pc.entryDate || '',
+          bankAccountId: pc.bankAccountId,
+          bankAccountName: resolveName(pc.bankAccountId, pc.bankAccountName),
+          txType: 'Debit',
+          amount: amt,
+          source: 'Petty Cash Funded',
+          particulars: `${pc.title || pc.category}${pc.partyName ? ` · ${pc.partyName}` : ''}`,
+          paymentMode: 'Cash',
+          referenceNo: pc.voucherNo || '',
+        });
+      }
+    }
+
+    // 8. Loans received into bank (Credit) & Repayments from bank (Debit)
+    for (const loan of loans) {
+      const loanAmt = round2(Number(loan.loanAmount) || 0);
+      if (loan.bankAccountId && loanAmt > 0) {
+        rows.push({
+          id: `loan-in-${loan.id}`,
+          date: loan.loanDate || '',
+          bankAccountId: loan.bankAccountId,
+          bankAccountName: resolveName(loan.bankAccountId, loan.bankAccountName),
+          txType: 'Credit',
+          amount: loanAmt,
+          source: 'Loan Received',
+          particulars: `${loan.borrowerName || 'Borrower'}${loan.paymentDetails ? ` — ${loan.paymentDetails}` : ''}`,
+          paymentMode: loan.paymentMode || 'Bank Transfer',
+          referenceNo: loan.customFieldValue || '',
+        });
+      }
+      if (Array.isArray(loan.repayments)) {
+        loan.repayments.forEach((rep, idx) => {
+          const repAmt = round2(Number(rep.amount) || 0);
+          if (!rep.bankAccountId || repAmt <= 0) return;
+          rows.push({
+            id: `loan-rep-${loan.id}-${idx}`,
+            date: rep.paidDate || loan.paidDate || '',
+            bankAccountId: rep.bankAccountId,
+            bankAccountName: resolveName(rep.bankAccountId, rep.bankAccountName),
+            txType: 'Debit',
+            amount: repAmt,
+            source: 'Loan Repayment',
+            particulars: `${loan.borrowerName || 'Borrower'}`,
+            paymentMode: rep.paymentMode || 'Bank Transfer',
+            referenceNo: loan.customFieldValue || '',
+          });
+        });
+      }
+    }
+
+    // 9. Loan Expenses paid from bank (Debit — skip if already mirrored as Paid Project Expense)
+    for (const le of loanExpenses) {
+      const amt = round2(Number(le.amount) || 0);
+      if (!le.bankAccountId || amt <= 0) continue;
+      if (le.projectExpenseId) {
+        const linkedExp = projectExpById.get(le.projectExpenseId);
+        if (linkedExp && linkedExp.status === 'Paid' && linkedExp.bankAccountId === le.bankAccountId) {
+          continue;
+        }
+      }
+      rows.push({
+        id: `lexp-${le.id}`,
+        date: le.expenseDate || '',
+        bankAccountId: le.bankAccountId,
+        bankAccountName: resolveName(le.bankAccountId, le.bankAccountName),
+        txType: 'Debit',
+        amount: amt,
+        source: 'Loan Expense',
+        particulars: `${le.borrowerName || 'Borrower'} · ${le.title || le.expenseType}${le.paidTo ? ` (${le.paidTo})` : ''}`,
+        paymentMode: le.paymentMode || 'Bank Transfer',
+        referenceNo: le.workOrderNo || '',
+      });
+    }
+
+    return rows.sort((a, b) => {
+      const cmp = (b.date || '').localeCompare(a.date || '');
+      if (cmp !== 0) return cmp;
+      return b.id.localeCompare(a.id);
+    });
+  }, [
+    bankNameById,
+    bankTransactions,
+    invoices,
+    vendorTransactions,
+    labourPayments,
+    gstPayments,
+    projectExpenses,
+    pettyCashEntries,
+    loans,
+    loanExpenses,
+  ]);
+
+  const filteredStatement = useMemo(() => {
+    const q = stmtSearch.trim().toLowerCase();
+    return statementRows.filter((row) => {
+      if (stmtAccountFilter !== 'ALL' && row.bankAccountId !== stmtAccountFilter) return false;
+      if (stmtTypeFilter !== 'ALL' && row.txType !== stmtTypeFilter) return false;
+      if (stmtFromDate && (!row.date || row.date < stmtFromDate)) return false;
+      if (stmtToDate && (!row.date || row.date > stmtToDate)) return false;
+      if (!q) return true;
+      return (
+        row.bankAccountName.toLowerCase().includes(q) ||
+        row.source.toLowerCase().includes(q) ||
+        row.particulars.toLowerCase().includes(q) ||
+        row.paymentMode.toLowerCase().includes(q) ||
+        row.referenceNo.toLowerCase().includes(q) ||
+        row.date.includes(q)
+      );
+    });
+  }, [statementRows, stmtAccountFilter, stmtTypeFilter, stmtFromDate, stmtToDate, stmtSearch]);
+
+  const stmtTotals = useMemo(() => {
+    let totalCredit = 0;
+    let totalDebit = 0;
+    for (const row of filteredStatement) {
+      if (row.txType === 'Credit') totalCredit += row.amount;
+      else totalDebit += row.amount;
+    }
+    totalCredit = round2(totalCredit);
+    totalDebit = round2(totalDebit);
+    return {
+      totalCredit,
+      totalDebit,
+      netMovement: round2(totalCredit - totalDebit),
+      count: filteredStatement.length,
+    };
+  }, [filteredStatement]);
+
+  const selectedStmtAccount = useMemo(
+    () => (stmtAccountFilter === 'ALL' ? null : bankAccounts.find((b) => b.id === stmtAccountFilter) ?? null),
+    [stmtAccountFilter, bankAccounts],
+  );
 
   const openCreateModal = () => {
     setEditing(null);
@@ -250,7 +596,11 @@ export function BankAccountsView({
   const openAdjustModal = (acc: BankAccount, mode: 'CREDIT' | 'DEBIT') => {
     setAdjustTarget(acc);
     setAdjustMode(mode);
+    setAdjustDate(todayIsoDate());
     setAdjustAmount('');
+    setAdjustPaymentMode('Bank Transfer');
+    setAdjustRefNo('');
+    setAdjustDescription('');
     setAdjustError(null);
   };
 
@@ -259,11 +609,17 @@ export function BankAccountsView({
     if (!adjustTarget) return;
     setAdjustError(null);
     const amt = round2(Number(adjustAmount || 0));
+    if (!adjustDate) {
+      setAdjustError('Transaction Date is required.');
+      return;
+    }
     if (!Number.isFinite(amt) || amt <= 0) {
       setAdjustError('Amount must be greater than zero.');
       return;
     }
     const delta = adjustMode === 'CREDIT' ? amt : -amt;
+    const currentBal = Number(adjustTarget.openingBalance) || 0;
+    const nextBal = Math.max(0, round2(currentBal + delta));
     setAdjustSaving(true);
     try {
       await applyBankBalanceAdjustments(
@@ -271,11 +627,41 @@ export function BankAccountsView({
         [{ bankAccountId: adjustTarget.id, delta }],
         updateBankAccount,
       );
+      await createBankTransaction(uid, {
+        bankAccountId: adjustTarget.id,
+        bankAccountName: buildBankAccountLabel(adjustTarget),
+        txDate: adjustDate,
+        txType: adjustMode === 'CREDIT' ? 'Credit' : 'Debit',
+        amount: amt,
+        paymentMode: adjustPaymentMode,
+        referenceNo: adjustRefNo.trim(),
+        description: adjustDescription.trim(),
+        balanceAfter: nextBal,
+      });
       setAdjustTarget(null);
     } catch (err) {
       setAdjustError(err instanceof Error ? err.message : 'Failed to update bank balance.');
     } finally {
       setAdjustSaving(false);
+    }
+  };
+
+  const handleDeleteManualTx = async (tx: BankTransaction) => {
+    setStmtError(null);
+    setDeletingTxId(tx.id);
+    try {
+      const reverseDelta = tx.txType === 'Credit' ? -tx.amount : tx.amount;
+      await applyBankBalanceAdjustments(
+        bankAccounts,
+        [{ bankAccountId: tx.bankAccountId, delta: reverseDelta }],
+        updateBankAccount,
+        { allowFloorZero: true },
+      );
+      await deleteBankTransaction(tx.id);
+    } catch (err) {
+      setStmtError(err instanceof Error ? err.message : 'Failed to reverse bank transaction.');
+    } finally {
+      setDeletingTxId(null);
     }
   };
 
@@ -490,21 +876,21 @@ export function BankAccountsView({
                               type="button"
                               onClick={() => openAdjustModal(acc, 'CREDIT')}
                               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded transition-colors cursor-pointer"
-                              title="Deposit / Credit money manually"
-                              aria-label={`Deposit to ${acc.bankName}`}
+                              title="Record Credit entry"
+                              aria-label={`Credit to ${acc.bankName}`}
                             >
                               <ArrowDownLeft className="w-3 h-3" />
-                              <span>Deposit</span>
+                              <span>Credit</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => openAdjustModal(acc, 'DEBIT')}
                               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded transition-colors cursor-pointer"
-                              title="Withdraw / Debit money manually"
-                              aria-label={`Withdraw from ${acc.bankName}`}
+                              title="Record Debit entry"
+                              aria-label={`Debit from ${acc.bankName}`}
                             >
                               <ArrowUpRight className="w-3 h-3" />
-                              <span>Withdraw</span>
+                              <span>Debit</span>
                             </button>
                           </div>
                         </td>
@@ -541,6 +927,246 @@ export function BankAccountsView({
                 })
               )}
             </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Bank Statement / Transaction Details Section */}
+      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <FileText className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Bank Statement — Credit &amp; Debit Transactions
+              </h3>
+              <p className="text-xs text-slate-500">
+                Combined view of manual Credit/Debit entries and linked payments or receipts by date
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-48">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={stmtSearch}
+                onChange={(e) => setStmtSearch(e.target.value)}
+                placeholder="Search details, ref..."
+                className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-200 rounded-md"
+              />
+            </div>
+
+            <select
+              value={stmtAccountFilter}
+              onChange={(e) => setStmtAccountFilter(e.target.value)}
+              aria-label="Filter statement by bank account"
+              className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white text-slate-700"
+            >
+              <option value="ALL">All Bank Accounts</option>
+              {bankAccounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {buildBankAccountLabel(acc)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={stmtTypeFilter}
+              onChange={(e) => setStmtTypeFilter(e.target.value as 'ALL' | BankTxType)}
+              aria-label="Filter statement by type"
+              className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white text-slate-700"
+            >
+              <option value="ALL">Credit &amp; Debit</option>
+              <option value="Credit">Credit Only (+)</option>
+              <option value="Debit">Debit Only (−)</option>
+            </select>
+
+            <div className="inline-flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <input
+                type="date"
+                value={stmtFromDate}
+                onChange={(e) => setStmtFromDate(e.target.value)}
+                aria-label="Statement from date"
+                className="px-2 py-1.5 text-xs border border-slate-200 rounded-md bg-white text-slate-700"
+              />
+              <span className="text-xs text-slate-400">to</span>
+              <input
+                type="date"
+                value={stmtToDate}
+                onChange={(e) => setStmtToDate(e.target.value)}
+                aria-label="Statement to date"
+                className="px-2 py-1.5 text-xs border border-slate-200 rounded-md bg-white text-slate-700"
+              />
+            </div>
+
+            {(stmtFromDate || stmtToDate || stmtAccountFilter !== 'ALL' || stmtTypeFilter !== 'ALL' || stmtSearch) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStmtFromDate('');
+                  setStmtToDate('');
+                  setStmtAccountFilter('ALL');
+                  setStmtTypeFilter('ALL');
+                  setStmtSearch('');
+                }}
+                className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Statement Summary Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 px-4 sm:px-5 py-3 bg-slate-50/70 border-b border-slate-200">
+          <div>
+            <div className="text-[11px] text-slate-500">Total Credit (+)</div>
+            <div className="text-sm font-bold font-mono tabular-nums text-emerald-700 mt-0.5">
+              {formatCurrency(stmtTotals.totalCredit, currency)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] text-slate-500">Total Debit (−)</div>
+            <div className="text-sm font-bold font-mono tabular-nums text-red-700 mt-0.5">
+              {formatCurrency(stmtTotals.totalDebit, currency)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] text-slate-500">Net Movement (Cr − Dr)</div>
+            <div
+              className={`text-sm font-bold font-mono tabular-nums mt-0.5 ${
+                stmtTotals.netMovement >= 0 ? 'text-emerald-700' : 'text-red-700'
+              }`}
+            >
+              {stmtTotals.netMovement >= 0 ? '+' : '−'}
+              {formatCurrency(Math.abs(stmtTotals.netMovement), currency)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] text-slate-500">
+              {selectedStmtAccount ? 'Current Balance' : 'Transactions Shown'}
+            </div>
+            <div className="text-sm font-bold font-mono tabular-nums text-slate-900 mt-0.5">
+              {selectedStmtAccount
+                ? formatCurrency(selectedStmtAccount.openingBalance, currency)
+                : stmtTotals.count}
+            </div>
+          </div>
+        </div>
+
+        {stmtError && (
+          <div className="mx-4 sm:mx-5 mt-3 p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+            {stmtError}
+          </div>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                <th className="py-2.5 px-3.5 whitespace-nowrap">Date</th>
+                <th className="py-2.5 px-3.5 whitespace-nowrap">Bank Account</th>
+                <th className="py-2.5 px-3.5">Particulars &amp; Source</th>
+                <th className="py-2.5 px-3.5 whitespace-nowrap">Mode / Ref</th>
+                <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Debit (−)</th>
+                <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Credit (+)</th>
+                {!readOnly && <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Action</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-xs">
+              {filteredStatement.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={readOnly ? 6 : 7}
+                    className="py-10 px-4 text-center text-sm text-slate-500"
+                  >
+                    No bank transactions found for the selected filters or date range.
+                  </td>
+                </tr>
+              ) : (
+                filteredStatement.map((row) => (
+                  <tr key={row.id} className="hover:bg-slate-50/70 align-top">
+                    <td className="py-2.5 px-3.5 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      {row.date || '—'}
+                    </td>
+                    <td className="py-2.5 px-3.5 font-medium text-slate-900 whitespace-nowrap">
+                      {row.bankAccountName}
+                    </td>
+                    <td className="py-2.5 px-3.5 max-w-[300px]">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                            row.txType === 'Credit'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-red-50 text-red-700 border-red-200'
+                          }`}
+                        >
+                          {row.source}
+                        </span>
+                        {row.manualTx && typeof row.balanceAfter === 'number' && (
+                          <span className="text-[10px] font-mono text-slate-500">
+                            Bal: {formatCurrency(row.balanceAfter, currency)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-slate-700 mt-0.5 leading-snug">
+                        {row.particulars || '—'}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3.5 whitespace-nowrap">
+                      <div className="text-slate-700">{row.paymentMode}</div>
+                      {row.referenceNo && (
+                        <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                          {row.referenceNo}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3.5 text-right font-mono tabular-nums font-semibold text-red-700 whitespace-nowrap">
+                      {row.txType === 'Debit' ? formatCurrency(row.amount, currency) : '—'}
+                    </td>
+                    <td className="py-2.5 px-3.5 text-right font-mono tabular-nums font-semibold text-emerald-700 whitespace-nowrap">
+                      {row.txType === 'Credit' ? formatCurrency(row.amount, currency) : '—'}
+                    </td>
+                    {!readOnly && (
+                      <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                        {row.manualTx ? (
+                          <button
+                            type="button"
+                            disabled={deletingTxId === row.manualTx.id}
+                            onClick={() => void handleDeleteManualTx(row.manualTx!)}
+                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer disabled:opacity-40"
+                            title="Delete manual entry & reverse balance"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">Linked</span>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+            {filteredStatement.length > 0 && (
+              <tfoot>
+                <tr className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
+                  <td colSpan={4} className="py-2.5 px-3.5">
+                    Statement Totals ({filteredStatement.length} Transactions)
+                  </td>
+                  <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-red-700 whitespace-nowrap">
+                    {formatCurrency(stmtTotals.totalDebit, currency)}
+                  </td>
+                  <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                    {formatCurrency(stmtTotals.totalCredit, currency)}
+                  </td>
+                  {!readOnly && <td className="py-2.5 px-3.5" />}
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       </div>
@@ -783,10 +1409,11 @@ export function BankAccountsView({
           </div>
         </div>
       </Modal>
-      {/* Manual Credit (Deposit) / Debit (Withdrawal) Modal */}
+
+      {/* Manual Credit / Debit Entry Modal */}
       <Modal
         open={Boolean(adjustTarget)}
-        title={adjustMode === 'CREDIT' ? 'Deposit / Credit Money' : 'Withdraw / Debit Money'}
+        title={adjustMode === 'CREDIT' ? 'Credit Entry' : 'Debit Entry'}
         subtitle={
           adjustTarget
             ? `${buildBankAccountLabel(adjustTarget)} · Current Balance: ${formatCurrency(adjustTarget.openingBalance, currency)}`
@@ -821,7 +1448,7 @@ export function BankAccountsView({
                   }`}
                 >
                   <ArrowDownLeft className="w-3.5 h-3.5" />
-                  <span>Deposit (Credit +)</span>
+                  <span>Credit (+)</span>
                 </button>
                 <button
                   type="button"
@@ -836,25 +1463,91 @@ export function BankAccountsView({
                   }`}
                 >
                   <ArrowUpRight className="w-3.5 h-3.5" />
-                  <span>Withdraw (Debit −)</span>
+                  <span>Debit (−)</span>
                 </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Transaction Date *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={adjustDate}
+                  onChange={(e) => setAdjustDate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Amount ({currency}) *
+                </label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  required
+                  autoFocus
+                  value={adjustAmount}
+                  onChange={(e) => setAdjustAmount(e.target.value)}
+                  placeholder="0.00"
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Payment Mode
+                </label>
+                <select
+                  value={adjustPaymentMode}
+                  onChange={(e) => setAdjustPaymentMode(e.target.value as PaymentMode)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                >
+                  {BLUEPRINT_LIMITS.BankTransaction.paymentModes.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Reference / Cheque No
+                </label>
+                <input
+                  type="text"
+                  maxLength={BLUEPRINT_LIMITS.BankTransaction.referenceNo.maxLength}
+                  value={adjustRefNo}
+                  onChange={(e) => setAdjustRefNo(e.target.value)}
+                  placeholder="Optional UTR / Ref"
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                />
               </div>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Amount ({currency}) *
+                Particulars / Description
               </label>
               <input
-                type="number"
-                min="0.01"
-                step="0.01"
-                required
-                autoFocus
-                value={adjustAmount}
-                onChange={(e) => setAdjustAmount(e.target.value)}
-                placeholder="0.00"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                type="text"
+                maxLength={BLUEPRINT_LIMITS.BankTransaction.description.maxLength}
+                value={adjustDescription}
+                onChange={(e) => setAdjustDescription(e.target.value)}
+                placeholder={
+                  adjustMode === 'CREDIT'
+                    ? 'e.g. Client receipt, cash banked, bank interest...'
+                    : 'e.g. Bank charges, NEFT transfer, self cheque...'
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
               />
             </div>
 
@@ -876,7 +1569,7 @@ export function BankAccountsView({
                   </div>
                   <div>
                     <div className="text-[11px] text-slate-500">
-                      {adjustMode === 'CREDIT' ? 'Deposit (+)' : 'Withdrawal (−)'}
+                      {adjustMode === 'CREDIT' ? 'Credit (+)' : 'Debit (−)'}
                     </div>
                     <div
                       className={`text-sm font-mono tabular-nums font-medium mt-0.5 ${
@@ -920,10 +1613,10 @@ export function BankAccountsView({
                 }`}
               >
                 {adjustSaving
-                  ? 'Updating...'
+                  ? 'Saving...'
                   : adjustMode === 'CREDIT'
-                    ? 'Confirm Deposit'
-                    : 'Confirm Withdrawal'}
+                    ? 'Confirm Credit'
+                    : 'Confirm Debit'}
               </button>
             </div>
           </form>

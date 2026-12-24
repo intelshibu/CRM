@@ -91,18 +91,27 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Entity Validation Blueprints (Verbatim sync with firebase-blueprint.json)
     // -------------------------------------------------------------------------
+    function isValidOptionalPhotoDataUrl(data, field) {
+      return !(field in data) || (
+        data[field] is string
+        && data[field].size() <= 55000
+        && (data[field] == '' || data[field].matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+      );
+    }
+
     function isValidWorkspaceProfile(data) {
       return data.keys().hasAll([
           'ownerId', 'companyName', 'companyAddress', 'currencyCode', 'seeded', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'companyName', 'companyAddress', 'currencyCode', 'seeded', 'createdAt', 'updatedAt'
+          'ownerId', 'companyName', 'companyAddress', 'currencyCode', 'ownerPhotoDataUrl', 'seeded', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
         && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120
         && data.companyAddress is string && data.companyAddress.size() <= 240
         && data.currencyCode in ['INR', 'USD', 'EUR', 'GBP']
+        && isValidOptionalPhotoDataUrl(data, 'ownerPhotoDataUrl')
         && data.seeded is bool;
     }
 
@@ -129,7 +138,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'memberUid', 'workspaceOwnerId', 'name', 'address', 'phone',
-          'email', 'role', 'allowedClients', 'allowedBorrowers', 'createdByUid', 'createdAt', 'updatedAt'
+          'email', 'role', 'allowedClients', 'allowedBorrowers', 'photoDataUrl', 'createdByUid', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.memberUid)
         && isValidId(data.workspaceOwnerId)
@@ -156,6 +165,7 @@ service cloud.firestore {
             && data.allowedBorrowers[0].size() <= 120
           ))
         ))
+        && isValidOptionalPhotoDataUrl(data, 'photoDataUrl')
         && isValidId(data.createdByUid);
     }
 
@@ -552,6 +562,30 @@ service cloud.firestore {
         && data.remarks is string && data.remarks.size() <= 300;
     }
 
+    function isValidBankTransaction(data) {
+      return data.keys().hasAll([
+          'ownerId', 'bankAccountId', 'bankAccountName', 'txDate', 'txType',
+          'amount', 'paymentMode', 'referenceNo', 'description', 'balanceAfter',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'bankAccountId', 'bankAccountName', 'txDate', 'txType',
+          'amount', 'paymentMode', 'referenceNo', 'description', 'balanceAfter',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && canWriteWorkspace(data.ownerId)
+        && isValidId(data.bankAccountId)
+        && data.bankAccountName is string && data.bankAccountName.size() >= 1 && data.bankAccountName.size() <= 160
+        && isDateStr(data.txDate)
+        && data.txType in ['Credit', 'Debit']
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
+        && data.referenceNo is string && data.referenceNo.size() <= 64
+        && data.description is string && data.description.size() <= 300
+        && isNonNegNumber(data.balanceAfter);
+    }
+
     function isValidLoanExpense(data) {
       return data.keys().hasAll([
           'ownerId', 'loanId', 'borrowerName', 'workOrderId', 'workOrderNo',
@@ -761,6 +795,11 @@ service cloud.firestore {
         && canWriteWorkspace(get(/databases/$(database)/documents/loans/$(loanId)).data.ownerId);
     }
 
+    function ownsBankAccount(bankAccountId) {
+      return exists(/databases/$(database)/documents/bankAccounts/$(bankAccountId))
+        && canWriteWorkspace(get(/databases/$(database)/documents/bankAccounts/$(bankAccountId)).data.ownerId);
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -779,6 +818,7 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'companyAddress', 'currencyCode', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['ownerPhotoDataUrl', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'updatedAt'])
         );
       allow delete: if false;
@@ -822,7 +862,7 @@ service cloud.firestore {
         && incoming().createdByUid == existing().createdByUid
         && incoming().email == existing().email
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'address', 'phone', 'role', 'allowedClients', 'allowedBorrowers', 'updatedAt'
+          'name', 'address', 'phone', 'role', 'allowedClients', 'allowedBorrowers', 'photoDataUrl', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(memberUid)
         && canWriteWorkspace(existing().workspaceOwnerId)
@@ -1148,6 +1188,26 @@ service cloud.firestore {
           'remarks', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(bankAccountId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    match /bankTransactions/{bankTxId} {
+      allow get: if isValidId(bankTxId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
+      allow create: if isVerifiedUser() && isValidId(bankTxId)
+        && isValidBankTransaction(incoming())
+        && isValidCreateTimestamps(incoming())
+        && ownsBankAccount(incoming().bankAccountId);
+      allow update: if isVerifiedUser() && isValidId(bankTxId)
+        && canWriteWorkspace(existing().ownerId)
+        && isValidBankTransaction(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().bankAccountId == existing().bankAccountId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bankAccountName', 'txDate', 'txType', 'amount', 'paymentMode',
+          'referenceNo', 'description', 'balanceAfter', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(bankTxId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /firmDocuments/{docId} {
