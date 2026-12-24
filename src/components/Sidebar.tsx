@@ -73,7 +73,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }
   { id: 'documents', label: 'Official Documents', icon: FolderCheck },
   { id: 'reports', label: 'PDF & Excel Reports', icon: FileDown },
   { id: 'database', label: 'Database Backup', icon: Database },
-  { id: 'settings', label: 'Workspace Settings', icon: Settings },
+  { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 export function Sidebar({

@@ -64,7 +64,7 @@ const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = 
   documents: { title: 'Firm Official Documents', breadcrumb: 'Workspace / Official Documents' },
   reports: { title: 'Automated PDF & Excel Reports', breadcrumb: 'Workspace / Report Center' },
   database: { title: 'Database Backup & Restore', breadcrumb: 'Workspace / Database Backup' },
-  settings: { title: 'Workspace Settings', breadcrumb: 'Workspace / Settings' },
+  settings: { title: 'Settings', breadcrumb: 'Workspace / Settings' },
 };
 
 function DashboardShell() {

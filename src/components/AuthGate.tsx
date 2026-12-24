@@ -586,7 +586,7 @@ export function AuthGate() {
 
           <p className="text-xs text-slate-500 leading-relaxed pt-1">
             {IS_MARIADB_MODE
-              ? 'Authorized workspace accounts and credentials are managed under Workspace Settings.'
+              ? 'Authorized workspace accounts and credentials are managed under Settings.'
               : 'Authorized account authentication required for cloud ledger sync.'}
           </p>
         </div>
