@@ -64,6 +64,7 @@ export function SettingsView({
   const uid = user.workspaceOwnerId || user.uid;
   const userEmail = user.email;
   const emailVerified = user.emailVerified;
+  const isAdmin = user.role === 'Administrator';
 
   const [companyName, setCompanyName] = useState(workspace?.companyName ?? 'Shiv Enterprise ERP');
   const [companyAddress, setCompanyAddress] = useState(workspace?.companyAddress ?? '');
@@ -580,60 +581,69 @@ export function SettingsView({
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Company / Organization Name *</label>
-            <input
-              type="text"
-              required
-              maxLength={BLUEPRINT_LIMITS.WorkspaceProfile.companyName.maxLength}
-              value={companyName}
-              onChange={(e) => setCompanyName(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-            />
-          </div>
+        {isAdmin ? (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Company / Organization Name *</label>
+              <input
+                type="text"
+                required
+                maxLength={BLUEPRINT_LIMITS.WorkspaceProfile.companyName.maxLength}
+                value={companyName}
+                onChange={(e) => setCompanyName(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Registered Address (for PDF Header)</label>
-            <textarea
-              rows={2}
-              maxLength={BLUEPRINT_LIMITS.WorkspaceProfile.companyAddress.maxLength}
-              value={companyAddress}
-              onChange={(e) => setCompanyAddress(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-            />
-          </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Registered Address (for PDF Header)</label>
+              <textarea
+                rows={2}
+                maxLength={BLUEPRINT_LIMITS.WorkspaceProfile.companyAddress.maxLength}
+                value={companyAddress}
+                onChange={(e) => setCompanyAddress(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Display & Ledger Currency</label>
-            <select
-              value={currencyCode}
-              onChange={(e) => setCurrencyCode(e.target.value as CurrencyCode)}
-              className="w-full sm:w-48 px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
-            >
-              <option value="INR">INR (Indian Rupee)</option>
-              <option value="USD">USD (US Dollar)</option>
-              <option value="EUR">EUR (Euro)</option>
-              <option value="GBP">GBP (British Pound)</option>
-            </select>
-          </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Display & Ledger Currency</label>
+              <select
+                value={currencyCode}
+                onChange={(e) => setCurrencyCode(e.target.value as CurrencyCode)}
+                className="w-full sm:w-48 px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="INR">INR (Indian Rupee)</option>
+                <option value="USD">USD (US Dollar)</option>
+                <option value="EUR">EUR (Euro)</option>
+                <option value="GBP">GBP (British Pound)</option>
+              </select>
+            </div>
 
-          <div className="flex items-center gap-3 pt-2">
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
-            >
-              {saving ? 'Saving...' : 'Save Settings'}
-            </button>
-            {savedNotice && (
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
-                <Check className="w-3.5 h-3.5" />
-                Settings saved
-              </span>
-            )}
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
+              >
+                {saving ? 'Saving...' : 'Save Settings'}
+              </button>
+              {savedNotice && (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                  <Check className="w-3.5 h-3.5" />
+                  Settings saved
+                </span>
+              )}
+            </div>
+          </form>
+        ) : (
+          <div className="space-y-3 text-xs text-slate-700 bg-slate-50 p-4 rounded-md border border-slate-200">
+            <div><span className="font-semibold text-slate-900">Organization Name:</span> {workspace?.companyName || 'Shiv Enterprise ERP'}</div>
+            <div><span className="font-semibold text-slate-900">Registered Address:</span> {workspace?.companyAddress || '—'}</div>
+            <div><span className="font-semibold text-slate-900">Currency:</span> {workspace?.currencyCode || 'INR'}</div>
+            <div className="text-[11px] text-slate-500 pt-1">Workspace profile settings are managed by your administrator.</div>
           </div>
-        </form>
+        )}
       </div>
 
       {/* Two-Factor Authentication (Google Authenticator) */}
@@ -1004,6 +1014,8 @@ export function SettingsView({
         </div>
       )}
 
+      {isAdmin && (
+        <>
       {/* Workspace Users & Role Permissions */}
       <div className="max-w-4xl bg-white border border-slate-200 rounded-lg p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
@@ -1740,6 +1752,8 @@ export function SettingsView({
           </div>
         </div>
       </Modal>
+        </>
+      )}
     </div>
   );
 }

@@ -99,7 +99,6 @@ export function Sidebar({
     : NAV_ITEMS.filter(
         (item) =>
           item.id !== 'database' &&
-          item.id !== 'settings' &&
           !(isRestrictedOperator && item.id === 'documents'),
       );
 
