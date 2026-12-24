@@ -105,6 +105,10 @@ function mapLoanExpenseTypeToProjectCategory(type: LoanExpenseType): string {
       return 'Testing & Permits';
     case 'Food':
     case 'Personal Expenses':
+    case 'Estamp':
+    case 'Affidavit':
+    case 'Notary':
+    case 'Official Expense':
       return 'Office & Admin';
     default:
       return 'Miscellaneous';

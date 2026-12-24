@@ -608,7 +608,8 @@ service cloud.firestore {
         && isValidDateString(data.expenseDate)
         && data.expenseType in [
           'Transportation', 'Material Purchase', 'Vehicle Fare', 'Hydra Fare',
-          'Labour Payment', 'EMD', 'Fuel', 'Food', 'Personal Expenses', 'EMI', 'Misc Exp'
+          'Labour Payment', 'EMD', 'Fuel', 'Food', 'Personal Expenses', 'EMI',
+          'Estamp', 'Affidavit', 'Notary', 'Official Expense', 'Misc Exp'
         ]
         && (!('title' in data) || (data.title is string && data.title.size() <= 160))
         && (!('paidTo' in data) || (data.paidTo is string && data.paidTo.size() <= 120))

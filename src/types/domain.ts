@@ -286,6 +286,10 @@ export type LoanExpenseType =
   | 'Food'
   | 'Personal Expenses'
   | 'EMI'
+  | 'Estamp'
+  | 'Affidavit'
+  | 'Notary'
+  | 'Official Expense'
   | 'Misc Exp';
 
 export interface LoanExpense {
