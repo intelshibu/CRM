@@ -290,6 +290,7 @@ export type LoanExpenseType =
   | 'Affidavit'
   | 'Notary'
   | 'Official Expense'
+  | 'Treasury Challan'
   | 'Misc Exp';
 
 export interface LoanExpense {

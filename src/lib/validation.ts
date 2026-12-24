@@ -167,6 +167,7 @@ export const BLUEPRINT_LIMITS = {
       'Affidavit',
       'Notary',
       'Official Expense',
+      'Treasury Challan',
       'Misc Exp',
     ] as const,
     paymentModes: ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'] as const,

@@ -109,6 +109,7 @@ function mapLoanExpenseTypeToProjectCategory(type: LoanExpenseType): string {
     case 'Affidavit':
     case 'Notary':
     case 'Official Expense':
+    case 'Treasury Challan':
       return 'Office & Admin';
     default:
       return 'Miscellaneous';
