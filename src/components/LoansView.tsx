@@ -963,6 +963,7 @@ export function LoansView({
   };
 
   const NO_CLIENT_VALUE = '__NONE__';
+  const PERSONAL_CLIENT_VALUE = '__PERSONAL__';
 
   const openCreateExpenseModal = (presetLoanId?: string) => {
     setEditingExpense(null);
@@ -985,12 +986,15 @@ export function LoansView({
 
   const openEditExpenseModal = (exp: LoanExpense) => {
     setEditingExpense(exp);
+    const normalizedClientName = exp.clientName.trim().toLowerCase();
+    const isPersonalClient = !exp.workOrderId && normalizedClientName === 'personal';
     const isNoClient =
       !exp.workOrderId &&
-      (exp.clientName.trim().toLowerCase() === 'none' ||
-        exp.clientName.trim().toLowerCase() === 'petty cash' ||
-        exp.clientName.trim().toLowerCase() === 'daily expenses');
-    const matchedWo = isNoClient
+      (normalizedClientName === 'none' ||
+        normalizedClientName === 'petty cash' ||
+        normalizedClientName === 'daily expenses');
+    const skipProjectExpense = isNoClient || isPersonalClient;
+    const matchedWo = skipProjectExpense
       ? undefined
       : workOrders.find((w) => w.id === exp.workOrderId) ||
         workOrders.find((w) => (w.clientName || w.title) === exp.clientName);
@@ -1008,7 +1012,11 @@ export function LoansView({
       '';
     setExpenseForm({
       loanId: exp.loanId,
-      workOrderId: isNoClient ? NO_CLIENT_VALUE : (matchedWo?.id ?? exp.workOrderId),
+      workOrderId: isPersonalClient
+        ? PERSONAL_CLIENT_VALUE
+        : isNoClient
+          ? NO_CLIENT_VALUE
+          : (matchedWo?.id ?? exp.workOrderId),
       expenseDate: exp.expenseDate,
       expenseType: exp.expenseType,
       title: exp.title || exp.expenseType,
@@ -1033,10 +1041,12 @@ export function LoansView({
       return;
     }
     const isNoClient = expenseForm.workOrderId === NO_CLIENT_VALUE;
-    const wo = isNoClient
+    const isPersonalClient = expenseForm.workOrderId === PERSONAL_CLIENT_VALUE;
+    const skipProjectExpense = isNoClient || isPersonalClient;
+    const wo = skipProjectExpense
       ? undefined
       : workOrders.find((w) => w.id === expenseForm.workOrderId);
-    if (!isNoClient && !wo) {
+    if (!skipProjectExpense && !wo) {
       setExpenseError('Client Name is required.');
       return;
     }
@@ -1125,10 +1135,10 @@ export function LoansView({
     setSaving(true);
     let createdProjIdForRollback: string | null = null;
     try {
-      // Sync to Project Expenses only when a real Client Name is selected (never for None).
+      // Sync to Project Expenses only when a real Client Name is selected (never for None or Personal).
       let nextProjectExpenseId = '';
       let linkedVoucherNo = '';
-      if (!isNoClient && wo) {
+      if (!skipProjectExpense && wo) {
         const projStatus: ProjectExpenseStatus = bankAccountId ? 'Paid' : 'Unpaid';
         const existingVoucher = (existingLinkedProj?.voucherNo ?? '').trim();
         const isLegacyVoucher = /^LE-\d+$/i.test(existingVoucher) || /^LE-lnx_/i.test(existingVoucher);
@@ -1167,9 +1177,9 @@ export function LoansView({
       const payload = {
         loanId: loan.id,
         borrowerName: loan.borrowerName,
-        workOrderId: isNoClient ? '' : wo!.id,
-        workOrderNo: isNoClient ? '' : wo!.workOrderNo,
-        clientName: isNoClient ? 'None' : (wo!.clientName || wo!.title),
+        workOrderId: skipProjectExpense ? '' : wo!.id,
+        workOrderNo: skipProjectExpense ? '' : wo!.workOrderNo,
+        clientName: isPersonalClient ? 'Personal' : isNoClient ? 'None' : (wo!.clientName || wo!.title),
         expenseDate: expenseForm.expenseDate,
         expenseType: expenseForm.expenseType,
         title,
@@ -1231,7 +1241,7 @@ export function LoansView({
           `Paid via Loan Expense (${loan.borrowerName}): ${title}${bankAccountName ? ` (${bankAccountName})` : ''}`,
           BLUEPRINT_LIMITS.VendorTransaction.description.maxLength,
         );
-        const woNo = isNoClient ? '' : wo!.workOrderNo;
+        const woNo = skipProjectExpense ? '' : wo!.workOrderNo;
 
         const matchedPurchase = existingLinkedVendorTxs.find(
           (t) =>
@@ -1322,7 +1332,7 @@ export function LoansView({
         }
       }
 
-      if (isNoClient && existingLinkedProj) {
+      if (skipProjectExpense && existingLinkedProj) {
         await deleteProjectExpense(existingLinkedProj.id);
       }
 
@@ -2866,6 +2876,7 @@ export function LoansView({
               >
                 <option value="">Select Client Name</option>
                 <option value={NO_CLIENT_VALUE}>None</option>
+                <option value={PERSONAL_CLIENT_VALUE}>Personal</option>
                 {workOrders.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.clientName || w.title}
@@ -3048,11 +3059,17 @@ export function LoansView({
                   </option>
                 ))}
               </select>
-              {expenseForm.workOrderId && expenseForm.workOrderId !== NO_CLIENT_VALUE ? (
+              {expenseForm.workOrderId &&
+              expenseForm.workOrderId !== NO_CLIENT_VALUE &&
+              expenseForm.workOrderId !== PERSONAL_CLIENT_VALUE ? (
                 <p className="mt-1 text-[11px] text-emerald-700">
                   {expenseForm.bankAccountId
                     ? 'Will also reflect in Project Expenses as Paid.'
                     : 'Will also reflect in Project Expenses as Unpaid.'}
+                </p>
+              ) : expenseForm.workOrderId === PERSONAL_CLIENT_VALUE ? (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Not added to Project Expenses when Client Name is Personal.
                 </p>
               ) : expenseForm.workOrderId === NO_CLIENT_VALUE ? (
                 <p className="mt-1 text-[11px] text-slate-500">
