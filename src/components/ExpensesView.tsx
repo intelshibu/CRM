@@ -51,6 +51,7 @@ const DAILY_EXPENSE_CATEGORIES = [
   'Repairs & Maintenance',
   'Postage & Courier',
   'Utilities & Bills',
+  'Official Expense',
   'Other',
 ] as const;
 
@@ -369,7 +370,10 @@ export function ExpensesView({
           workOrderNo: '',
           clientName: 'Daily Expenses',
           expenseDate: form.entryDate,
-          expenseType: 'Misc Exp' as const,
+          expenseType:
+            form.category === 'Official Expense'
+              ? ('Official Expense' as const)
+              : ('Misc Exp' as const),
           title: payload.title,
           paidTo: payload.partyName,
           projectExpenseId: savedExpenseId,

@@ -126,6 +126,7 @@ export const BLUEPRINT_LIMITS = {
       'Repairs & Maintenance',
       'Postage & Courier',
       'Advance / Imprest',
+      'Official Expense',
       'Other',
     ] as const,
     title: { minLength: 1, maxLength: 160 },
