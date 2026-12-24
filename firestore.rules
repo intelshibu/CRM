@@ -224,7 +224,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'workOrderId', 'workOrderNo', 'instrumentNo', 'depositedAmount',
           'interestRate', 'depositDate', 'withdrawnAmount', 'withdrawalDate', 'status',
-          'remarks', 'createdAt', 'updatedAt'
+          'remarks', 'fileName', 'fileType', 'fileSize', 'hasCloudFile', 'chunkCount',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -238,7 +239,12 @@ service cloud.firestore {
         && data.withdrawnAmount <= data.depositedAmount
         && isValidOptionalDateString(data.withdrawalDate)
         && data.status in ['Held', 'Partially Withdrawn', 'Withdrawn', 'Forfeited']
-        && data.remarks is string && data.remarks.size() <= 300;
+        && data.remarks is string && data.remarks.size() <= 300
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 200))
+        && (!('fileType' in data) || (data.fileType is string && data.fileType.size() <= 100))
+        && (!('fileSize' in data) || isNonNegNumber(data.fileSize))
+        && (!('hasCloudFile' in data) || data.hasCloudFile is bool)
+        && (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 60));
     }
 
     function isValidInventoryItem(data) {
@@ -795,6 +801,16 @@ service cloud.firestore {
         && canWriteWorkspace(get(/databases/$(database)/documents/firmDocuments/$(docId)).data.ownerId);
     }
 
+    function canReadEarnestMoney(emdId) {
+      return exists(/databases/$(database)/documents/earnestMoney/$(emdId))
+        && canReadWorkspace(get(/databases/$(database)/documents/earnestMoney/$(emdId)).data.ownerId);
+    }
+
+    function ownsEarnestMoney(emdId) {
+      return exists(/databases/$(database)/documents/earnestMoney/$(emdId))
+        && canWriteWorkspace(get(/databases/$(database)/documents/earnestMoney/$(emdId)).data.ownerId);
+    }
+
     function ownsLoan(loanId) {
       return exists(/databases/$(database)/documents/loans/$(loanId))
         && canWriteWorkspace(get(/databases/$(database)/documents/loans/$(loanId)).data.ownerId);
@@ -927,16 +943,50 @@ service cloud.firestore {
         && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
       allow update: if isVerifiedUser() && isValidId(emdId)
         && canWriteWorkspace(existing().ownerId)
-        && !(existing().status in ['Withdrawn', 'Forfeited'])
         && isValidEarnestMoney(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().workOrderId == existing().workOrderId
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly(['withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['instrumentNo', 'depositedAmount', 'interestRate', 'depositDate', 'withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['hasCloudFile', 'chunkCount', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['fileName', 'fileType', 'fileSize', 'hasCloudFile', 'chunkCount', 'updatedAt'])
+          || (
+            !(existing().status in ['Withdrawn', 'Forfeited'])
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['instrumentNo', 'depositedAmount', 'interestRate', 'depositDate', 'withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'fileName', 'fileType', 'fileSize', 'hasCloudFile', 'chunkCount', 'updatedAt'])
+            )
+          )
         );
       allow delete: if isVerifiedUser() && isValidId(emdId) && canWriteWorkspace(existing().ownerId);
+
+      match /fileChunks/{chunkId} {
+        allow get: if isValidId(emdId) && isValidId(chunkId)
+          && canReadWorkspace(existing().ownerId)
+          && canReadEarnestMoney(emdId);
+        allow list: if isSignedIn()
+          && canReadWorkspace(resource.data.ownerId)
+          && canReadEarnestMoney(emdId);
+        allow create: if isVerifiedUser() && isValidId(emdId) && isValidId(chunkId)
+          && isValidFirmDocumentChunk(incoming())
+          && incoming().docId == emdId
+          && isValidCreateTimestamps(incoming())
+          && ownsEarnestMoney(emdId);
+        allow update: if isVerifiedUser() && isValidId(emdId) && isValidId(chunkId)
+          && canWriteWorkspace(existing().ownerId)
+          && ownsEarnestMoney(emdId)
+          && isValidFirmDocumentChunk(incoming())
+          && isValidUpdateTimestamps(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().docId == existing().docId
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'chunkIndex', 'data', 'updatedAt'
+          ]);
+        allow delete: if isValidId(emdId) && isValidId(chunkId)
+          && isVerifiedUser()
+          && canWriteWorkspace(existing().ownerId)
+          && ownsEarnestMoney(emdId);
+      }
     }
 
     match /inventoryItems/{itemId} {

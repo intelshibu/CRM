@@ -79,6 +79,11 @@ export interface EarnestMoney {
   withdrawalDate: string;
   status: EarnestMoneyStatus;
   remarks: string;
+  fileName?: string;
+  fileType?: string;
+  fileSize?: number;
+  hasCloudFile?: boolean;
+  chunkCount?: number;
 }
 
 export interface SecurityDeposit {

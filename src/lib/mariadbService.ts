@@ -298,13 +298,52 @@ export async function deletePurchaseOrderMaria(id: string): Promise<void> {
 
 export async function createEarnestMoneyMaria(
   input: Omit<EarnestMoney, 'id' | 'ownerId'>,
+  file?: File | null,
 ): Promise<string> {
   const res = await apiRequest<{ id: string }>('/api/earnest-money', {
     method: 'POST',
-    body: JSON.stringify(input),
+    body: JSON.stringify({
+      ...input,
+      fileName: file ? file.name : input.fileName ?? '',
+      fileType: file ? file.type || 'application/pdf' : input.fileType ?? '',
+      fileSize: file ? file.size : input.fileSize ?? 0,
+    }),
+  });
+  if (file) {
+    await saveDocumentFile(res.id, file);
+    await attachEarnestMoneyFileMaria(res.id, file);
+  } else {
+    notifyOperationsRefresh();
+  }
+  return res.id;
+}
+
+export async function attachEarnestMoneyFileMaria(
+  id: string,
+  file: File,
+): Promise<void> {
+  const dataBase64 = arrayBufferToBase64(await file.arrayBuffer());
+  await saveDocumentFile(id, file);
+  await apiRequest<{ ok: boolean }>(`/api/earnest-money/${encodeURIComponent(id)}/file`, {
+    method: 'POST',
+    body: JSON.stringify({
+      fileName: file.name,
+      fileType: file.type || 'application/pdf',
+      dataBase64,
+    }),
   });
   notifyOperationsRefresh();
-  return res.id;
+}
+
+export async function downloadEarnestMoneyFileFromMaria(
+  entry: Pick<EarnestMoney, 'id' | 'fileName' | 'fileType'>,
+): Promise<{ fileName: string; fileType: string; blob: Blob } | null> {
+  const blob = await apiFetchBlob(`/api/earnest-money/${encodeURIComponent(entry.id)}/file`);
+  if (!blob) return null;
+  const fileName = entry.fileName || 'emd-copy.pdf';
+  const fileType = entry.fileType || blob.type || 'application/pdf';
+  await saveDocumentBlob(entry.id, blob, fileName, fileType);
+  return { fileName, fileType, blob };
 }
 
 export async function recordEarnestWithdrawalMaria(
@@ -325,6 +364,7 @@ export async function recordEarnestWithdrawalMaria(
 
 export async function deleteEarnestMoneyMaria(id: string): Promise<void> {
   await apiRequest(`/api/earnest-money/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  await deleteDocumentFile(id);
   notifyOperationsRefresh();
 }
 

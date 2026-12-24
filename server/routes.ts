@@ -988,6 +988,31 @@ export function createApiRouter(): Router {
           'ALTER TABLE earnest_money ADD COLUMN interest_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00 AFTER deposited_amount',
         ],
         [
+          'earnest_money',
+          'file_name',
+          "ALTER TABLE earnest_money ADD COLUMN file_name VARCHAR(200) NOT NULL DEFAULT '' AFTER remarks",
+        ],
+        [
+          'earnest_money',
+          'file_type',
+          "ALTER TABLE earnest_money ADD COLUMN file_type VARCHAR(100) NOT NULL DEFAULT '' AFTER file_name",
+        ],
+        [
+          'earnest_money',
+          'file_size',
+          'ALTER TABLE earnest_money ADD COLUMN file_size BIGINT NOT NULL DEFAULT 0 AFTER file_type',
+        ],
+        [
+          'earnest_money',
+          'has_cloud_file',
+          'ALTER TABLE earnest_money ADD COLUMN has_cloud_file TINYINT(1) NOT NULL DEFAULT 0 AFTER file_size',
+        ],
+        [
+          'earnest_money',
+          'chunk_count',
+          'ALTER TABLE earnest_money ADD COLUMN chunk_count INT NOT NULL DEFAULT 0 AFTER has_cloud_file',
+        ],
+        [
           'loans',
           'bank_account_id',
           "ALTER TABLE loans ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode",
@@ -2155,6 +2180,11 @@ export function createApiRouter(): Router {
         withdrawalDate: String(d.withdrawal_date ?? ''),
         status: (d.status as EarnestMoneyStatus) ?? 'Held',
         remarks: String(d.remarks ?? ''),
+        fileName: String(d.file_name ?? ''),
+        fileType: String(d.file_type ?? ''),
+        fileSize: Number(d.file_size ?? 0),
+        hasCloudFile: Boolean(d.has_cloud_file),
+        chunkCount: Number(d.chunk_count ?? 0),
       }));
 
       const securityDeposits: SecurityDeposit[] = sdRows.map((d) => ({
@@ -2812,8 +2842,8 @@ export function createApiRouter(): Router {
       const id = makeId('emd');
       await pool.query(
         `INSERT INTO earnest_money
-         (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, interest_rate, deposit_date, withdrawn_amount, withdrawal_date, status, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, interest_rate, deposit_date, withdrawn_amount, withdrawal_date, status, remarks, file_name, file_type, file_size, has_cloud_file, chunk_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -2827,9 +2857,85 @@ export function createApiRouter(): Router {
           String(b.withdrawalDate ?? ''),
           String(b.status ?? 'Held'),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.EarnestMoney.remarks.maxLength),
+          clampString(String(b.fileName ?? ''), BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength),
+          clampString(String(b.fileType ?? ''), BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength),
+          toNonNegNumber(b.fileSize ?? 0),
+          0,
+          0,
         ],
       );
       res.status(201).json({ id });
+    }),
+  );
+
+  router.post(
+    '/earnest-money/:id/file',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.workspaceOwnerId;
+      const emdId = String(req.params.id);
+      const dataBase64 = String(req.body?.dataBase64 ?? '');
+      if (!dataBase64) {
+        res.status(400).json({ error: 'Missing file payload.' });
+        return;
+      }
+      const buffer = Buffer.from(dataBase64, 'base64');
+      if (buffer.length === 0) {
+        res.status(400).json({ error: 'Uploaded PDF file is empty.' });
+        return;
+      }
+      if (buffer.length > BLUEPRINT_LIMITS.FirmDocument.maxFileBytes) {
+        res.status(400).json({ error: 'EMD Copy PDF must be 25 MB or less.' });
+        return;
+      }
+
+      const [ownerRows] = await pool.query<RowDataPacket[]>(
+        'SELECT id FROM earnest_money WHERE id = ? AND owner_id = ? LIMIT 1',
+        [emdId, uid],
+      );
+      if (!ownerRows[0]) {
+        res.status(404).json({ error: 'Earnest money record not found.' });
+        return;
+      }
+
+      const fileName = clampString(String(req.body?.fileName ?? 'emd-copy.pdf'), 200);
+      const fileType = clampString(String(req.body?.fileType ?? 'application/pdf'), 100);
+
+      await pool.query(
+        `INSERT INTO firm_document_files (doc_id, owner_id, file_name, file_type, file_size, file_data)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           file_name = VALUES(file_name),
+           file_type = VALUES(file_type),
+           file_size = VALUES(file_size),
+           file_data = VALUES(file_data)`,
+        [emdId, uid, fileName, fileType, buffer.length, buffer],
+      );
+      await pool.query(
+        'UPDATE earnest_money SET file_name = ?, file_type = ?, file_size = ?, has_cloud_file = 1, chunk_count = 1 WHERE id = ? AND owner_id = ?',
+        [fileName, fileType, buffer.length, emdId, uid],
+      );
+      res.json({ ok: true, chunkCount: 1, fileSize: buffer.length });
+    }),
+  );
+
+  router.get(
+    '/earnest-money/:id/file',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.workspaceOwnerId;
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT file_name, file_type, file_data FROM firm_document_files WHERE doc_id = ? AND owner_id = ? LIMIT 1',
+        [req.params.id, uid],
+      );
+      const row = rows[0];
+      if (!row || !row.file_data) {
+        res.status(404).json({ error: 'EMD PDF copy not found.' });
+        return;
+      }
+      const fileType = String(row.file_type || 'application/pdf');
+      const fileName = String(row.file_name || 'emd-copy.pdf').replace(/["\r\n]/g, '');
+      res.setHeader('Content-Type', fileType);
+      res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+      res.send(row.file_data);
     }),
   );
 
@@ -2856,9 +2962,14 @@ export function createApiRouter(): Router {
   router.delete(
     '/earnest-money/:id',
     asyncHandler(async (req, res) => {
+      const uid = req.authUser!.workspaceOwnerId;
+      await pool.query('DELETE FROM firm_document_files WHERE doc_id = ? AND owner_id = ?', [
+        req.params.id,
+        uid,
+      ]);
       await pool.query('DELETE FROM earnest_money WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.workspaceOwnerId,
+        uid,
       ]);
       res.json({ ok: true });
     }),

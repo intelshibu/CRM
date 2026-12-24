@@ -233,6 +233,11 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
     ['loan_expenses', 'vendor_name', "ALTER TABLE loan_expenses ADD COLUMN vendor_name VARCHAR(120) NOT NULL DEFAULT '' AFTER vendor_id"],
     ['loan_expenses', 'status', "ALTER TABLE loan_expenses ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'Paid' AFTER vendor_name"],
     ['earnest_money', 'interest_rate', 'ALTER TABLE earnest_money ADD COLUMN interest_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00 AFTER deposited_amount'],
+    ['earnest_money', 'file_name', "ALTER TABLE earnest_money ADD COLUMN file_name VARCHAR(200) NOT NULL DEFAULT '' AFTER remarks"],
+    ['earnest_money', 'file_type', "ALTER TABLE earnest_money ADD COLUMN file_type VARCHAR(100) NOT NULL DEFAULT '' AFTER file_name"],
+    ['earnest_money', 'file_size', 'ALTER TABLE earnest_money ADD COLUMN file_size BIGINT NOT NULL DEFAULT 0 AFTER file_type'],
+    ['earnest_money', 'has_cloud_file', 'ALTER TABLE earnest_money ADD COLUMN has_cloud_file TINYINT(1) NOT NULL DEFAULT 0 AFTER file_size'],
+    ['earnest_money', 'chunk_count', 'ALTER TABLE earnest_money ADD COLUMN chunk_count INT NOT NULL DEFAULT 0 AFTER has_cloud_file'],
     ['invoices', 'gst_hold_status', "ALTER TABLE invoices ADD COLUMN gst_hold_status VARCHAR(16) NOT NULL DEFAULT 'None' AFTER status"],
     ['invoices', 'gst_hold_amount', 'ALTER TABLE invoices ADD COLUMN gst_hold_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER gst_hold_status'],
     ['invoices', 'gst_released_date', "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount"],
@@ -397,6 +402,11 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         withdrawalDate: String(d.withdrawal_date ?? ''),
         status: (d.status as EarnestMoneyStatus) ?? 'Held',
         remarks: String(d.remarks ?? ''),
+        fileName: String(d.file_name ?? ''),
+        fileType: String(d.file_type ?? ''),
+        fileSize: Number(d.file_size ?? 0),
+        hasCloudFile: Boolean(d.has_cloud_file),
+        chunkCount: Number(d.chunk_count ?? 0),
       }));
 
       const securityDeposits: SecurityDeposit[] = sdRows.map((d) => ({
@@ -1051,8 +1061,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
             ? statusRaw
             : 'Held';
           await conn.query(
-            `INSERT INTO earnest_money (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, interest_rate, deposit_date, withdrawn_amount, withdrawal_date, status, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO earnest_money (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, interest_rate, deposit_date, withdrawn_amount, withdrawal_date, status, remarks, file_name, file_type, file_size, has_cloud_file, chunk_count)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                work_order_id = VALUES(work_order_id),
                work_order_no = VALUES(work_order_no),
@@ -1063,7 +1073,12 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                withdrawn_amount = VALUES(withdrawn_amount),
                withdrawal_date = VALUES(withdrawal_date),
                status = VALUES(status),
-               remarks = VALUES(remarks)`,
+               remarks = VALUES(remarks),
+               file_name = VALUES(file_name),
+               file_type = VALUES(file_type),
+               file_size = VALUES(file_size),
+               has_cloud_file = VALUES(has_cloud_file),
+               chunk_count = VALUES(chunk_count)`,
             [
               sanitizeId(d.id, 'emd', i),
               uid,
@@ -1077,6 +1092,11 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.withdrawalDate ?? ''), 10),
               status,
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.EarnestMoney.remarks.maxLength),
+              clampString(String(d.fileName ?? ''), BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength),
+              clampString(String(d.fileType ?? ''), BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength),
+              toNum(d.fileSize ?? 0),
+              d.hasCloudFile ? 1 : 0,
+              Math.max(0, Math.trunc(toNum(d.chunkCount ?? 0))),
             ],
           );
         }

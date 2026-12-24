@@ -20,6 +20,7 @@ import { IS_MARIADB_MODE } from './backendConfig';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   adjustInventoryQuantityMaria,
+  attachEarnestMoneyFileMaria,
   createBankAccountMaria,
   createBankTransactionMaria,
   createEarnestMoneyMaria,
@@ -57,6 +58,7 @@ import {
   deleteVendorTransactionMaria,
   deleteWorkOrderMaria,
   downloadDocumentFromMaria,
+  downloadEarnestMoneyFileFromMaria,
   recordEarnestWithdrawalMaria,
   recordLoanPaymentMaria,
   releaseInvoiceGstMaria,
@@ -391,6 +393,11 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       withdrawalDate: String(d.withdrawalDate ?? ''),
       status: (d.status as EarnestMoneyStatus) ?? 'Held',
       remarks: String(d.remarks ?? ''),
+      fileName: String(d.fileName ?? ''),
+      fileType: String(d.fileType ?? ''),
+      fileSize: Number(d.fileSize ?? 0),
+      hasCloudFile: Boolean(d.hasCloudFile),
+      chunkCount: Number(d.chunkCount ?? 0),
     }));
 
     subscribeList<SecurityDeposit>('securityDeposits', setSecurityDeposits, (id, d) => {
@@ -1218,10 +1225,11 @@ export async function deletePurchaseOrder(id: string): Promise<void> {
 export async function createEarnestMoney(
   uid: string,
   input: Omit<EarnestMoney, 'id' | 'ownerId'>,
+  file?: File | null,
 ): Promise<string> {
   assertAdminAccess();
   if (IS_MARIADB_MODE) {
-    return createEarnestMoneyMaria(input);
+    return createEarnestMoneyMaria(input, file);
   }
   const id = makeId('emd');
   const path = `earnestMoney/${id}`;
@@ -1231,6 +1239,13 @@ export async function createEarnestMoney(
   if (!isValidDateStr(input.depositDate) || !isValidOptionalDateStr(input.withdrawalDate)) {
     throw new Error('Invalid date format.');
   }
+  if (file) {
+    if (file.size > BLUEPRINT_LIMITS.FirmDocument.maxFileBytes) {
+      throw new Error('EMD Copy PDF must be 25 MB or less.');
+    }
+    await saveDocumentFile(id, file);
+  }
+  let createdParent = false;
   try {
     await setDoc(doc(db, 'earnestMoney', id), {
       ownerId: uid,
@@ -1244,14 +1259,112 @@ export async function createEarnestMoney(
       withdrawalDate: input.withdrawalDate,
       status: input.status,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.EarnestMoney.remarks.maxLength),
+      fileName: clampString(
+        file ? file.name : String(input.fileName ?? ''),
+        BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength,
+      ),
+      fileType: clampString(
+        file ? file.type || 'application/pdf' : String(input.fileType ?? ''),
+        BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength,
+      ),
+      fileSize: toNonNegNumber(file ? file.size : input.fileSize ?? 0),
+      hasCloudFile: false,
+      chunkCount: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    createdParent = true;
+
+    if (file) {
+      const { chunkCount } = await uploadDocumentChunks(uid, id, file, 'earnestMoney');
+      await updateDoc(doc(db, 'earnestMoney', id), {
+        hasCloudFile: true,
+        chunkCount,
+        updatedAt: serverTimestamp(),
+      });
+    }
     notifyFirebaseRefresh('earnestMoney');
     return id;
   } catch (error) {
+    if (createdParent) {
+      try {
+        await deleteDoc(doc(db, 'earnestMoney', id));
+      } catch {
+        // Ignore rollback failure
+      }
+    }
+    if (file) {
+      await deleteDocumentFile(id);
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
+}
+
+export async function attachEarnestMoneyFile(
+  uid: string,
+  id: string,
+  file: File,
+): Promise<void> {
+  assertAdminAccess();
+  if (file.size > BLUEPRINT_LIMITS.FirmDocument.maxFileBytes) {
+    throw new Error('EMD Copy PDF must be 25 MB or less.');
+  }
+  if (IS_MARIADB_MODE) {
+    return attachEarnestMoneyFileMaria(id, file);
+  }
+  const path = `earnestMoney/${id}`;
+  try {
+    await saveDocumentFile(id, file);
+    const { chunkCount, previousChunkIds } = await uploadDocumentChunks(
+      uid,
+      id,
+      file,
+      'earnestMoney',
+    );
+    await updateDoc(doc(db, 'earnestMoney', id), {
+      fileName: clampString(file.name, BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength),
+      fileType: clampString(
+        file.type || 'application/pdf',
+        BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength,
+      ),
+      fileSize: toNonNegNumber(file.size),
+      hasCloudFile: true,
+      chunkCount,
+      updatedAt: serverTimestamp(),
+    });
+    if (previousChunkIds.length > 0) {
+      await deleteChunkDocs(id, uid, previousChunkIds, 'earnestMoney');
+    }
+    notifyFirebaseRefresh('earnestMoney');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function downloadEarnestMoneyFile(
+  uid: string,
+  entry: Pick<EarnestMoney, 'id' | 'fileName' | 'fileType' | 'hasCloudFile' | 'chunkCount'>,
+): Promise<{ fileName: string; fileType: string; blob: Blob } | null> {
+  const localRec = await getDocumentFile(entry.id);
+  if (localRec) {
+    return localRec;
+  }
+  if (IS_MARIADB_MODE) {
+    return downloadEarnestMoneyFileFromMaria({
+      id: entry.id,
+      fileName: entry.fileName || 'emd-copy.pdf',
+      fileType: entry.fileType || 'application/pdf',
+    });
+  }
+  return downloadDocumentFromCloud(
+    uid,
+    {
+      id: entry.id,
+      fileName: entry.fileName || 'emd-copy.pdf',
+      fileType: entry.fileType || 'application/pdf',
+    },
+    'earnestMoney',
+  );
 }
 
 export async function recordEarnestWithdrawal(
@@ -1282,14 +1395,18 @@ export async function recordEarnestWithdrawal(
   }
 }
 
-export async function deleteEarnestMoney(id: string): Promise<void> {
+export async function deleteEarnestMoney(id: string, uid?: string): Promise<void> {
   assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteEarnestMoneyMaria(id);
   }
   const path = `earnestMoney/${id}`;
   try {
+    if (uid) {
+      await deleteChunkDocs(id, uid, undefined, 'earnestMoney');
+    }
     await deleteDoc(doc(db, 'earnestMoney', id));
+    await deleteDocumentFile(id);
     notifyFirebaseRefresh('earnestMoney');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -2837,11 +2954,16 @@ export async function deleteBankTransaction(id: string): Promise<void> {
 // -----------------------------------------------------------------------------
 // Firm Official Document Operations (with Cloud Chunk Sync + IndexedDB Cache)
 // -----------------------------------------------------------------------------
-async function deleteChunkDocs(docId: string, uid: string, chunkIds?: string[]): Promise<void> {
+async function deleteChunkDocs(
+  docId: string,
+  uid: string,
+  chunkIds?: string[],
+  parentCollection: 'firmDocuments' | 'earnestMoney' = 'firmDocuments',
+): Promise<void> {
   let idsToDelete = chunkIds;
   if (!idsToDelete) {
     const q = query(
-      collection(db, 'firmDocuments', docId, 'fileChunks'),
+      collection(db, parentCollection, docId, 'fileChunks'),
       where('ownerId', '==', uid),
       limit(BLUEPRINT_LIMITS.FirmDocument.maxChunks),
     );
@@ -2852,7 +2974,7 @@ async function deleteChunkDocs(docId: string, uid: string, chunkIds?: string[]):
   for (let i = 0; i < idsToDelete.length; i += BATCH_DELETE_LIMIT) {
     const batch = writeBatch(db);
     for (const chunkId of idsToDelete.slice(i, i + BATCH_DELETE_LIMIT)) {
-      batch.delete(doc(db, 'firmDocuments', docId, 'fileChunks', chunkId));
+      batch.delete(doc(db, parentCollection, docId, 'fileChunks', chunkId));
     }
     await batch.commit();
   }
@@ -2862,6 +2984,7 @@ async function uploadDocumentChunks(
   uid: string,
   docId: string,
   blob: Blob,
+  parentCollection: 'firmDocuments' | 'earnestMoney' = 'firmDocuments',
 ): Promise<{ chunkCount: number; newChunkIds: string[]; previousChunkIds: string[] }> {
   if (blob.size > BLUEPRINT_LIMITS.FirmDocument.maxFileBytes) {
     throw new Error('File size must be 25 MB or less.');
@@ -2874,7 +2997,7 @@ async function uploadDocumentChunks(
   // Record existing chunk IDs first so we can remove them only after new chunks succeed
   const existingSnap = await getDocs(
     query(
-      collection(db, 'firmDocuments', docId, 'fileChunks'),
+      collection(db, parentCollection, docId, 'fileChunks'),
       where('ownerId', '==', uid),
       limit(BLUEPRINT_LIMITS.FirmDocument.maxChunks),
     ),
@@ -2893,7 +3016,7 @@ async function uploadDocumentChunks(
         const chunkIndex = i + offset;
         const chunkId = `c_${uploadNonce}_${String(chunkIndex).padStart(3, '0')}`;
         newChunkIds.push(chunkId);
-        batch.set(doc(db, 'firmDocuments', docId, 'fileChunks', chunkId), {
+        batch.set(doc(db, parentCollection, docId, 'fileChunks', chunkId), {
           ownerId: uid,
           docId,
           chunkIndex,
@@ -2909,7 +3032,7 @@ async function uploadDocumentChunks(
     // Clean up partially written new chunks on failure
     if (newChunkIds.length > 0) {
       try {
-        await deleteChunkDocs(docId, uid, newChunkIds);
+        await deleteChunkDocs(docId, uid, newChunkIds, parentCollection);
       } catch {
         // Ignore cleanup failure
       }
@@ -2921,14 +3044,17 @@ async function uploadDocumentChunks(
 export async function downloadDocumentFromCloud(
   uid: string,
   docItem: Pick<FirmDocument, 'id' | 'fileName' | 'fileType'>,
+  parentCollection: 'firmDocuments' | 'earnestMoney' = 'firmDocuments',
 ): Promise<{ fileName: string; fileType: string; blob: Blob } | null> {
   if (IS_MARIADB_MODE) {
-    return downloadDocumentFromMaria(docItem);
+    return parentCollection === 'earnestMoney'
+      ? downloadEarnestMoneyFileFromMaria(docItem)
+      : downloadDocumentFromMaria(docItem);
   }
-  const path = `firmDocuments/${docItem.id}/fileChunks`;
+  const path = `${parentCollection}/${docItem.id}/fileChunks`;
   try {
     const q = query(
-      collection(db, 'firmDocuments', docItem.id, 'fileChunks'),
+      collection(db, parentCollection, docItem.id, 'fileChunks'),
       where('ownerId', '==', uid),
       limit(BLUEPRINT_LIMITS.FirmDocument.maxChunks),
     );

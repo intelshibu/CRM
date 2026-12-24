@@ -97,6 +97,33 @@ export async function exportDatabaseBackup(
       });
     }
   }
+  for (const emdItem of opsSnapshot.earnestMoney) {
+    if (!emdItem.fileName && !emdItem.hasCloudFile && !(emdItem.chunkCount && emdItem.chunkCount > 0)) {
+      continue;
+    }
+    let fileResult = await getDocumentFile(emdItem.id);
+    if (!fileResult && (emdItem.hasCloudFile || (emdItem.chunkCount && emdItem.chunkCount > 0))) {
+      fileResult = await downloadDocumentFromCloud(
+        uid,
+        {
+          id: emdItem.id,
+          fileName: emdItem.fileName || 'emd-copy.pdf',
+          fileType: emdItem.fileType || 'application/pdf',
+        },
+        'earnestMoney',
+      );
+    }
+    if (fileResult && fileResult.blob.size > 0) {
+      const base64Data = await blobToBase64(fileResult.blob);
+      firmDocumentFiles.push({
+        docId: emdItem.id,
+        fileName: fileResult.fileName || emdItem.fileName || 'emd-copy.pdf',
+        fileType: fileResult.fileType || emdItem.fileType || 'application/pdf',
+        fileSize: fileResult.blob.size,
+        base64Data,
+      });
+    }
+  }
 
   const payload: ErpBackupPayload = {
     format: 'shiv-erp-backup',

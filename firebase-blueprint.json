@@ -270,6 +270,25 @@
           "minLength": 0,
           "maxLength": 300
         },
+        "fileName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "fileType": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "fileSize": {
+          "type": "number"
+        },
+        "hasCloudFile": {
+          "type": "boolean"
+        },
+        "chunkCount": {
+          "type": "integer"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -2224,6 +2243,10 @@
     "/firmDocuments/{docId}/fileChunks/{chunkId}": {
       "schema": { "$ref": "#/entities/FirmDocumentChunk" },
       "description": "Chunked binary file data for official firm documents synced across browsers and devices."
+    },
+    "/earnestMoney/{emdId}/fileChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/FirmDocumentChunk" },
+      "description": "Chunked PDF binary file data for Earnest Money (EMD) copies synced across browsers and devices."
     },
     "/invoices/{invoiceId}": {
       "schema": { "$ref": "#/entities/Invoice" },
