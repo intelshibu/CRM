@@ -34,6 +34,7 @@ import {
 import { coerceCircleName } from '../src/lib/sdReminder.ts';
 import type {
   BalancePaymentEntry,
+  BankTxType,
   InvoiceItem,
   LoanRepaymentEntry,
   PaymentMode,
@@ -235,6 +236,7 @@ async function main() {
     loans,
     loanExpenses,
     bankAccounts,
+    bankTransactions,
     firmDocuments,
     invoices,
     projectBills,
@@ -253,6 +255,7 @@ async function main() {
     readCollection('loans'),
     readCollection('loanExpenses'),
     readCollection('bankAccounts'),
+    readCollection('bankTransactions'),
     readCollection('firmDocuments'),
     readCollection('invoices'),
     readCollection('projectBills'),
@@ -279,50 +282,59 @@ async function main() {
     }
   }
 
-  // Read binary file chunks ONLY for firmDocuments that are missing or changed in MariaDB
+  // Read binary file chunks ONLY for records missing or changed in MariaDB
   const docFiles = new Map<string, { fileName: string; fileType: string; buffer: Buffer }>();
   let skippedFileCount = 0;
-  for (const item of firmDocuments) {
-    const hasCloud = Boolean(item.data.hasCloudFile) || Number(item.data.chunkCount ?? 0) > 0;
-    if (!hasCloud || skipFiles) continue;
+  const syncFileChunksFor = async (
+    colName: 'firmDocuments' | 'earnestMoney' | 'workOrders',
+    items: { id: string; data: Record<string, unknown> }[],
+    fallbackName: string,
+  ) => {
+    for (const item of items) {
+      const hasCloud = Boolean(item.data.hasCloudFile) || Number(item.data.chunkCount ?? 0) > 0;
+      if (!hasCloud || skipFiles) continue;
 
-    const remoteFileName = String(item.data.fileName ?? 'document.bin');
-    const remoteFileSize = Number(item.data.fileSize ?? 0);
-    const localMeta = existingDocFiles.get(item.id);
-    if (
-      !forceFullFiles &&
-      localMeta &&
-      localMeta.fileSize > 0 &&
-      (remoteFileSize === 0 || localMeta.fileSize === remoteFileSize) &&
-      localMeta.fileName === remoteFileName
-    ) {
-      skippedFileCount += 1;
-      continue;
-    }
+      const remoteFileName = String(item.data.fileName ?? fallbackName);
+      const remoteFileSize = Number(item.data.fileSize ?? 0);
+      const localMeta = existingDocFiles.get(item.id);
+      if (
+        !forceFullFiles &&
+        localMeta &&
+        localMeta.fileSize > 0 &&
+        (remoteFileSize === 0 || localMeta.fileSize === remoteFileSize) &&
+        localMeta.fileName === remoteFileName
+      ) {
+        skippedFileCount += 1;
+        continue;
+      }
 
-    const chunkSnap = await getDocs(
-      query(collection(db, 'firmDocuments', item.id, 'fileChunks'), where('ownerId', '==', uid)),
-    );
-    if (chunkSnap.empty) continue;
-    const sorted = chunkSnap.docs
-      .map((c) => {
-        const cd = c.data() as Record<string, unknown>;
-        return {
-          chunkIndex: Number(cd.chunkIndex ?? 0),
-          data: String(cd.data ?? ''),
-        };
-      })
-      .filter((c) => c.data.length > 0)
-      .sort((a, b) => a.chunkIndex - b.chunkIndex);
-    if (sorted.length > 0) {
-      const buffers = sorted.map((c) => Buffer.from(c.data, 'base64'));
-      docFiles.set(item.id, {
-        fileName: remoteFileName,
-        fileType: String(item.data.fileType ?? 'application/octet-stream'),
-        buffer: Buffer.concat(buffers),
-      });
+      const chunkSnap = await getDocs(
+        query(collection(db, colName, item.id, 'fileChunks'), where('ownerId', '==', uid)),
+      );
+      if (chunkSnap.empty) continue;
+      const sorted = chunkSnap.docs
+        .map((c) => {
+          const cd = c.data() as Record<string, unknown>;
+          return {
+            chunkIndex: Number(cd.chunkIndex ?? 0),
+            data: String(cd.data ?? ''),
+          };
+        })
+        .filter((c) => c.data.length > 0)
+        .sort((a, b) => a.chunkIndex - b.chunkIndex);
+      if (sorted.length > 0) {
+        const buffers = sorted.map((c) => Buffer.from(c.data, 'base64'));
+        docFiles.set(item.id, {
+          fileName: remoteFileName,
+          fileType: String(item.data.fileType ?? 'application/pdf'),
+          buffer: Buffer.concat(buffers),
+        });
+      }
     }
-  }
+  };
+  await syncFileChunksFor('firmDocuments', firmDocuments, 'document.bin');
+  await syncFileChunksFor('earnestMoney', earnestMoney, 'emd-copy.pdf');
+  await syncFileChunksFor('workOrders', workOrders, 'work-order.pdf');
   if (skippedFileCount > 0) {
     console.log(`   Skipped ${skippedFileCount} already-synced binary file(s) to save Firestore reads.`);
   }
@@ -418,6 +430,26 @@ async function main() {
     `);
 
     await conn.query(`
+      CREATE TABLE IF NOT EXISTS bank_transactions (
+        id VARCHAR(128) NOT NULL PRIMARY KEY,
+        owner_id VARCHAR(128) NOT NULL,
+        bank_account_id VARCHAR(128) NOT NULL,
+        bank_account_name VARCHAR(160) NOT NULL,
+        tx_date VARCHAR(10) NOT NULL,
+        tx_type VARCHAR(16) NOT NULL,
+        amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+        reference_no VARCHAR(64) NOT NULL DEFAULT '',
+        description VARCHAR(300) NOT NULL DEFAULT '',
+        balance_after DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_bank_tx_owner (owner_id),
+        INDEX idx_bank_tx_account (bank_account_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await conn.query(`
       CREATE TABLE IF NOT EXISTS project_bills (
         id VARCHAR(128) NOT NULL PRIMARY KEY,
         owner_id VARCHAR(128) NOT NULL,
@@ -509,6 +541,20 @@ async function main() {
       ['loan_expenses', 'title', "ALTER TABLE loan_expenses ADD COLUMN title VARCHAR(160) NOT NULL DEFAULT '' AFTER expense_type"],
       ['loan_expenses', 'paid_to', "ALTER TABLE loan_expenses ADD COLUMN paid_to VARCHAR(120) NOT NULL DEFAULT '' AFTER title"],
       ['loan_expenses', 'project_expense_id', "ALTER TABLE loan_expenses ADD COLUMN project_expense_id VARCHAR(128) NOT NULL DEFAULT '' AFTER paid_to"],
+      ['loan_expenses', 'vendor_id', "ALTER TABLE loan_expenses ADD COLUMN vendor_id VARCHAR(128) NOT NULL DEFAULT '' AFTER project_expense_id"],
+      ['loan_expenses', 'vendor_name', "ALTER TABLE loan_expenses ADD COLUMN vendor_name VARCHAR(120) NOT NULL DEFAULT '' AFTER vendor_id"],
+      ['loan_expenses', 'status', "ALTER TABLE loan_expenses ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'Paid' AFTER vendor_name"],
+      ['earnest_money', 'interest_rate', 'ALTER TABLE earnest_money ADD COLUMN interest_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00 AFTER deposited_amount'],
+      ['earnest_money', 'file_name', "ALTER TABLE earnest_money ADD COLUMN file_name VARCHAR(200) NOT NULL DEFAULT '' AFTER remarks"],
+      ['earnest_money', 'file_type', "ALTER TABLE earnest_money ADD COLUMN file_type VARCHAR(100) NOT NULL DEFAULT '' AFTER file_name"],
+      ['earnest_money', 'file_size', 'ALTER TABLE earnest_money ADD COLUMN file_size BIGINT NOT NULL DEFAULT 0 AFTER file_type'],
+      ['earnest_money', 'has_cloud_file', 'ALTER TABLE earnest_money ADD COLUMN has_cloud_file TINYINT(1) NOT NULL DEFAULT 0 AFTER file_size'],
+      ['earnest_money', 'chunk_count', 'ALTER TABLE earnest_money ADD COLUMN chunk_count INT NOT NULL DEFAULT 0 AFTER has_cloud_file'],
+      ['work_orders', 'file_name', "ALTER TABLE work_orders ADD COLUMN file_name VARCHAR(200) NOT NULL DEFAULT '' AFTER notes"],
+      ['work_orders', 'file_type', "ALTER TABLE work_orders ADD COLUMN file_type VARCHAR(100) NOT NULL DEFAULT '' AFTER file_name"],
+      ['work_orders', 'file_size', 'ALTER TABLE work_orders ADD COLUMN file_size BIGINT NOT NULL DEFAULT 0 AFTER file_type'],
+      ['work_orders', 'has_cloud_file', 'ALTER TABLE work_orders ADD COLUMN has_cloud_file TINYINT(1) NOT NULL DEFAULT 0 AFTER file_size'],
+      ['work_orders', 'chunk_count', 'ALTER TABLE work_orders ADD COLUMN chunk_count INT NOT NULL DEFAULT 0 AFTER has_cloud_file'],
       ['invoices', 'gst_hold_status', "ALTER TABLE invoices ADD COLUMN gst_hold_status VARCHAR(16) NOT NULL DEFAULT 'None' AFTER status"],
       ['invoices', 'gst_hold_amount', 'ALTER TABLE invoices ADD COLUMN gst_hold_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER gst_hold_status'],
       ['invoices', 'gst_released_date', "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount"],
@@ -570,15 +616,21 @@ async function main() {
     }
 
     for (const { id, data: d } of workOrders) {
+      const fileEntry = docFiles.get(id);
+      const hasCloudFile = Boolean(fileEntry || d.hasCloudFile);
+      const chunkCount = fileEntry ? 1 : Number(d.chunkCount ?? 0);
       await conn.query(
-        `INSERT INTO work_orders (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO work_orders (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes, file_name, file_type, file_size, has_cloud_file, chunk_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_no = VALUES(work_order_no), work_order_date = VALUES(work_order_date),
            po_number = VALUES(po_number), po_date = VALUES(po_date), title = VALUES(title),
            client_name = VALUES(client_name), contract_value = VALUES(contract_value),
            start_date = VALUES(start_date), target_date = VALUES(target_date),
-           status = VALUES(status), notes = VALUES(notes)`,
+           status = VALUES(status), notes = VALUES(notes),
+           file_name = VALUES(file_name), file_type = VALUES(file_type),
+           file_size = VALUES(file_size), has_cloud_file = VALUES(has_cloud_file),
+           chunk_count = VALUES(chunk_count)`,
         [
           id,
           uid,
@@ -593,8 +645,23 @@ async function main() {
           String(d.targetDate ?? ''),
           String(d.status ?? 'Active'),
           String(d.notes ?? ''),
+          String(d.fileName ?? ''),
+          String(d.fileType ?? ''),
+          fileEntry ? fileEntry.buffer.length : Number(d.fileSize ?? 0),
+          hasCloudFile ? 1 : 0,
+          chunkCount,
         ],
       );
+      if (fileEntry) {
+        await conn.query(
+          `INSERT INTO firm_document_files (doc_id, owner_id, file_name, file_type, file_size, file_data)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             file_name = VALUES(file_name), file_type = VALUES(file_type),
+             file_size = VALUES(file_size), file_data = VALUES(file_data)`,
+          [id, uid, fileEntry.fileName, fileEntry.fileType, fileEntry.buffer.length, fileEntry.buffer],
+        );
+      }
     }
 
     for (const { id, data: d } of purchaseOrders) {
@@ -620,14 +687,21 @@ async function main() {
     }
 
     for (const { id, data: d } of earnestMoney) {
+      const fileEntry = docFiles.get(id);
+      const hasCloudFile = Boolean(fileEntry || d.hasCloudFile);
+      const chunkCount = fileEntry ? 1 : Number(d.chunkCount ?? 0);
       await conn.query(
-        `INSERT INTO earnest_money (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, deposit_date, withdrawn_amount, withdrawal_date, status, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO earnest_money (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, interest_rate, deposit_date, withdrawn_amount, withdrawal_date, status, remarks, file_name, file_type, file_size, has_cloud_file, chunk_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            instrument_no = VALUES(instrument_no), deposited_amount = VALUES(deposited_amount),
+           interest_rate = VALUES(interest_rate),
            deposit_date = VALUES(deposit_date), withdrawn_amount = VALUES(withdrawn_amount),
-           withdrawal_date = VALUES(withdrawal_date), status = VALUES(status), remarks = VALUES(remarks)`,
+           withdrawal_date = VALUES(withdrawal_date), status = VALUES(status), remarks = VALUES(remarks),
+           file_name = VALUES(file_name), file_type = VALUES(file_type),
+           file_size = VALUES(file_size), has_cloud_file = VALUES(has_cloud_file),
+           chunk_count = VALUES(chunk_count)`,
         [
           id,
           uid,
@@ -635,13 +709,29 @@ async function main() {
           String(d.workOrderNo ?? ''),
           String(d.instrumentNo ?? ''),
           Number(d.depositedAmount ?? 0),
+          Number(d.interestRate ?? 0),
           String(d.depositDate ?? ''),
           Number(d.withdrawnAmount ?? 0),
           String(d.withdrawalDate ?? ''),
           String(d.status ?? 'Held'),
           String(d.remarks ?? ''),
+          String(d.fileName ?? ''),
+          String(d.fileType ?? ''),
+          fileEntry ? fileEntry.buffer.length : Number(d.fileSize ?? 0),
+          hasCloudFile ? 1 : 0,
+          chunkCount,
         ],
       );
+      if (fileEntry) {
+        await conn.query(
+          `INSERT INTO firm_document_files (doc_id, owner_id, file_name, file_type, file_size, file_data)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             file_name = VALUES(file_name), file_type = VALUES(file_type),
+             file_size = VALUES(file_size), file_data = VALUES(file_data)`,
+          [id, uid, fileEntry.fileName, fileEntry.fileType, fileEntry.buffer.length, fileEntry.buffer],
+        );
+      }
     }
 
     for (const { id, data: d } of securityDeposits) {
@@ -1014,18 +1104,22 @@ async function main() {
     }
 
     for (const { id, data: d } of loanExpenses) {
+      const vendorId = String(d.vendorId ?? '');
+      const vendorName = String(d.vendorName ?? '');
+      const status = d.status === 'Unpaid' ? 'Unpaid' : 'Paid';
       await conn.query(
-        `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, title, paid_to, project_expense_id, amount, payment_mode, bank_account_id, bank_account_name, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, title, paid_to, project_expense_id, vendor_id, vendor_name, status, amount, payment_mode, bank_account_id, bank_account_name, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            loan_id = VALUES(loan_id), borrower_name = VALUES(borrower_name),
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            client_name = VALUES(client_name), expense_date = VALUES(expense_date),
            expense_type = VALUES(expense_type), title = VALUES(title),
            paid_to = VALUES(paid_to), project_expense_id = VALUES(project_expense_id),
-           amount = VALUES(amount), payment_mode = VALUES(payment_mode),
-           bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
-           remarks = VALUES(remarks)`,
+           vendor_id = VALUES(vendor_id), vendor_name = VALUES(vendor_name),
+           status = VALUES(status), amount = VALUES(amount),
+           payment_mode = VALUES(payment_mode), bank_account_id = VALUES(bank_account_id),
+           bank_account_name = VALUES(bank_account_name), remarks = VALUES(remarks)`,
         [
           id,
           uid,
@@ -1039,6 +1133,9 @@ async function main() {
           String(d.title ?? ''),
           String(d.paidTo ?? ''),
           String(d.projectExpenseId ?? ''),
+          vendorId,
+          vendorName,
+          status,
           Number(d.amount ?? 0),
           String(d.paymentMode ?? 'Bank Transfer'),
           String(d.bankAccountId ?? ''),
@@ -1071,6 +1168,37 @@ async function main() {
           String(d.upiId ?? ''),
           String(d.status ?? 'Active'),
           String(d.remarks ?? ''),
+        ],
+      );
+    }
+
+    for (const { id, data: d } of bankTransactions) {
+      const txType: BankTxType = d.txType === 'Debit' ? 'Debit' : 'Credit';
+      await conn.query(
+        `INSERT INTO bank_transactions (id, owner_id, bank_account_id, bank_account_name, tx_date, tx_type, amount, payment_mode, reference_no, description, balance_after)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           bank_account_id = VALUES(bank_account_id),
+           bank_account_name = VALUES(bank_account_name),
+           tx_date = VALUES(tx_date),
+           tx_type = VALUES(tx_type),
+           amount = VALUES(amount),
+           payment_mode = VALUES(payment_mode),
+           reference_no = VALUES(reference_no),
+           description = VALUES(description),
+           balance_after = VALUES(balance_after)`,
+        [
+          id,
+          uid,
+          String(d.bankAccountId ?? ''),
+          String(d.bankAccountName ?? 'Bank Account'),
+          String(d.txDate ?? ''),
+          txType,
+          Math.max(0.01, Number(d.amount ?? 0)),
+          coerceMode(d.paymentMode),
+          String(d.referenceNo ?? ''),
+          String(d.description ?? ''),
+          Math.max(0, Number(d.balanceAfter ?? 0)),
         ],
       );
     }
@@ -1292,13 +1420,14 @@ async function main() {
       totalPruned += await pruneStaleRows(conn, 'loans', 'id', uid, loans.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'loan_expenses', 'id', uid, loanExpenses.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'bank_accounts', 'id', uid, bankAccounts.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'bank_transactions', 'id', uid, bankTransactions.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'firm_documents', 'id', uid, firmDocuments.map((r) => r.id));
       totalPruned += await pruneStaleRows(
         conn,
         'firm_document_files',
         'doc_id',
         uid,
-        firmDocuments.map((r) => r.id),
+        [...firmDocuments, ...earnestMoney, ...workOrders].map((r) => r.id),
       );
       totalPruned += await pruneStaleRows(conn, 'invoices', 'id', uid, invoices.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'project_bills', 'id', uid, projectBills.map((r) => r.id));
@@ -1323,6 +1452,7 @@ async function main() {
     console.log(`  - Loans             : ${loans.length}`);
     console.log(`  - Loan Expenses     : ${loanExpenses.length}`);
     console.log(`  - Bank Accounts     : ${bankAccounts.length}`);
+    console.log(`  - Bank Tx / Credits : ${bankTransactions.length}`);
     console.log(
       `  - Firm Documents    : ${firmDocuments.length} (${docFiles.size} downloaded, ${skippedFileCount} skipped/unchanged)`,
     );
