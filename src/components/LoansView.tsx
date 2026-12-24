@@ -774,6 +774,14 @@ export function LoansView({
         ? [{ bankAccountId: loanBankAccountId, delta: loanAmount }]
         : [];
 
+    const expensesToClearBank =
+      editingLoan && !loanBankAccountId
+        ? loanExpenses.filter((exp) => exp.loanId === editingLoan.id && Boolean(exp.bankAccountId))
+        : [];
+    const clearedExpenseRefundDeltas: BankBalanceDelta[] = expensesToClearBank
+      .filter((exp) => exp.amount > 0 && !exp.projectExpenseId?.startsWith('ptc_'))
+      .map((exp) => ({ bankAccountId: exp.bankAccountId!, delta: exp.amount }));
+
     const oldDeltas = editingLoan ? collectRepaymentBankDeltas(editingLoan.repayments, 1) : [];
     const newDeltas = collectRepaymentBankDeltas(parsedRepayments, -1);
     const allBankDeltas = [
@@ -781,6 +789,7 @@ export function LoansView({
       ...newLoanReceiptDelta,
       ...oldDeltas,
       ...newDeltas,
+      ...clearedExpenseRefundDeltas,
     ];
     const hasLoanReceiptDebit = oldLoanReceiptDelta.length > 0;
 
@@ -791,6 +800,48 @@ export function LoansView({
         await updateLoan(editingLoan.id, payload);
       } else {
         await createLoan(uid, payload);
+      }
+      for (const exp of expensesToClearBank) {
+        await updateLoanExpense(exp.id, {
+          loanId: exp.loanId,
+          borrowerName: form.borrowerName,
+          workOrderId: exp.workOrderId,
+          workOrderNo: exp.workOrderNo,
+          clientName: exp.clientName,
+          expenseDate: exp.expenseDate,
+          expenseType: exp.expenseType,
+          title: exp.title ?? exp.expenseType,
+          paidTo: exp.paidTo ?? '',
+          projectExpenseId: exp.projectExpenseId ?? '',
+          vendorId: exp.vendorId ?? '',
+          vendorName: exp.vendorName ?? '',
+          amount: exp.amount,
+          paymentMode: exp.paymentMode,
+          bankAccountId: '',
+          bankAccountName: '',
+          remarks: exp.remarks,
+        });
+        const linkedProj = findLinkedProjectExpense(exp, projectExpenses);
+        if (linkedProj && linkedProj.bankAccountId) {
+          await updateProjectExpense(linkedProj.id, {
+            workOrderId: linkedProj.workOrderId,
+            workOrderNo: linkedProj.workOrderNo,
+            expenseDate: linkedProj.expenseDate,
+            category: linkedProj.category,
+            title: linkedProj.title,
+            paidTo: linkedProj.paidTo,
+            amount: linkedProj.amount,
+            paymentMode: linkedProj.paymentMode,
+            bankAccountId: '',
+            bankAccountName: '',
+            loanId: linkedProj.loanId ?? exp.loanId,
+            borrowerName: form.borrowerName,
+            vendorAllocations: linkedProj.vendorAllocations ?? [],
+            status: 'Unpaid',
+            voucherNo: linkedProj.voucherNo,
+            remarks: linkedProj.remarks,
+          });
+        }
       }
       if (allBankDeltas.length > 0) {
         await applyBankBalanceAdjustments(
@@ -2410,12 +2461,36 @@ export function LoansView({
                 const prevBankId = editingLoan?.bankAccountId || '';
                 const prevAmt = editingLoan?.loanAmount || 0;
                 const nextBankId = form.bankAccountId || '';
+                const linkedBankExpCount =
+                  editingLoan && !nextBankId
+                    ? loanExpenses.filter(
+                        (exp) => exp.loanId === editingLoan.id && Boolean(exp.bankAccountId),
+                      ).length
+                    : 0;
                 if (prevBankId && !nextBankId && prevAmt > 0) {
                   const prevBank = bankAccounts.find((b) => b.id === prevBankId);
                   return (
+                    <div className="mt-1 space-y-0.5 text-[11px] text-amber-700">
+                      <p>
+                        Saving will debit {formatCurrency(prevAmt, currency)} from{' '}
+                        {prevBank ? buildBankAccountLabel(prevBank) : 'the previously linked bank'}.
+                      </p>
+                      {linkedBankExpCount > 0 && (
+                        <p>
+                          Will also set {linkedBankExpCount} linked loan{' '}
+                          {linkedBankExpCount === 1 ? 'expense' : 'expenses'} Bank Account to None
+                          and refund the bank deduction.
+                        </p>
+                      )}
+                    </div>
+                  );
+                }
+                if (!prevBankId && !nextBankId && linkedBankExpCount > 0) {
+                  return (
                     <p className="mt-1 text-[11px] text-amber-700">
-                      Saving will debit {formatCurrency(prevAmt, currency)} from{' '}
-                      {prevBank ? buildBankAccountLabel(prevBank) : 'the previously linked bank'}.
+                      Saving will set {linkedBankExpCount} linked loan{' '}
+                      {linkedBankExpCount === 1 ? 'expense' : 'expenses'} Bank Account to None and
+                      refund the bank deduction.
                     </p>
                   );
                 }
