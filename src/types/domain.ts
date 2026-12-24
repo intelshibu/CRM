@@ -285,6 +285,7 @@ export type LoanExpenseType =
   | 'Fuel'
   | 'Food'
   | 'Personal Expenses'
+  | 'EMI'
   | 'Misc Exp';
 
 export interface LoanExpense {

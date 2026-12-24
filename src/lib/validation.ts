@@ -162,6 +162,7 @@ export const BLUEPRINT_LIMITS = {
       'Fuel',
       'Food',
       'Personal Expenses',
+      'EMI',
       'Misc Exp',
     ] as const,
     paymentModes: ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'] as const,
