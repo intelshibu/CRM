@@ -605,6 +605,7 @@ function DashboardShell() {
               pettyCashEntries={ops.pettyCashEntries}
               loans={ops.loans}
               loanExpenses={ops.loanExpenses}
+              isOperator={!isAdmin}
               readOnly={!isAdmin}
             />
           )}

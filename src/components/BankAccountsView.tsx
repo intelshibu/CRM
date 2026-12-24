@@ -22,6 +22,7 @@ import {
   updateBankAccount,
 } from '../lib/firestoreService';
 import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
+import { computeOperatorScopedBankSummary } from '../lib/clientAccess';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { BLUEPRINT_LIMITS, round2 } from '../lib/validation';
 import type {
@@ -56,6 +57,7 @@ interface BankAccountsViewProps {
   pettyCashEntries?: PettyCashEntry[];
   loans?: Loan[];
   loanExpenses?: LoanExpense[];
+  isOperator?: boolean;
   readOnly?: boolean;
 }
 
@@ -113,6 +115,7 @@ export function BankAccountsView({
   pettyCashEntries = [],
   loans = [],
   loanExpenses = [],
+  isOperator = false,
   readOnly = false,
 }: BankAccountsViewProps) {
   const currency = workspace?.currencyCode ?? 'INR';
@@ -194,6 +197,33 @@ export function BankAccountsView({
       });
   }, [bankAccounts, search, statusFilter, typeFilter]);
 
+  const operatorScoped = useMemo(
+    () =>
+      computeOperatorScopedBankSummary({
+        bankAccounts,
+        loans,
+        loanExpenses,
+        projectExpenses,
+        labourPayments,
+        vendorTransactions,
+        gstPayments,
+        pettyCashEntries,
+      }),
+    [
+      bankAccounts,
+      loans,
+      loanExpenses,
+      projectExpenses,
+      labourPayments,
+      vendorTransactions,
+      gstPayments,
+      pettyCashEntries,
+    ],
+  );
+
+  const getDisplayBalance = (acc: BankAccount) =>
+    isOperator ? (operatorScoped.balanceByBankId.get(acc.id) ?? 0) : Number(acc.openingBalance || 0);
+
   const summary = useMemo(() => {
     let activeCount = 0;
     let inactiveCount = 0;
@@ -201,7 +231,9 @@ export function BankAccountsView({
     for (const acc of bankAccounts) {
       if (acc.status === 'Active') {
         activeCount += 1;
-        activeBalance += Number(acc.openingBalance || 0);
+        activeBalance += isOperator
+          ? (operatorScoped.balanceByBankId.get(acc.id) ?? 0)
+          : Number(acc.openingBalance || 0);
       } else {
         inactiveCount += 1;
       }
@@ -212,56 +244,80 @@ export function BankAccountsView({
       inactiveCount,
       activeBalance: Math.round(activeBalance * 100) / 100,
     };
-  }, [bankAccounts]);
+  }, [bankAccounts, isOperator, operatorScoped]);
 
   // Combined bank statement built from manual Credit/Debit entries + linked ERP entries
   const statementRows = useMemo<StatementRow[]>(() => {
     const rows: StatementRow[] = [];
     const resolveName = (id: string, fallback?: string) =>
       bankNameById.get(id) || (fallback || '').trim() || 'Bank Account';
+    const loanExpenseProjectIds = new Set<string>(
+      loanExpenses.map((le) => le.projectExpenseId || '').filter(Boolean),
+    );
 
-    // 1. Manual Credit / Debit entries recorded directly in Bank Accounts
-    for (const tx of bankTransactions) {
-      if (!tx.bankAccountId) continue;
-      rows.push({
-        id: `manual-${tx.id}`,
-        date: tx.txDate || '',
-        bankAccountId: tx.bankAccountId,
-        bankAccountName: resolveName(tx.bankAccountId, tx.bankAccountName),
-        txType: tx.txType === 'Debit' ? 'Debit' : 'Credit',
-        amount: round2(Number(tx.amount) || 0),
-        source: tx.txType === 'Credit' ? 'Manual Credit' : 'Manual Debit',
-        particulars: tx.description || (tx.txType === 'Credit' ? 'Manual bank credit' : 'Manual bank debit'),
-        paymentMode: tx.paymentMode || 'Bank Transfer',
-        referenceNo: tx.referenceNo || '',
-        manualTx: tx,
-        balanceAfter: round2(Number(tx.balanceAfter) || 0),
-      });
-    }
-
-    // 2. APDCL Invoices — GST Released into bank (Credit)
-    for (const inv of invoices) {
-      if (inv.gstHoldStatus === 'Released' && inv.gstReleasedBankAccountId) {
-        const amt = round2(Number(inv.gstHoldAmount || (inv.totalCgstAmount + inv.totalSgstAmount)) || 0);
-        if (amt <= 0) continue;
+    // 1. Manual Credit / Debit entries recorded directly in Bank Accounts (Admin only)
+    if (!isOperator) {
+      for (const tx of bankTransactions) {
+        if (!tx.bankAccountId) continue;
         rows.push({
-          id: `inv-gst-${inv.id}`,
-          date: inv.gstReleasedDate || inv.invoiceDate || '',
-          bankAccountId: inv.gstReleasedBankAccountId,
-          bankAccountName: resolveName(inv.gstReleasedBankAccountId, inv.gstReleasedBankName),
-          txType: 'Credit',
-          amount: amt,
-          source: 'Invoice GST Release',
-          particulars: `${inv.billedToName || 'Client'} · ${inv.invoiceNo}${inv.workOrderNo ? ` (${inv.workOrderNo})` : ''}`,
-          paymentMode: 'Bank Transfer',
-          referenceNo: inv.invoiceNo || '',
+          id: `manual-${tx.id}`,
+          date: tx.txDate || '',
+          bankAccountId: tx.bankAccountId,
+          bankAccountName: resolveName(tx.bankAccountId, tx.bankAccountName),
+          txType: tx.txType === 'Debit' ? 'Debit' : 'Credit',
+          amount: round2(Number(tx.amount) || 0),
+          source: tx.txType === 'Credit' ? 'Manual Credit' : 'Manual Debit',
+          particulars: tx.description || (tx.txType === 'Credit' ? 'Manual bank credit' : 'Manual bank debit'),
+          paymentMode: tx.paymentMode || 'Bank Transfer',
+          referenceNo: tx.referenceNo || '',
+          manualTx: tx,
+          balanceAfter: round2(Number(tx.balanceAfter) || 0),
         });
       }
     }
 
-    // 3. Vendor Payments paid from bank (Debit)
+    // 2. APDCL Invoices — GST Released into bank (Admin only)
+    if (!isOperator) {
+      for (const inv of invoices) {
+        if (inv.gstHoldStatus === 'Released' && inv.gstReleasedBankAccountId) {
+          const amt = round2(Number(inv.gstHoldAmount || (inv.totalCgstAmount + inv.totalSgstAmount)) || 0);
+          if (amt <= 0) continue;
+          rows.push({
+            id: `inv-gst-${inv.id}`,
+            date: inv.gstReleasedDate || inv.invoiceDate || '',
+            bankAccountId: inv.gstReleasedBankAccountId,
+            bankAccountName: resolveName(inv.gstReleasedBankAccountId, inv.gstReleasedBankName),
+            txType: 'Credit',
+            amount: amt,
+            source: 'Invoice GST Release',
+            particulars: `${inv.billedToName || 'Client'} · ${inv.invoiceNo}${inv.workOrderNo ? ` (${inv.workOrderNo})` : ''}`,
+            paymentMode: 'Bank Transfer',
+            referenceNo: inv.invoiceNo || '',
+          });
+        }
+      }
+    }
+
+    // 3. Vendor Payments paid from bank (Debit — skip if already debited by a Paid ProjectExpense)
+    const paidProjExpOnBank = new Set<string>(
+      projectExpenses
+        .filter(
+          (pe) =>
+            pe.status === 'Paid' &&
+            Boolean(pe.bankAccountId) &&
+            !(isOperator && (pe.loanId || loanExpenseProjectIds.has(pe.id))),
+        )
+        .map((pe) => `${pe.id}::${pe.bankAccountId}`),
+    );
     for (const vtx of vendorTransactions) {
       if (vtx.txType === 'Payment' && vtx.bankAccountId && Number(vtx.amount) > 0) {
+        if (
+          isOperator &&
+          vtx.projectExpenseId &&
+          paidProjExpOnBank.has(`${vtx.projectExpenseId}::${vtx.bankAccountId}`)
+        ) {
+          continue;
+        }
         rows.push({
           id: `vendor-${vtx.id}`,
           date: vtx.txDate || '',
@@ -355,6 +411,7 @@ export function BankAccountsView({
 
     // 7. Daily Expenses (and legacy Cash In entries) paid from bank
     for (const pc of pettyCashEntries) {
+      if (isOperator && (pc.loanId || loanExpenseProjectIds.has(pc.id))) continue;
       const amt = round2(Number(pc.amount) || 0);
       if (pc.bankAccountId && amt > 0) {
         rows.push({
@@ -372,7 +429,7 @@ export function BankAccountsView({
       }
     }
 
-    // 8. Loans received into bank (Credit) & Repayments from bank (Debit)
+    // 8. Loans received into bank (Credit) & Repayments from bank (Debit — Admin only)
     for (const loan of loans) {
       const loanAmt = round2(Number(loan.loanAmount) || 0);
       if (loan.bankAccountId && loanAmt > 0) {
@@ -389,7 +446,7 @@ export function BankAccountsView({
           referenceNo: loan.customFieldValue || '',
         });
       }
-      if (Array.isArray(loan.repayments)) {
+      if (!isOperator && Array.isArray(loan.repayments)) {
         loan.repayments.forEach((rep, idx) => {
           const repAmt = round2(Number(rep.amount) || 0);
           if (!rep.bankAccountId || repAmt <= 0) return;
@@ -449,6 +506,7 @@ export function BankAccountsView({
     pettyCashEntries,
     loans,
     loanExpenses,
+    isOperator,
   ]);
 
   const filteredStatement = useMemo(() => {
@@ -668,47 +726,119 @@ export function BankAccountsView({
   return (
     <div className="space-y-5 min-w-0">
       {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Total Bank Accounts</span>
-            <Building2 className="w-4 h-4 text-slate-400" />
+      {isOperator ? (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white border border-slate-200 rounded-lg p-4">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Scoped Bank Balance</span>
+              <Wallet className="w-4 h-4 text-slate-400" />
+            </div>
+            <div
+              className={`text-xl font-bold font-mono tabular-nums mt-1 ${
+                summary.activeBalance < 0 ? 'text-red-700' : 'text-blue-700'
+              }`}
+            >
+              {formatCurrency(summary.activeBalance, currency)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              Loans &amp; assigned client expenses across {summary.activeCount} active{' '}
+              {summary.activeCount === 1 ? 'account' : 'accounts'}
+            </div>
           </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {summary.total}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
-            {summary.activeCount} active
-            {summary.inactiveCount > 0 ? ` · ${summary.inactiveCount} inactive` : ''}
-          </div>
-        </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Total Active Balance</span>
-            <Wallet className="w-4 h-4 text-slate-400" />
+          <div className="bg-white border border-slate-200 rounded-lg p-4 min-w-0">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Remaining Balance by Borrower</span>
+              <Building2 className="w-4 h-4 text-slate-400" />
+            </div>
+            <div
+              className={`text-xl font-bold font-mono tabular-nums mt-1 ${
+                operatorScoped.totalRemainingByBorrower < 0 ? 'text-red-700' : 'text-emerald-700'
+              }`}
+            >
+              {formatCurrency(operatorScoped.totalRemainingByBorrower, currency)}
+            </div>
+            {operatorScoped.remainingByBorrower.length > 0 ? (
+              <div className="mt-1.5 space-y-1 max-h-20 overflow-y-auto pr-1">
+                {operatorScoped.remainingByBorrower.map((item) => (
+                  <div
+                    key={item.borrowerName.toLowerCase()}
+                    className="flex items-center justify-between gap-2 text-[11px] min-w-0"
+                  >
+                    <span className="text-slate-600 truncate" title={item.borrowerName}>
+                      {item.borrowerName}
+                    </span>
+                    <span
+                      className={`font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                        item.remaining < 0 ? 'text-red-700' : 'text-slate-800'
+                      }`}
+                    >
+                      {formatCurrency(item.remaining, currency)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-[11px] text-slate-500 mt-0.5">No borrower loans assigned</div>
+            )}
           </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-blue-700 mt-1">
-            {formatCurrency(summary.activeBalance, currency)}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
-            Sum of balances across active accounts
-          </div>
-        </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Active Accounts</span>
-            <CreditCard className="w-4 h-4 text-slate-400" />
-          </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
-            {summary.activeCount}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
-            Ready for billing & transactions
+          <div className="bg-white border border-slate-200 rounded-lg p-4">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Assigned Client Expenses</span>
+              <CreditCard className="w-4 h-4 text-slate-400" />
+            </div>
+            <div className="text-xl font-bold font-mono tabular-nums text-red-700 mt-1">
+              {formatCurrency(operatorScoped.totalClientExpenses, currency)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              Project, Labour, Vendor, GST &amp; Loan Expenses
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white border border-slate-200 rounded-lg p-4">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Total Bank Accounts</span>
+              <Building2 className="w-4 h-4 text-slate-400" />
+            </div>
+            <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+              {summary.total}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {summary.activeCount} active
+              {summary.inactiveCount > 0 ? ` · ${summary.inactiveCount} inactive` : ''}
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-lg p-4">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Total Active Balance</span>
+              <Wallet className="w-4 h-4 text-slate-400" />
+            </div>
+            <div className="text-xl font-bold font-mono tabular-nums text-blue-700 mt-1">
+              {formatCurrency(summary.activeBalance, currency)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              Sum of balances across active accounts
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-lg p-4">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Active Accounts</span>
+              <CreditCard className="w-4 h-4 text-slate-400" />
+            </div>
+            <div className="text-xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
+              {summary.activeCount}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              Ready for billing & transactions
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Filter & Action Toolbar */}
       <div className="bg-white border border-slate-200 rounded-lg p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
@@ -857,8 +987,12 @@ export function BankAccountsView({
                       <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-700">
                         {acc.accountType}
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap font-mono tabular-nums font-semibold text-slate-900">
-                        {formatCurrency(acc.openingBalance, currency)}
+                      <td
+                        className={`py-3 px-4 text-right whitespace-nowrap font-mono tabular-nums font-semibold ${
+                          getDisplayBalance(acc) < 0 ? 'text-red-700' : 'text-slate-900'
+                        }`}
+                      >
+                        {formatCurrency(getDisplayBalance(acc), currency)}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap text-xs font-semibold">
                         <span
@@ -1051,7 +1185,7 @@ export function BankAccountsView({
             </div>
             <div className="text-sm font-bold font-mono tabular-nums text-slate-900 mt-0.5">
               {selectedStmtAccount
-                ? formatCurrency(selectedStmtAccount.openingBalance, currency)
+                ? formatCurrency(getDisplayBalance(selectedStmtAccount), currency)
                 : stmtTotals.count}
             </div>
           </div>
