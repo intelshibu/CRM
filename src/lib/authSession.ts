@@ -989,8 +989,9 @@ export async function createWorkspaceMember(
           await updatePassword(signCred.user, password).catch(() => {});
         }
       } catch {
+        await sendPasswordResetEmail(auth, email).catch(() => {});
         throw new Error(
-          'This email address is already registered in Firebase Authentication with a different password. Please enter the correct password or use a different email address.',
+          'This email address is already registered in Firebase Authentication with a different password. A password reset email has been automatically sent to this address, or you can use a unique email address (e.g. operator1@shiventerprise.org) to create a new login.',
         );
       }
     } else {
