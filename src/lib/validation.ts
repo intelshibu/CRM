@@ -95,7 +95,8 @@ export const BLUEPRINT_LIMITS = {
     category: { minLength: 1, maxLength: 64 },
     categories: [
       'Material Purchase',
-      'Site Fuel & Transport',
+      'Fuel',
+      'Transportation',
       'Equipment Rental',
       'Subcontractor',
       'Site Utilities',

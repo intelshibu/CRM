@@ -59,6 +59,9 @@ function mapProjectCategoryToLoanExpenseType(category: string): LoanExpenseType 
   switch (category) {
     case 'Material Purchase':
       return 'Material Purchase';
+    case 'Fuel':
+      return 'Fuel';
+    case 'Transportation':
     case 'Site Fuel & Transport':
       return 'Transportation';
     case 'Subcontractor':
@@ -135,6 +138,16 @@ export function ProjectExpensesView({
     () => bankAccounts.filter((b) => b.status === 'Active'),
     [bankAccounts],
   );
+
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>(BLUEPRINT_LIMITS.ProjectExpense.categories);
+    for (const entry of projectExpenses) {
+      if (entry.category && entry.category.trim()) {
+        set.add(entry.category.trim());
+      }
+    }
+    return Array.from(set);
+  }, [projectExpenses]);
 
   const vendorSettlement = useMemo(
     () => computeVendorSettlement(vendors, vendorTransactions, editingEntry?.id),
@@ -228,6 +241,7 @@ export function ProjectExpensesView({
         return (
           e.title.toLowerCase().includes(q) ||
           e.paidTo.toLowerCase().includes(q) ||
+          e.remarks.toLowerCase().includes(q) ||
           clientName.toLowerCase().includes(q) ||
           linkedBorrower.toLowerCase().includes(q) ||
           linkedVendorNames.includes(q) ||
@@ -404,7 +418,7 @@ export function ProjectExpensesView({
       expenseDate: form.expenseDate,
       category: form.category,
       title: form.title.trim(),
-      paidTo: form.paidTo.trim(),
+      paidTo: editingEntry ? editingEntry.paidTo : '',
       amount,
       paymentMode: form.paymentMode,
       bankAccountId: selectedBank ? selectedBank.id : '',
@@ -414,7 +428,7 @@ export function ProjectExpensesView({
       vendorAllocations: selectedVendorAllocs,
       status: form.status,
       voucherNo: form.voucherNo.trim(),
-      remarks: '',
+      remarks: form.remarks.trim(),
     };
 
     const oldPaid = editingEntry ? getPaidEffect(editingEntry) : 0;
@@ -475,7 +489,7 @@ export function ProjectExpensesView({
           paymentMode: coerceLoanPaymentMode(form.paymentMode),
           bankAccountId: syncedBankId,
           bankAccountName: syncedBankName,
-          remarks: '',
+          remarks: payload.remarks,
         };
         if (existingLinkedLoanExpense) {
           await updateLoanExpense(existingLinkedLoanExpense.id, loanExpPayload);
@@ -693,7 +707,7 @@ export function ProjectExpensesView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search client, expense, payee..."
+              placeholder="Search client, expense, remarks..."
               className="w-full pl-9 pr-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md min-w-0"
             />
           </div>
@@ -720,7 +734,7 @@ export function ProjectExpensesView({
             className="w-full sm:w-auto min-w-0 px-2.5 sm:px-3 py-2 sm:py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
           >
             <option value="ALL">All Categories</option>
-            {BLUEPRINT_LIMITS.ProjectExpense.categories.map((cat) => (
+            {categoryOptions.map((cat) => (
               <option key={cat} value={cat}>
                 {cat}
               </option>
@@ -785,7 +799,7 @@ export function ProjectExpensesView({
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
                 <th className="py-3 px-4 whitespace-nowrap">Expense Date</th>
                 <th className="py-3 px-4 whitespace-nowrap">Client Name</th>
-                <th className="py-3 px-4">Expense Particulars & Payee</th>
+                <th className="py-3 px-4">Expense Particulars &amp; Remarks</th>
                 <th className="py-3 px-4 whitespace-nowrap">Category</th>
                 <th className="py-3 px-4 whitespace-nowrap">Mode & Bank / Voucher</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
@@ -822,8 +836,11 @@ export function ProjectExpensesView({
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-medium text-slate-900">{entry.title}</div>
+                      {entry.remarks && (
+                        <div className="text-xs text-slate-500">Remarks: {entry.remarks}</div>
+                      )}
                       {entry.paidTo && (
-                        <div className="text-xs text-slate-500">Paid to: {entry.paidTo}</div>
+                        <div className="text-[11px] text-slate-400">Paid to: {entry.paidTo}</div>
                       )}
                       {entry.vendorAllocations && entry.vendorAllocations.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5 mt-1">
@@ -955,7 +972,7 @@ export function ProjectExpensesView({
                 onChange={(e) => setForm({ ...form, category: e.target.value })}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                {BLUEPRINT_LIMITS.ProjectExpense.categories.map((cat) => (
+                {categoryOptions.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
@@ -1153,13 +1170,13 @@ export function ProjectExpensesView({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Paid To</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Remarks</label>
               <input
                 type="text"
-                maxLength={BLUEPRINT_LIMITS.ProjectExpense.paidTo.maxLength}
-                value={form.paidTo}
-                onChange={(e) => setForm({ ...form, paidTo: e.target.value })}
-                placeholder="Party / Agency name"
+                maxLength={BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength}
+                value={form.remarks}
+                onChange={(e) => setForm({ ...form, remarks: e.target.value })}
+                placeholder="Optional note or details"
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
               />
             </div>

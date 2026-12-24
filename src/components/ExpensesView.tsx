@@ -43,7 +43,8 @@ interface ExpensesViewProps {
 const DAILY_EXPENSE_CATEGORIES = [
   'Office & Tea',
   'Local Conveyance',
-  'Fuel & Transport',
+  'Fuel',
+  'Transportation',
   'Food & Refreshments',
   'Stationery & Print',
   'Site Misc',
