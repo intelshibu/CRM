@@ -591,9 +591,9 @@ service cloud.firestore {
         && canWriteWorkspace(data.ownerId)
         && isValidId(data.bankAccountId)
         && data.bankAccountName is string && data.bankAccountName.size() >= 1 && data.bankAccountName.size() <= 160
-        && isDateStr(data.txDate)
+        && isValidDateString(data.txDate)
         && data.txType in ['Credit', 'Debit']
-        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && isPosNumber(data.amount) && data.amount <= 1000000000
         && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
         && data.referenceNo is string && data.referenceNo.size() <= 64
         && data.description is string && data.description.size() <= 300
