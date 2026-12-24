@@ -510,6 +510,9 @@ export function LoansView({
   }, [borrowerFilter, loans, loanExpenses]);
 
   const selectedExpenseLoan = loanById.get(expenseForm.loanId) ?? null;
+  const isSelectedExpenseLoanCash = Boolean(
+    selectedExpenseLoan && !selectedExpenseLoan.bankAccountId,
+  );
   const expenseLoanSpentExcludingEditing = useMemo(() => {
     if (!expenseForm.loanId) return 0;
     let sum = 0;
@@ -967,8 +970,12 @@ export function LoansView({
 
   const openCreateExpenseModal = (presetLoanId?: string) => {
     setEditingExpense(null);
+    const initialLoanId =
+      presetLoanId || (expLoanFilter !== 'ALL' ? expLoanFilter : loans[0]?.id ?? '');
+    const initialLoan = loanById.get(initialLoanId) ?? null;
+    const isInitialLoanCash = Boolean(initialLoan && !initialLoan.bankAccountId);
     setExpenseForm({
-      loanId: presetLoanId || (expLoanFilter !== 'ALL' ? expLoanFilter : loans[0]?.id ?? ''),
+      loanId: initialLoanId,
       workOrderId: '',
       expenseDate: todayIsoDate(),
       expenseType: BLUEPRINT_LIMITS.LoanExpense.expenseTypes[0],
@@ -977,7 +984,7 @@ export function LoansView({
       vendorId: '',
       amount: '',
       paymentMode: 'Bank Transfer',
-      bankAccountId: activeBankAccounts[0]?.id ?? '',
+      bankAccountId: isInitialLoanCash ? '' : (activeBankAccounts[0]?.id ?? ''),
       remarks: '',
     });
     setExpenseError(null);
@@ -1010,6 +1017,8 @@ export function LoansView({
       vendorTransactions.find((t) => t.projectExpenseId && matchKeys.has(t.projectExpenseId))
         ?.vendorId ||
       '';
+    const linkedLoan = loanById.get(exp.loanId) ?? null;
+    const isLinkedLoanCash = Boolean(linkedLoan && !linkedLoan.bankAccountId);
     setExpenseForm({
       loanId: exp.loanId,
       workOrderId: isPersonalClient
@@ -1024,7 +1033,7 @@ export function LoansView({
       vendorId: linkedVendorId,
       amount: String(exp.amount),
       paymentMode: exp.paymentMode,
-      bankAccountId: exp.bankAccountId || '',
+      bankAccountId: isLinkedLoanCash ? '' : (exp.bankAccountId || ''),
       remarks: exp.remarks,
     });
     setExpenseError(null);
@@ -1078,9 +1087,11 @@ export function LoansView({
       return;
     }
 
-    const selectedBank = expenseForm.bankAccountId
-      ? bankAccounts.find((b) => b.id === expenseForm.bankAccountId)
-      : undefined;
+    const isCashLoan = !loan.bankAccountId;
+    const selectedBank =
+      !isCashLoan && expenseForm.bankAccountId
+        ? bankAccounts.find((b) => b.id === expenseForm.bankAccountId)
+        : undefined;
     const bankAccountId = selectedBank ? selectedBank.id : '';
     const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
 
@@ -2847,7 +2858,16 @@ export function LoansView({
               <select
                 required
                 value={expenseForm.loanId}
-                onChange={(e) => setExpenseForm({ ...expenseForm, loanId: e.target.value })}
+                onChange={(e) => {
+                  const nextLoanId = e.target.value;
+                  const nextLoan = loanById.get(nextLoanId) ?? null;
+                  const nextIsCashLoan = Boolean(nextLoan && !nextLoan.bankAccountId);
+                  setExpenseForm((prev) => ({
+                    ...prev,
+                    loanId: nextLoanId,
+                    bankAccountId: nextIsCashLoan ? '' : prev.bankAccountId,
+                  }));
+                }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
                 <option value="">Select Loan</option>
@@ -3046,24 +3066,34 @@ export function LoansView({
                 Bank Account
               </label>
               <select
-                value={expenseForm.bankAccountId}
+                value={isSelectedExpenseLoanCash ? '' : expenseForm.bankAccountId}
+                disabled={isSelectedExpenseLoanCash}
                 onChange={(e) =>
                   setExpenseForm({ ...expenseForm, bankAccountId: e.target.value })
                 }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
               >
-                <option value="">None (No Bank Deduction)</option>
+                <option value="">
+                  {isSelectedExpenseLoanCash
+                    ? 'None (Loan Received in Cash — No Bank Deduction)'
+                    : 'None (No Bank Deduction)'}
+                </option>
                 {activeBankAccounts.map((b) => (
                   <option key={b.id} value={b.id}>
                     {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
                   </option>
                 ))}
               </select>
+              {isSelectedExpenseLoanCash && (
+                <p className="mt-1 text-[11px] text-amber-700">
+                  Loan was received in Cash (Bank Account: None). Amount will not be deducted from any Bank Account.
+                </p>
+              )}
               {expenseForm.workOrderId &&
               expenseForm.workOrderId !== NO_CLIENT_VALUE &&
               expenseForm.workOrderId !== PERSONAL_CLIENT_VALUE ? (
                 <p className="mt-1 text-[11px] text-emerald-700">
-                  {expenseForm.bankAccountId
+                  {!isSelectedExpenseLoanCash && expenseForm.bankAccountId
                     ? 'Will also reflect in Project Expenses as Paid.'
                     : 'Will also reflect in Project Expenses as Unpaid.'}
                 </p>
