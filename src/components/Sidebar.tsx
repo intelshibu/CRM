@@ -35,7 +35,7 @@ export type NavSection =
   | 'vendors'
   | 'gst'
   | 'expenses'
-  | 'petty-cash'
+  | 'daily-expenses'
   | 'loans'
   | 'bank-accounts'
   | 'documents'
@@ -67,7 +67,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }
   { id: 'vendors', label: 'Vendor Ledger', icon: Users },
   { id: 'gst', label: 'GST Details', icon: Percent },
   { id: 'expenses', label: 'Project Expenses', icon: ReceiptIndianRupee },
-  { id: 'petty-cash', label: 'Petty Cash', icon: Wallet },
+  { id: 'daily-expenses', label: 'Expenses', icon: Wallet },
   { id: 'loans', label: 'Loans & Repayments', icon: HandCoins },
   { id: 'bank-accounts', label: 'Bank Accounts', icon: CreditCard },
   { id: 'documents', label: 'Official Documents', icon: FolderCheck },

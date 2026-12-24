@@ -937,7 +937,8 @@ export function LoansView({
     const isNoClient =
       !exp.workOrderId &&
       (exp.clientName.trim().toLowerCase() === 'none' ||
-        exp.clientName.trim().toLowerCase() === 'petty cash');
+        exp.clientName.trim().toLowerCase() === 'petty cash' ||
+        exp.clientName.trim().toLowerCase() === 'daily expenses');
     const matchedWo = isNoClient
       ? undefined
       : workOrders.find((w) => w.id === exp.workOrderId) ||

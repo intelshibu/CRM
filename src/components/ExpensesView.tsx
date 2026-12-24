@@ -1,0 +1,863 @@
+import React, { useMemo, useState } from 'react';
+import {
+  FileSpreadsheet,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  createLoanExpense,
+  createPettyCashEntry,
+  deleteLoanExpense,
+  deletePettyCashEntry,
+  updateBankAccount,
+  updateLoanExpense,
+  updatePettyCashEntry,
+} from '../lib/firestoreService';
+import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
+import { formatCurrency, todayIsoDate } from '../lib/format';
+import { BLUEPRINT_LIMITS, round2, toNonNegNumber } from '../lib/validation';
+import type {
+  BankAccount,
+  CurrencyCode,
+  Loan,
+  LoanExpense,
+  PaymentMode,
+  PettyCashEntry,
+  WorkspaceProfile,
+} from '../types/domain';
+import { Modal } from './Modal';
+
+interface ExpensesViewProps {
+  uid: string;
+  workspace: WorkspaceProfile | null;
+  pettyCashEntries: PettyCashEntry[];
+  bankAccounts: BankAccount[];
+  loans: Loan[];
+  loanExpenses: LoanExpense[];
+  readOnly?: boolean;
+}
+
+const DAILY_EXPENSE_CATEGORIES = [
+  'Office & Tea',
+  'Local Conveyance',
+  'Fuel & Transport',
+  'Food & Refreshments',
+  'Stationery & Print',
+  'Site Misc',
+  'Repairs & Maintenance',
+  'Postage & Courier',
+  'Utilities & Bills',
+  'Other',
+] as const;
+
+function suggestNextDailyExpenseVoucherNo(
+  existing: { voucherNo?: string }[],
+  year: number = new Date().getFullYear(),
+): string {
+  const pattern = new RegExp(`^DEXP-${year}-(\\d+)$`, 'i');
+  let maxNum = 100;
+  let foundYearMatch = false;
+  for (const item of existing) {
+    const match = pattern.exec((item.voucherNo || '').trim());
+    if (match) {
+      foundYearMatch = true;
+      const n = Number.parseInt(match[1], 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  const nextNum = foundYearMatch ? maxNum + 1 : Math.max(maxNum + 1, existing.length + 101);
+  return `DEXP-${year}-${nextNum}`;
+}
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function ExpensesView({
+  uid,
+  workspace,
+  pettyCashEntries,
+  bankAccounts,
+  loans,
+  loanExpenses,
+  readOnly = false,
+}: ExpensesViewProps) {
+  const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
+  const today = todayIsoDate();
+  const currentMonth = today.slice(0, 7);
+
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<PettyCashEntry | null>(null);
+  const [form, setForm] = useState({
+    entryDate: today,
+    category: DAILY_EXPENSE_CATEGORIES[0] as string,
+    title: '',
+    partyName: '',
+    amount: '',
+    voucherNo: '',
+    bankAccountId: '',
+    loanId: '',
+    remarks: '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const activeBankAccounts = useMemo(
+    () => bankAccounts.filter((b) => b.status === 'Active'),
+    [bankAccounts],
+  );
+
+  // Only treat expense entries (Cash Out) as daily expenses; keep legacy Cash In hidden from totals so existing data is never lost
+  const dailyExpenses = useMemo(
+    () => pettyCashEntries.filter((entry) => entry.entryType !== 'Cash In'),
+    [pettyCashEntries],
+  );
+
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>(DAILY_EXPENSE_CATEGORIES);
+    for (const entry of dailyExpenses) {
+      if (entry.category && entry.category.trim()) {
+        set.add(entry.category.trim());
+      }
+    }
+    return Array.from(set);
+  }, [dailyExpenses]);
+
+  const loanRemainingById = useMemo(() => {
+    const spent = new Map<string, number>();
+    for (const le of loanExpenses) {
+      if (!le.loanId) continue;
+      spent.set(le.loanId, round2((spent.get(le.loanId) ?? 0) + le.amount));
+    }
+    const rem = new Map<string, number>();
+    for (const loan of loans) {
+      rem.set(loan.id, round2(loan.loanAmount - (spent.get(loan.id) ?? 0)));
+    }
+    return rem;
+  }, [loans, loanExpenses]);
+
+  const sortedLoans = useMemo(
+    () => [...loans].sort((a, b) => b.loanDate.localeCompare(a.loanDate)),
+    [loans],
+  );
+
+  const globalTotals = useMemo(() => {
+    let todayTotal = 0;
+    let todayCount = 0;
+    let monthTotal = 0;
+    let monthCount = 0;
+    let allTotal = 0;
+
+    for (const entry of dailyExpenses) {
+      const amt = Number(entry.amount) || 0;
+      allTotal = round2(allTotal + amt);
+      if (entry.entryDate === today) {
+        todayTotal = round2(todayTotal + amt);
+        todayCount += 1;
+      }
+      if ((entry.entryDate || '').startsWith(currentMonth)) {
+        monthTotal = round2(monthTotal + amt);
+        monthCount += 1;
+      }
+    }
+
+    return {
+      todayTotal,
+      todayCount,
+      monthTotal,
+      monthCount,
+      allTotal,
+      allCount: dailyExpenses.length,
+    };
+  }, [dailyExpenses, today, currentMonth]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return dailyExpenses
+      .filter((e) => {
+        if (categoryFilter !== 'ALL' && e.category !== categoryFilter) return false;
+        if (fromDate && e.entryDate < fromDate) return false;
+        if (toDate && e.entryDate > toDate) return false;
+        if (!q) return true;
+        return (
+          e.title.toLowerCase().includes(q) ||
+          e.partyName.toLowerCase().includes(q) ||
+          e.category.toLowerCase().includes(q) ||
+          e.voucherNo.toLowerCase().includes(q) ||
+          e.remarks.toLowerCase().includes(q) ||
+          (e.borrowerName || '').toLowerCase().includes(q) ||
+          (e.bankAccountName || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const cmp = b.entryDate.localeCompare(a.entryDate);
+        if (cmp !== 0) return cmp;
+        return b.id.localeCompare(a.id);
+      });
+  }, [dailyExpenses, search, categoryFilter, fromDate, toDate]);
+
+  const filteredTotal = useMemo(
+    () => round2(filtered.reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0)),
+    [filtered],
+  );
+
+  const hasFilters = Boolean(search.trim() || categoryFilter !== 'ALL' || fromDate || toDate);
+
+  const clearFilters = () => {
+    setSearch('');
+    setCategoryFilter('ALL');
+    setFromDate('');
+    setToDate('');
+  };
+
+  const getBankDebitEffect = (entry: { bankAccountId?: string; amount: number }) => {
+    const bankAccountId = String(entry.bankAccountId ?? '').trim();
+    if (!bankAccountId) return { bankAccountId: '', amount: 0 };
+    return { bankAccountId, amount: round2(entry.amount) };
+  };
+
+  const openCreateModal = () => {
+    setEditingEntry(null);
+    setFormError(null);
+    setForm({
+      entryDate: todayIsoDate(),
+      category: DAILY_EXPENSE_CATEGORIES[0],
+      title: '',
+      partyName: '',
+      amount: '',
+      voucherNo: suggestNextDailyExpenseVoucherNo(dailyExpenses),
+      bankAccountId: '',
+      loanId: '',
+      remarks: '',
+    });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (entry: PettyCashEntry) => {
+    setEditingEntry(entry);
+    setFormError(null);
+    setForm({
+      entryDate: entry.entryDate,
+      category: entry.category,
+      title: entry.title,
+      partyName: entry.partyName,
+      amount: String(entry.amount),
+      voucherNo: entry.voucherNo,
+      bankAccountId: entry.bankAccountId || '',
+      loanId: entry.loanId || '',
+      remarks: entry.remarks,
+    });
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    const amount = toNonNegNumber(form.amount);
+    if (amount <= 0) {
+      setFormError('Amount must be greater than zero.');
+      return;
+    }
+    if (!form.title.trim()) {
+      setFormError('Please enter expense description / particulars.');
+      return;
+    }
+
+    const selectedLoan = form.loanId ? loans.find((l) => l.id === form.loanId) : undefined;
+    const existingLinkedLoanExpense = editingEntry
+      ? loanExpenses.find((le) => le.projectExpenseId === editingEntry.id)
+      : undefined;
+
+    if (selectedLoan) {
+      const otherSpent = round2(
+        loanExpenses
+          .filter((le) => le.loanId === selectedLoan.id && le.id !== existingLinkedLoanExpense?.id)
+          .reduce((s, le) => s + le.amount, 0),
+      );
+      const remaining = round2(selectedLoan.loanAmount - otherSpent);
+      if (amount > remaining + 0.001) {
+        setFormError(
+          `Amount cannot exceed ${selectedLoan.borrowerName}'s remaining loan balance (${formatCurrency(Math.max(0, remaining), currency)}).`,
+        );
+        return;
+      }
+    }
+
+    const nextBankId = form.bankAccountId.trim();
+    const selectedBank = nextBankId ? bankAccounts.find((b) => b.id === nextBankId) : undefined;
+    const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
+
+    const payload: Omit<PettyCashEntry, 'id' | 'ownerId'> = {
+      entryDate: form.entryDate,
+      entryType: 'Cash Out',
+      category: form.category.trim() || DAILY_EXPENSE_CATEGORIES[0],
+      title: form.title.trim(),
+      partyName: form.partyName.trim(),
+      amount,
+      voucherNo: form.voucherNo.trim(),
+      bankAccountId: nextBankId,
+      bankAccountName,
+      loanId: selectedLoan ? selectedLoan.id : '',
+      borrowerName: selectedLoan ? selectedLoan.borrowerName : '',
+      remarks: form.remarks.trim(),
+    };
+
+    const adjustments: { bankAccountId: string; delta: number }[] = [];
+    if (editingEntry) {
+      const prevEff = getBankDebitEffect(editingEntry);
+      if (prevEff.bankAccountId && prevEff.amount > 0) {
+        adjustments.push({ bankAccountId: prevEff.bankAccountId, delta: prevEff.amount });
+      }
+    }
+    const nextEff = getBankDebitEffect(payload);
+    if (nextEff.bankAccountId && nextEff.amount > 0) {
+      adjustments.push({ bankAccountId: nextEff.bankAccountId, delta: -nextEff.amount });
+    }
+
+    if (adjustments.length > 0) {
+      const netByBank = new Map<string, number>();
+      for (const adj of adjustments) {
+        netByBank.set(adj.bankAccountId, round2((netByBank.get(adj.bankAccountId) ?? 0) + adj.delta));
+      }
+      for (const [bankId, delta] of netByBank.entries()) {
+        if (delta >= -0.005) continue;
+        const account = bankAccounts.find((b) => b.id === bankId);
+        if (!account) {
+          setFormError('Selected bank account was not found.');
+          return;
+        }
+        const avail = Number(account.openingBalance) || 0;
+        if (avail + delta < -0.005) {
+          setFormError(
+            `Insufficient balance in ${buildBankAccountLabel(account)}. Available: ${avail.toFixed(2)}, Required debit: ${Math.abs(delta).toFixed(2)}.`,
+          );
+          return;
+        }
+      }
+    }
+
+    setSaving(true);
+    try {
+      let savedExpenseId: string;
+      if (editingEntry) {
+        await updatePettyCashEntry(editingEntry.id, payload);
+        savedExpenseId = editingEntry.id;
+      } else {
+        savedExpenseId = await createPettyCashEntry(uid, payload);
+      }
+
+      if (selectedLoan) {
+        const loanExpPayload = {
+          loanId: selectedLoan.id,
+          borrowerName: selectedLoan.borrowerName,
+          workOrderId: '',
+          workOrderNo: '',
+          clientName: 'Daily Expenses',
+          expenseDate: form.entryDate,
+          expenseType: 'Misc Exp' as const,
+          title: payload.title,
+          paidTo: payload.partyName,
+          projectExpenseId: savedExpenseId,
+          amount,
+          paymentMode: (nextBankId ? 'Bank Transfer' : 'Cash') as PaymentMode,
+          bankAccountId: nextBankId,
+          bankAccountName,
+          remarks: payload.remarks,
+        };
+        if (existingLinkedLoanExpense) {
+          await updateLoanExpense(existingLinkedLoanExpense.id, loanExpPayload);
+        } else {
+          await createLoanExpense(uid, loanExpPayload);
+        }
+      } else if (existingLinkedLoanExpense) {
+        await deleteLoanExpense(existingLinkedLoanExpense.id);
+      }
+
+      if (adjustments.length > 0) {
+        await applyBankBalanceAdjustments(bankAccounts, adjustments, updateBankAccount);
+      }
+      setModalOpen(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to save expense.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (entry: PettyCashEntry) => {
+    setActionError(null);
+    if (!window.confirm(`Delete expense "${entry.title}"?`)) return;
+    const linkedLoanExpense = loanExpenses.find((le) => le.projectExpenseId === entry.id);
+    try {
+      await deletePettyCashEntry(entry.id);
+      if (linkedLoanExpense) {
+        await deleteLoanExpense(linkedLoanExpense.id);
+      }
+      const eff = getBankDebitEffect(entry);
+      if (eff.bankAccountId && eff.amount > 0) {
+        await applyBankBalanceAdjustments(
+          bankAccounts,
+          [{ bankAccountId: eff.bankAccountId, delta: eff.amount }],
+          updateBankAccount,
+          { allowFloorZero: true },
+        );
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to delete expense.');
+    }
+  };
+
+  const handleExportCsv = () => {
+    const header = [
+      'Date',
+      'Category',
+      'Description',
+      'Paid To',
+      'Bill / Voucher No',
+      'Bank Account',
+      'Borrower Loan',
+      'Amount',
+      'Remarks',
+    ];
+    const rows = filtered.map((entry) => [
+      entry.entryDate,
+      entry.category,
+      entry.title,
+      entry.partyName || '',
+      entry.voucherNo || '',
+      entry.bankAccountName || '',
+      entry.borrowerName || '',
+      entry.amount.toFixed(2),
+      entry.remarks || '',
+    ]);
+    const csv = [header, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `daily-expenses-${todayIsoDate()}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  return (
+    <div className="space-y-4 sm:space-y-5">
+      {/* Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">Today&apos;s Expenses</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+            {formatCurrency(globalTotals.todayTotal, currency)}
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            {globalTotals.todayCount} {globalTotals.todayCount === 1 ? 'entry' : 'entries'} today
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">This Month&apos;s Expenses</div>
+          <div className="text-xl font-bold font-mono tabular-nums text-amber-700 mt-1">
+            {formatCurrency(globalTotals.monthTotal, currency)}
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            {globalTotals.monthCount} {globalTotals.monthCount === 1 ? 'entry' : 'entries'} this month
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">
+            {hasFilters ? 'Filtered Total Expenses' : 'Total Daily Expenses'}
+          </div>
+          <div className="text-xl font-bold font-mono tabular-nums text-red-700 mt-1">
+            {formatCurrency(hasFilters ? filteredTotal : globalTotals.allTotal, currency)}
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            {hasFilters
+              ? `${filtered.length} of ${globalTotals.allCount} shown`
+              : `${globalTotals.allCount} total ${globalTotals.allCount === 1 ? 'expense' : 'expenses'}`}
+          </div>
+        </div>
+      </div>
+
+      {/* Toolbar */}
+      <div className="bg-white border border-slate-200 rounded-lg p-3.5 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-4 min-w-0">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 w-full xl:w-auto min-w-0">
+          <div className="relative w-full sm:w-56 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search description, paid to..."
+              className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md min-w-0"
+            />
+          </div>
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label="Filter by Category"
+            className="w-full sm:w-auto min-w-0 px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-slate-700"
+          >
+            <option value="ALL">All Categories</option>
+            {categoryOptions.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              aria-label="From Date"
+              title="From Date"
+              className="px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-md bg-white text-slate-700"
+            />
+            <span className="text-xs text-slate-400">to</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              aria-label="To Date"
+              title="To Date"
+              className="px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-md bg-white text-slate-700"
+            />
+          </div>
+
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Clear</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Export CSV</span>
+          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-black hover:bg-red-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Record Expense</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {actionError && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+          {actionError}
+        </div>
+      )}
+
+      {/* Table */}
+      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                <th className="py-3 px-4 whitespace-nowrap">Date</th>
+                <th className="py-3 px-4">Description &amp; Paid To</th>
+                <th className="py-3 px-4 whitespace-nowrap">Category</th>
+                <th className="py-3 px-4 whitespace-nowrap">Bill / Voucher &amp; Bank</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Amount</th>
+                {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={readOnly ? 5 : 6} className="py-12 px-4 text-center text-slate-500">
+                    {readOnly
+                      ? 'No daily expenses recorded yet.'
+                      : 'No daily expenses found. Click "Record Expense" to add a daily expense.'}
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((entry) => (
+                  <tr key={entry.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                      {entry.entryDate}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="font-medium text-slate-900">{entry.title}</div>
+                      {entry.borrowerName && (
+                        <div className="text-[11px] font-medium text-blue-700 mt-0.5">
+                          Loan: {entry.borrowerName}
+                        </div>
+                      )}
+                      {entry.partyName && (
+                        <div className="text-xs text-slate-500">Paid to: {entry.partyName}</div>
+                      )}
+                      {entry.remarks && (
+                        <div className="text-[11px] text-slate-400 mt-0.5">{entry.remarks}</div>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
+                      {entry.category}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <div className="font-mono text-xs text-slate-700">
+                        {entry.voucherNo || '—'}
+                      </div>
+                      {entry.bankAccountName ? (
+                        <div className="text-[11px] text-blue-700">{entry.bankAccountName}</div>
+                      ) : (
+                        <div className="text-[11px] text-slate-400">Cash</div>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                      {formatCurrency(entry.amount, currency)}
+                    </td>
+                    {!readOnly && (
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(entry)}
+                            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                            title="Edit expense"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(entry)}
+                            className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                            title="Delete expense"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+            {filtered.length > 0 && (
+              <tfoot>
+                <tr className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-800">
+                  <td colSpan={4} className="py-3 px-4">
+                    Total ({filtered.length} {filtered.length === 1 ? 'expense' : 'expenses'})
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono tabular-nums text-red-700 whitespace-nowrap">
+                    {formatCurrency(filteredTotal, currency)}
+                  </td>
+                  {!readOnly && <td className="py-3 px-4" />}
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      </div>
+
+      {/* Create / Edit Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingEntry ? `Edit Expense — ${editingEntry.title}` : 'Record Daily Expense'}
+        subtitle="Record day-to-day office, travel, stationery, site, and miscellaneous expenses."
+      >
+        <form onSubmit={handleSave} className="space-y-4">
+          {formError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+              {formError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Date *</label>
+              <input
+                type="date"
+                required
+                value={form.entryDate}
+                onChange={(e) => setForm({ ...form, entryDate: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Category *</label>
+              <select
+                value={form.category}
+                onChange={(e) => setForm({ ...form, category: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                {categoryOptions.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Amount *</label>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                value={form.amount}
+                onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                placeholder="0.00"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Bill / Voucher No
+              </label>
+              <input
+                type="text"
+                maxLength={BLUEPRINT_LIMITS.PettyCashEntry.voucherNo.maxLength}
+                value={form.voucherNo}
+                onChange={(e) => setForm({ ...form, voucherNo: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Description / Particulars *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={BLUEPRINT_LIMITS.PettyCashEntry.title.maxLength}
+              value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              placeholder="e.g., Tea & snacks, Bike fuel, Auto fare, Printing"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Paid To</label>
+            <input
+              type="text"
+              maxLength={BLUEPRINT_LIMITS.PettyCashEntry.partyName.maxLength}
+              value={form.partyName}
+              onChange={(e) => setForm({ ...form, partyName: e.target.value })}
+              placeholder="Shop / Person / Vendor name"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Payment Bank Account (Optional)
+              </label>
+              <select
+                value={form.bankAccountId}
+                onChange={(e) => setForm({ ...form, bankAccountId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">Cash (No bank deduction)</option>
+                {activeBankAccounts.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Selecting a bank deducts this expense from its balance.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Deduct from Loan (Optional)
+              </label>
+              <select
+                value={form.loanId}
+                onChange={(e) => setForm({ ...form, loanId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">None</option>
+                {sortedLoans.map((loan) => {
+                  const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
+                  return (
+                    <option key={loan.id} value={loan.id}>
+                      {loan.borrowerName} — Bal: {formatCurrency(rem, currency)} ({loan.loanDate})
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Remarks</label>
+            <input
+              type="text"
+              maxLength={BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength}
+              value={form.remarks}
+              onChange={(e) => setForm({ ...form, remarks: e.target.value })}
+              placeholder="Optional note or bill reference"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
+            >
+              {saving ? 'Saving...' : editingEntry ? 'Save Changes' : 'Save Expense'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

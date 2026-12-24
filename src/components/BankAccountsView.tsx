@@ -353,10 +353,10 @@ export function BankAccountsView({
       }
     }
 
-    // 7. Petty Cash funded from bank (Cash In = Debit from bank account)
+    // 7. Daily Expenses (and legacy Cash In entries) paid from bank
     for (const pc of pettyCashEntries) {
       const amt = round2(Number(pc.amount) || 0);
-      if (pc.entryType === 'Cash In' && pc.bankAccountId && amt > 0) {
+      if (pc.bankAccountId && amt > 0) {
         rows.push({
           id: `pc-${pc.id}`,
           date: pc.entryDate || '',
@@ -364,9 +364,9 @@ export function BankAccountsView({
           bankAccountName: resolveName(pc.bankAccountId, pc.bankAccountName),
           txType: 'Debit',
           amount: amt,
-          source: 'Petty Cash Funded',
+          source: pc.entryType === 'Cash Out' ? 'Daily Expense' : 'Cash Funded',
           particulars: `${pc.title || pc.category}${pc.partyName ? ` · ${pc.partyName}` : ''}`,
-          paymentMode: 'Cash',
+          paymentMode: pc.entryType === 'Cash Out' ? 'Bank Transfer' : 'Cash',
           referenceNo: pc.voucherNo || '',
         });
       }

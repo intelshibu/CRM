@@ -36,7 +36,7 @@ import { LabourPaymentsView } from './components/LabourPaymentsView';
 import { LoansView } from './components/LoansView';
 import { OfficialDocumentsView } from './components/OfficialDocumentsView';
 import { OverviewView } from './components/OverviewView';
-import { PettyCashView } from './components/PettyCashView';
+import { ExpensesView } from './components/ExpensesView';
 import { ProjectExpensesView } from './components/ProjectExpensesView';
 import { ReportsView } from './components/ReportsView';
 import { SecurityDepositView } from './components/SecurityDepositView';
@@ -57,7 +57,7 @@ const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = 
   vendors: { title: 'Vendor Purchases & Balances', breadcrumb: 'Workspace / Vendor Ledger' },
   gst: { title: 'GST Details', breadcrumb: 'Workspace / GST Details' },
   expenses: { title: 'Project Expense Ledger', breadcrumb: 'Workspace / Project Expenses' },
-  'petty-cash': { title: 'Petty Cash Book', breadcrumb: 'Workspace / Petty Cash' },
+  'daily-expenses': { title: 'Expenses', breadcrumb: 'Workspace / Expenses' },
   loans: { title: 'Loans & Repayments', breadcrumb: 'Workspace / Loans & Repayments' },
   'bank-accounts': { title: 'Bank Accounts', breadcrumb: 'Workspace / Bank Accounts' },
   documents: { title: 'Firm Official Documents', breadcrumb: 'Workspace / Official Documents' },
@@ -564,8 +564,8 @@ function DashboardShell() {
             />
           )}
 
-          {activeSection === 'petty-cash' && (
-            <PettyCashView
+          {activeSection === 'daily-expenses' && (
+            <ExpensesView
               uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               pettyCashEntries={ops.pettyCashEntries}
