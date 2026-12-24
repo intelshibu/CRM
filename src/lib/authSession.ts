@@ -589,9 +589,6 @@ export async function begin2faSetup(
   if (!user) {
     throw new Error('Please sign in first.');
   }
-  if (!user.emailVerified) {
-    throw new Error('Verify your email address first before enabling two-factor authentication.');
-  }
   const snap = await getDoc(doc(db, 'userSecurity', user.uid));
   if (snap.exists() && snap.data()?.totpEnabled === true) {
     throw new Error(
@@ -622,9 +619,6 @@ export async function confirm2faSetup(secret: string, code: string): Promise<voi
   const user = auth.currentUser;
   if (!user) {
     throw new Error('Please sign in first.');
-  }
-  if (!user.emailVerified) {
-    throw new Error('Verify your email address first before enabling two-factor authentication.');
   }
 
   const ok = await verifyTotpCodeBrowserSynced(secret, cleanedCode);
@@ -674,9 +668,6 @@ export async function disable2fa(currentPassword: string, code: string): Promise
   const user = auth.currentUser;
   if (!user || !user.email) {
     throw new Error('Please sign in first.');
-  }
-  if (!user.emailVerified) {
-    throw new Error('Verify your email address first before changing security settings.');
   }
 
   try {
@@ -746,14 +737,41 @@ export async function completeMariaPasswordReset(
   );
 }
 
+export async function changeAccountPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  if (IS_MARIADB_MODE) {
+    await apiRequest<{ ok: boolean }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    return;
+  }
+
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('Please sign in first.');
+  }
+
+  try {
+    const credential = EmailAuthProvider.credential(user.email, currentPassword);
+    await reauthenticateWithCredential(user, credential);
+    await updatePassword(user, newPassword);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('wrong-password') || msg.includes('invalid-credential')) {
+      throw new Error('Current password is incorrect.');
+    }
+    throw new Error(msg || 'Unable to update password.');
+  }
+}
+
 export async function changeMariaPassword(
   currentPassword: string,
   newPassword: string,
 ): Promise<void> {
-  await apiRequest<{ ok: boolean }>('/api/auth/change-password', {
-    method: 'POST',
-    body: JSON.stringify({ currentPassword, newPassword }),
-  });
+  return changeAccountPassword(currentPassword, newPassword);
 }
 
 export async function sendVerificationForCurrentUser(): Promise<void> {

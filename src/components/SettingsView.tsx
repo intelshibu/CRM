@@ -688,14 +688,7 @@ export function SettingsView({
           </div>
         )}
 
-        {!IS_MARIADB_MODE && !emailVerified && (
-          <div className="p-3 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
-            <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <span>
-              Verify your email address using the banner above before enabling or changing two-factor authentication settings.
-            </span>
-          </div>
-        )}
+
 
         {twoFactorLoading ? (
           <div className="text-xs text-slate-500 py-2">Checking two-factor authentication status...</div>
@@ -714,7 +707,6 @@ export function SettingsView({
               {!showDisableForm && (
                 <button
                   type="button"
-                  disabled={!IS_MARIADB_MODE && !emailVerified}
                   onClick={() => {
                     setTwoFactorError(null);
                     setTwoFactorNotice(null);
@@ -905,7 +897,7 @@ export function SettingsView({
             </p>
             <button
               type="button"
-              disabled={startingSetup || (!IS_MARIADB_MODE && !emailVerified)}
+              disabled={startingSetup}
               onClick={() => void handleStart2faSetup()}
               className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap shrink-0"
             >
