@@ -26,7 +26,7 @@ interface EarnestMoneyViewProps {
   readOnly?: boolean;
 }
 
-const PRESET_EMD_WORK_ORDERS = ['APDCL', 'GMC', 'PWD'] as const;
+const PRESET_EMD_WORK_ORDERS = ['APDCL', 'GMC', 'PWD', 'Other'] as const;
 const PRESET_EMD_PREFIX = '__PRESET__:';
 
 export function EarnestMoneyView({
@@ -107,7 +107,7 @@ export function EarnestMoneyView({
       isPreset && (PRESET_EMD_WORK_ORDERS as readonly string[]).includes(presetLabel);
     const wo = isPreset ? undefined : workOrders.find((w) => w.id === createForm.workOrderId);
     if (!isValidPreset && !wo) {
-      setFormError('Please select a Work Order or choose APDCL, GMC, or PWD.');
+      setFormError('Please select a Work Order or choose APDCL, GMC, PWD, or Other.');
       return;
     }
     const dep = Number(createForm.depositedAmount || 0);
