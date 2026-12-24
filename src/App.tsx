@@ -159,7 +159,7 @@ function DashboardShell() {
   useEffect(() => {
     if (
       user &&
-      ((!isAdmin && (activeSection === 'database' || activeSection === 'settings')) ||
+      ((!isAdmin && activeSection === 'database') ||
         (isRestrictedOperator && activeSection === 'documents'))
     ) {
       setActiveSection('overview');
@@ -654,7 +654,7 @@ function DashboardShell() {
             <DatabaseView uid={workspaceUid || user.uid} ops={ops} />
           )}
 
-          {isAdmin && activeSection === 'settings' && (
+          {activeSection === 'settings' && (
             <SettingsView
               user={user}
               workspace={ops.workspace}
