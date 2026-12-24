@@ -1013,6 +1013,31 @@ export function createApiRouter(): Router {
           'ALTER TABLE earnest_money ADD COLUMN chunk_count INT NOT NULL DEFAULT 0 AFTER has_cloud_file',
         ],
         [
+          'work_orders',
+          'file_name',
+          "ALTER TABLE work_orders ADD COLUMN file_name VARCHAR(200) NOT NULL DEFAULT '' AFTER notes",
+        ],
+        [
+          'work_orders',
+          'file_type',
+          "ALTER TABLE work_orders ADD COLUMN file_type VARCHAR(100) NOT NULL DEFAULT '' AFTER file_name",
+        ],
+        [
+          'work_orders',
+          'file_size',
+          'ALTER TABLE work_orders ADD COLUMN file_size BIGINT NOT NULL DEFAULT 0 AFTER file_type',
+        ],
+        [
+          'work_orders',
+          'has_cloud_file',
+          'ALTER TABLE work_orders ADD COLUMN has_cloud_file TINYINT(1) NOT NULL DEFAULT 0 AFTER file_size',
+        ],
+        [
+          'work_orders',
+          'chunk_count',
+          'ALTER TABLE work_orders ADD COLUMN chunk_count INT NOT NULL DEFAULT 0 AFTER has_cloud_file',
+        ],
+        [
           'loans',
           'bank_account_id',
           "ALTER TABLE loans ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode",
@@ -2153,6 +2178,11 @@ export function createApiRouter(): Router {
         targetDate: String(d.target_date ?? ''),
         status: (d.status as WorkOrderStatus) ?? 'Active',
         notes: String(d.notes ?? ''),
+        fileName: String(d.file_name ?? ''),
+        fileType: String(d.file_type ?? ''),
+        fileSize: Number(d.file_size ?? 0),
+        hasCloudFile: Boolean(d.has_cloud_file),
+        chunkCount: Number(d.chunk_count ?? 0),
       }));
 
       const purchaseOrders: PurchaseOrder[] = poRows.map((d) => ({
@@ -2656,8 +2686,8 @@ export function createApiRouter(): Router {
       const id = makeId('wo');
       await pool.query(
         `INSERT INTO work_orders
-         (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes, file_name, file_type, file_size, has_cloud_file, chunk_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -2672,9 +2702,85 @@ export function createApiRouter(): Router {
           String(b.targetDate),
           String(b.status ?? 'Active'),
           clampString(String(b.notes ?? ''), BLUEPRINT_LIMITS.WorkOrder.notes.maxLength),
+          clampString(String(b.fileName ?? ''), BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength),
+          clampString(String(b.fileType ?? ''), BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength),
+          toNonNegNumber(b.fileSize ?? 0),
+          0,
+          0,
         ],
       );
       res.status(201).json({ id });
+    }),
+  );
+
+  router.post(
+    '/work-orders/:id/file',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.workspaceOwnerId;
+      const woId = String(req.params.id);
+      const dataBase64 = String(req.body?.dataBase64 ?? '');
+      if (!dataBase64) {
+        res.status(400).json({ error: 'Missing file payload.' });
+        return;
+      }
+      const buffer = Buffer.from(dataBase64, 'base64');
+      if (buffer.length === 0) {
+        res.status(400).json({ error: 'Uploaded PDF file is empty.' });
+        return;
+      }
+      if (buffer.length > BLUEPRINT_LIMITS.FirmDocument.maxFileBytes) {
+        res.status(400).json({ error: 'Work Order PDF must be 25 MB or less.' });
+        return;
+      }
+
+      const [ownerRows] = await pool.query<RowDataPacket[]>(
+        'SELECT id FROM work_orders WHERE id = ? AND owner_id = ? LIMIT 1',
+        [woId, uid],
+      );
+      if (!ownerRows[0]) {
+        res.status(404).json({ error: 'Work order record not found.' });
+        return;
+      }
+
+      const fileName = clampString(String(req.body?.fileName ?? 'work-order.pdf'), 200);
+      const fileType = clampString(String(req.body?.fileType ?? 'application/pdf'), 100);
+
+      await pool.query(
+        `INSERT INTO firm_document_files (doc_id, owner_id, file_name, file_type, file_size, file_data)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           file_name = VALUES(file_name),
+           file_type = VALUES(file_type),
+           file_size = VALUES(file_size),
+           file_data = VALUES(file_data)`,
+        [woId, uid, fileName, fileType, buffer.length, buffer],
+      );
+      await pool.query(
+        'UPDATE work_orders SET file_name = ?, file_type = ?, file_size = ?, has_cloud_file = 1, chunk_count = 1 WHERE id = ? AND owner_id = ?',
+        [fileName, fileType, buffer.length, woId, uid],
+      );
+      res.json({ ok: true, chunkCount: 1, fileSize: buffer.length });
+    }),
+  );
+
+  router.get(
+    '/work-orders/:id/file',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.workspaceOwnerId;
+      const [rows] = await pool.query<RowDataPacket[]>(
+        'SELECT file_name, file_type, file_data FROM firm_document_files WHERE doc_id = ? AND owner_id = ? LIMIT 1',
+        [req.params.id, uid],
+      );
+      const row = rows[0];
+      if (!row || !row.file_data) {
+        res.status(404).json({ error: 'Work order PDF document not found.' });
+        return;
+      }
+      const fileType = String(row.file_type || 'application/pdf');
+      const fileName = String(row.file_name || 'work-order.pdf').replace(/["\r\n]/g, '');
+      res.setHeader('Content-Type', fileType);
+      res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+      res.send(row.file_data);
     }),
   );
 
@@ -2738,9 +2844,14 @@ export function createApiRouter(): Router {
   router.delete(
     '/work-orders/:id',
     asyncHandler(async (req, res) => {
+      const uid = req.authUser!.workspaceOwnerId;
+      await pool.query('DELETE FROM firm_document_files WHERE doc_id = ? AND owner_id = ?', [
+        req.params.id,
+        uid,
+      ]);
       await pool.query('DELETE FROM work_orders WHERE id = ? AND owner_id = ?', [
         req.params.id,
-        req.authUser!.workspaceOwnerId,
+        uid,
       ]);
       res.json({ ok: true });
     }),

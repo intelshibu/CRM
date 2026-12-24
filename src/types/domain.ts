@@ -52,6 +52,11 @@ export interface WorkOrder {
   targetDate: string;
   status: WorkOrderStatus;
   notes: string;
+  fileName?: string;
+  fileType?: string;
+  fileSize?: number;
+  hasCloudFile?: boolean;
+  chunkCount?: number;
 }
 
 export interface PurchaseOrder {

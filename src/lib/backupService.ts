@@ -124,6 +124,33 @@ export async function exportDatabaseBackup(
       });
     }
   }
+  for (const woItem of opsSnapshot.workOrders) {
+    if (!woItem.fileName && !woItem.hasCloudFile && !(woItem.chunkCount && woItem.chunkCount > 0)) {
+      continue;
+    }
+    let fileResult = await getDocumentFile(woItem.id);
+    if (!fileResult && (woItem.hasCloudFile || (woItem.chunkCount && woItem.chunkCount > 0))) {
+      fileResult = await downloadDocumentFromCloud(
+        uid,
+        {
+          id: woItem.id,
+          fileName: woItem.fileName || 'work-order.pdf',
+          fileType: woItem.fileType || 'application/pdf',
+        },
+        'workOrders',
+      );
+    }
+    if (fileResult && fileResult.blob.size > 0) {
+      const base64Data = await blobToBase64(fileResult.blob);
+      firmDocumentFiles.push({
+        docId: woItem.id,
+        fileName: fileResult.fileName || woItem.fileName || 'work-order.pdf',
+        fileType: fileResult.fileType || woItem.fileType || 'application/pdf',
+        fileSize: fileResult.blob.size,
+        base64Data,
+      });
+    }
+  }
 
   const payload: ErpBackupPayload = {
     format: 'shiv-erp-backup',

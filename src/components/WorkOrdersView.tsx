@@ -1,8 +1,23 @@
-import React, { useMemo, useState } from 'react';
-import { FileDown, FileSpreadsheet, Lock, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Download,
+  Eye,
+  FileDown,
+  FileSpreadsheet,
+  FileText,
+  Lock,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  attachWorkOrderFile,
   createWorkOrder,
   deleteWorkOrder,
+  downloadWorkOrderFile,
   updateWorkOrder,
 } from '../lib/firestoreService';
 import { exportWorkOrdersAndPosExcel } from '../lib/excelExport';
@@ -22,6 +37,19 @@ interface WorkOrdersViewProps {
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   readOnly?: boolean;
+}
+
+const MAX_PDF_BYTES = BLUEPRINT_LIMITS.FirmDocument.maxFileBytes;
+
+function isPdfFile(file: File): boolean {
+  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+}
+
+function formatFileSize(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export function WorkOrdersView({
@@ -49,8 +77,27 @@ export function WorkOrdersView({
     status: 'Active' as WorkOrderStatus,
     notes: '',
   });
+  const [selectedPdf, setSelectedPdf] = useState<File | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const rowPdfInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingAttachIdRef = useRef<string | null>(null);
+
   const [woSaving, setWoSaving] = useState(false);
   const [woError, setWoError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [attachingId, setAttachingId] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const [previewWo, setPreviewWo] = useState<WorkOrder | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewMissing, setPreviewMissing] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   const filteredWos = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -62,7 +109,8 @@ export function WorkOrdersView({
           w.workOrderNo.toLowerCase().includes(q) ||
           w.poNumber.toLowerCase().includes(q) ||
           w.title.toLowerCase().includes(q) ||
-          w.clientName.toLowerCase().includes(q)
+          w.clientName.toLowerCase().includes(q) ||
+          (w.fileName ?? '').toLowerCase().includes(q)
         );
       })
       .sort((a, b) => (b.workOrderDate || b.startDate).localeCompare(a.workOrderDate || a.startDate));
@@ -83,6 +131,10 @@ export function WorkOrdersView({
       status: 'Active',
       notes: '',
     });
+    setSelectedPdf(null);
+    if (pdfInputRef.current) {
+      pdfInputRef.current.value = '';
+    }
     setWoError(null);
     setWoModalOpen(true);
   };
@@ -102,8 +154,41 @@ export function WorkOrdersView({
       status: wo.status,
       notes: wo.notes,
     });
+    setSelectedPdf(null);
+    if (pdfInputRef.current) {
+      pdfInputRef.current.value = '';
+    }
     setWoError(null);
     setWoModalOpen(true);
+  };
+
+  const handleModalPdfChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    if (!file) {
+      setSelectedPdf(null);
+      return;
+    }
+    if (!isPdfFile(file)) {
+      setWoError('Work Order Document must be a PDF file (.pdf).');
+      e.target.value = '';
+      setSelectedPdf(null);
+      return;
+    }
+    if (file.size > MAX_PDF_BYTES) {
+      setWoError('Work Order PDF size must be 25 MB or less.');
+      e.target.value = '';
+      setSelectedPdf(null);
+      return;
+    }
+    setWoError(null);
+    setSelectedPdf(file);
+  };
+
+  const clearSelectedPdf = () => {
+    setSelectedPdf(null);
+    if (pdfInputRef.current) {
+      pdfInputRef.current.value = '';
+    }
   };
 
   const handleSaveWo = async (e: React.FormEvent) => {
@@ -116,32 +201,41 @@ export function WorkOrdersView({
     setWoSaving(true);
     try {
       if (editingWo) {
-        await updateWorkOrder(editingWo.id, {
-          workOrderDate: woForm.workOrderDate,
-          poNumber: woForm.poNumber,
-          poDate: woForm.poDate,
-          title: woForm.title,
-          clientName: woForm.clientName,
-          contractValue: Number(woForm.contractValue || 0),
-          startDate: editingWo.startDate || woForm.workOrderDate,
-          targetDate: editingWo.targetDate || woForm.workOrderDate,
-          status: woForm.status,
-          notes: woForm.notes,
-        });
+        await updateWorkOrder(
+          editingWo.id,
+          {
+            workOrderDate: woForm.workOrderDate,
+            poNumber: woForm.poNumber,
+            poDate: woForm.poDate,
+            title: woForm.title,
+            clientName: woForm.clientName,
+            contractValue: Number(woForm.contractValue || 0),
+            startDate: editingWo.startDate || woForm.workOrderDate,
+            targetDate: editingWo.targetDate || woForm.workOrderDate,
+            status: woForm.status,
+            notes: woForm.notes,
+          },
+          selectedPdf,
+          uid,
+        );
       } else {
-        await createWorkOrder(uid, {
-          workOrderNo: woForm.workOrderNo,
-          workOrderDate: woForm.workOrderDate,
-          poNumber: woForm.poNumber,
-          poDate: woForm.poDate,
-          title: woForm.title,
-          clientName: woForm.clientName,
-          contractValue: Number(woForm.contractValue || 0),
-          startDate: woForm.workOrderDate,
-          targetDate: woForm.workOrderDate,
-          status: woForm.status,
-          notes: woForm.notes,
-        });
+        await createWorkOrder(
+          uid,
+          {
+            workOrderNo: woForm.workOrderNo,
+            workOrderDate: woForm.workOrderDate,
+            poNumber: woForm.poNumber,
+            poDate: woForm.poDate,
+            title: woForm.title,
+            clientName: woForm.clientName,
+            contractValue: Number(woForm.contractValue || 0),
+            startDate: woForm.workOrderDate,
+            targetDate: woForm.workOrderDate,
+            status: woForm.status,
+            notes: woForm.notes,
+          },
+          selectedPdf,
+        );
       }
       setWoModalOpen(false);
     } catch (err) {
@@ -151,8 +245,124 @@ export function WorkOrdersView({
     }
   };
 
+  const triggerRowPdfUpload = (woId: string) => {
+    setActionNotice(null);
+    pendingAttachIdRef.current = woId;
+    if (rowPdfInputRef.current) {
+      rowPdfInputRef.current.value = '';
+      rowPdfInputRef.current.click();
+    }
+  };
+
+  const handleRowPdfChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    const woId = pendingAttachIdRef.current;
+    pendingAttachIdRef.current = null;
+    e.target.value = '';
+    if (!file || !woId) return;
+
+    if (!isPdfFile(file)) {
+      setActionNotice('Work Order Document must be a PDF file (.pdf).');
+      return;
+    }
+    if (file.size > MAX_PDF_BYTES) {
+      setActionNotice('Work Order PDF size must be 25 MB or less.');
+      return;
+    }
+
+    setAttachingId(woId);
+    try {
+      await attachWorkOrderFile(uid, woId, file);
+    } catch (err) {
+      setActionNotice(err instanceof Error ? err.message : 'Failed to upload Work Order PDF.');
+    } finally {
+      setAttachingId(null);
+    }
+  };
+
+  const handlePreview = async (wo: WorkOrder) => {
+    setActionNotice(null);
+    setPreviewError(null);
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(null);
+    }
+    setPreviewWo(wo);
+    setPreviewMissing(false);
+    try {
+      const fileRec = await downloadWorkOrderFile(uid, wo);
+      if (!fileRec) {
+        setPreviewMissing(true);
+        return;
+      }
+      setPreviewUrl(URL.createObjectURL(fileRec.blob));
+    } catch (err) {
+      setPreviewError(
+        err instanceof Error ? err.message : 'Unable to load Work Order PDF from storage.',
+      );
+      setPreviewMissing(true);
+    }
+  };
+
+  const handleDownload = async (wo: WorkOrder) => {
+    setActionNotice(null);
+    setDownloadingId(wo.id);
+    try {
+      const fileRec = await downloadWorkOrderFile(uid, wo);
+      if (!fileRec) {
+        setActionNotice(
+          `Work Order PDF for "${wo.workOrderNo}" was not found. Use Upload / Replace PDF to attach it.`,
+        );
+        return;
+      }
+      const url = URL.createObjectURL(fileRec.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileRec.fileName || wo.fileName || `${wo.workOrderNo}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setActionNotice('Unable to retrieve Work Order PDF from storage. Please try again.');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const closePreview = () => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(null);
+    }
+    setPreviewWo(null);
+    setPreviewMissing(false);
+    setPreviewError(null);
+  };
+
   return (
     <div className="space-y-5">
+      <input
+        ref={rowPdfInputRef}
+        type="file"
+        accept=".pdf,application/pdf"
+        onChange={handleRowPdfChange}
+        className="hidden"
+      />
+
+      {actionNotice && (
+        <div className="p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-800 flex items-center justify-between gap-3">
+          <span>{actionNotice}</span>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="text-xs font-semibold underline cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Toolbar */}
       <div className="bg-white border border-slate-200 rounded-lg p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4 min-w-0">
         <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto min-w-0">
@@ -225,13 +435,14 @@ export function WorkOrdersView({
                 <th className="py-3 px-4">Project & Client</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">Contract Value</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                <th className="py-3 px-4 whitespace-nowrap">Document (PDF)</th>
                 {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filteredWos.length === 0 ? (
                 <tr>
-                  <td colSpan={readOnly ? 5 : 6} className="py-12 px-4 text-center text-slate-500">
+                  <td colSpan={readOnly ? 6 : 7} className="py-12 px-4 text-center text-slate-500">
                     {readOnly
                       ? 'No work orders match the current view.'
                       : 'No work orders match the current view. Click “New Work Order” to create one.'}
@@ -240,6 +451,8 @@ export function WorkOrdersView({
               ) : (
                 filteredWos.map((wo) => {
                   const isTerminal = wo.status === 'Completed' || wo.status === 'Cancelled';
+                  const hasPdf = Boolean(wo.hasCloudFile || wo.fileName);
+                  const isAttaching = attachingId === wo.id;
                   return (
                     <tr key={wo.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3 px-4 whitespace-nowrap">
@@ -281,6 +494,55 @@ export function WorkOrdersView({
                           {wo.status}
                         </span>
                       </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {hasPdf ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handlePreview(wo)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                              title={wo.fileName || 'View Work Order PDF'}
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span className="max-w-[120px] truncate">
+                                {wo.fileName || 'View PDF'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={downloadingId === wo.id}
+                              onClick={() => void handleDownload(wo)}
+                              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 rounded cursor-pointer"
+                              title="Download Work Order PDF"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </button>
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                disabled={isAttaching}
+                                onClick={() => triggerRowPdfUpload(wo.id)}
+                                className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 rounded cursor-pointer"
+                                title="Replace Work Order PDF"
+                              >
+                                <Upload className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        ) : !readOnly ? (
+                          <button
+                            type="button"
+                            disabled={isAttaching}
+                            onClick={() => triggerRowPdfUpload(wo.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 border border-slate-200 rounded transition-colors cursor-pointer"
+                          >
+                            <Upload className="w-3 h-3" />
+                            <span>{isAttaching ? 'Uploading...' : 'Upload PDF'}</span>
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
                       {!readOnly && (
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
@@ -296,7 +558,7 @@ export function WorkOrdersView({
                             )}
                             <button
                               type="button"
-                              onClick={() => deleteWorkOrder(wo.id)}
+                              onClick={() => deleteWorkOrder(wo.id, uid)}
                               className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
                               title="Delete Work Order"
                             >
@@ -429,6 +691,47 @@ export function WorkOrdersView({
           </div>
 
           <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              {editingWo ? 'Replace Work Order Document (PDF)' : 'Upload Work Order Document (PDF)'}
+            </label>
+            <div className="border border-dashed border-slate-300 rounded-md p-3 bg-slate-50">
+              <input
+                ref={pdfInputRef}
+                type="file"
+                accept=".pdf,application/pdf"
+                onChange={handleModalPdfChange}
+                className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-black file:text-white hover:file:bg-red-600 file:transition-colors file:cursor-pointer cursor-pointer"
+              />
+              {selectedPdf ? (
+                <div className="mt-2 flex items-center justify-between gap-2 text-[11px] font-mono text-emerald-700 font-medium">
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {selectedPdf.name} ({formatFileSize(selectedPdf.size)})
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={clearSelectedPdf}
+                    className="inline-flex items-center gap-0.5 text-slate-500 hover:text-red-700 font-sans cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Remove</span>
+                  </button>
+                </div>
+              ) : editingWo?.fileName ? (
+                <div className="text-[11px] font-mono text-slate-600 mt-2">
+                  Current PDF: {editingWo.fileName} ({formatFileSize(editingWo.fileSize)})
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-500 mt-2">
+                  Optional. Accepted format: PDF (.pdf) up to 25 MB.
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Notes</label>
             <textarea
               rows={2}
@@ -452,10 +755,85 @@ export function WorkOrdersView({
               disabled={woSaving}
               className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
             >
-              {woSaving ? 'Saving...' : editingWo ? 'Save Changes' : 'Create Work Order'}
+              {woSaving
+                ? selectedPdf
+                  ? 'Uploading PDF...'
+                  : 'Saving...'
+                : editingWo
+                  ? 'Save Changes'
+                  : 'Create Work Order'}
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Preview Work Order PDF Modal */}
+      <Modal
+        open={Boolean(previewWo)}
+        onClose={closePreview}
+        title={previewWo ? `Work Order Document — ${previewWo.workOrderNo}` : 'Work Order Document Preview'}
+        subtitle={
+          previewWo?.fileName
+            ? `${previewWo.fileName} · ${formatFileSize(previewWo.fileSize)}`
+            : 'PDF Document'
+        }
+      >
+        <div className="space-y-4">
+          {previewMissing ? (
+            <div className="p-6 bg-slate-50 border border-slate-200 rounded-md text-center space-y-2">
+              <p className="text-sm font-medium text-slate-800">
+                {previewError ? 'Could not retrieve Work Order PDF' : 'Work Order PDF not found in storage'}
+              </p>
+              <p className="text-xs text-slate-500">
+                {previewError ?? 'Upload or replace the PDF document to view it across devices.'}
+              </p>
+            </div>
+          ) : previewUrl ? (
+            <iframe
+              title={previewWo?.fileName ?? 'Work Order PDF Preview'}
+              src={previewUrl}
+              className="w-full h-[60vh] border border-slate-200 rounded-md bg-white"
+            />
+          ) : (
+            <div className="py-12 text-center text-xs text-slate-500">
+              Loading Work Order PDF...
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            {!readOnly && previewWo && previewMissing && (
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = previewWo.id;
+                  closePreview();
+                  triggerRowPdfUpload(targetId);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Upload / Replace PDF</span>
+              </button>
+            )}
+            {previewWo && !previewMissing && (
+              <button
+                type="button"
+                onClick={() => void handleDownload(previewWo)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-600 text-white text-xs font-semibold rounded-md cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download PDF</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={closePreview}
+              className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

@@ -120,6 +120,25 @@
           "minLength": 0,
           "maxLength": 500
         },
+        "fileName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "fileType": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "fileSize": {
+          "type": "number"
+        },
+        "hasCloudFile": {
+          "type": "boolean"
+        },
+        "chunkCount": {
+          "type": "number"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -2179,6 +2198,10 @@
     "/workOrders/{workOrderId}": {
       "schema": { "$ref": "#/entities/WorkOrder" },
       "description": "Contracted work order records owned by the authenticated user."
+    },
+    "/workOrders/{workOrderId}/fileChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/FirmDocumentChunk" },
+      "description": "Chunked base64 payloads for Work Order PDF documents up to 25 MB."
     },
     "/purchaseOrders/{poId}": {
       "schema": { "$ref": "#/entities/PurchaseOrder" },

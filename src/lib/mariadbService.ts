@@ -210,12 +210,23 @@ export async function upsertWorkspaceProfileMaria(input: {
 
 export async function createWorkOrderMaria(
   input: Omit<WorkOrder, 'id' | 'ownerId'>,
+  file?: File | null,
 ): Promise<string> {
   const res = await apiRequest<{ id: string }>('/api/work-orders', {
     method: 'POST',
-    body: JSON.stringify(input),
+    body: JSON.stringify({
+      ...input,
+      fileName: file ? file.name : input.fileName ?? '',
+      fileType: file ? file.type || 'application/pdf' : input.fileType ?? '',
+      fileSize: file ? file.size : input.fileSize ?? 0,
+    }),
   });
-  notifyOperationsRefresh();
+  if (file) {
+    await saveDocumentFile(res.id, file);
+    await attachWorkOrderFileMaria(res.id, file);
+  } else {
+    notifyOperationsRefresh();
+  }
   return res.id;
 }
 
@@ -234,12 +245,45 @@ export async function updateWorkOrderMaria(
     | 'status'
     | 'notes'
   >,
+  file?: File | null,
 ): Promise<void> {
   await apiRequest(`/api/work-orders/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(input),
   });
+  if (file) {
+    await attachWorkOrderFileMaria(id, file);
+  } else {
+    notifyOperationsRefresh();
+  }
+}
+
+export async function attachWorkOrderFileMaria(
+  id: string,
+  file: File,
+): Promise<void> {
+  const dataBase64 = arrayBufferToBase64(await file.arrayBuffer());
+  await saveDocumentFile(id, file);
+  await apiRequest<{ ok: boolean }>(`/api/work-orders/${encodeURIComponent(id)}/file`, {
+    method: 'POST',
+    body: JSON.stringify({
+      fileName: file.name,
+      fileType: file.type || 'application/pdf',
+      dataBase64,
+    }),
+  });
   notifyOperationsRefresh();
+}
+
+export async function downloadWorkOrderFileFromMaria(
+  entry: Pick<WorkOrder, 'id' | 'fileName' | 'fileType'>,
+): Promise<{ fileName: string; fileType: string; blob: Blob } | null> {
+  const blob = await apiFetchBlob(`/api/work-orders/${encodeURIComponent(entry.id)}/file`);
+  if (!blob) return null;
+  const fileName = entry.fileName || 'work-order.pdf';
+  const fileType = entry.fileType || blob.type || 'application/pdf';
+  await saveDocumentBlob(entry.id, blob, fileName, fileType);
+  return { fileName, fileType, blob };
 }
 
 export async function updateWorkOrderStatusMaria(
@@ -255,6 +299,7 @@ export async function updateWorkOrderStatusMaria(
 
 export async function deleteWorkOrderMaria(id: string): Promise<void> {
   await apiRequest(`/api/work-orders/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  await deleteDocumentFile(id);
   notifyOperationsRefresh();
 }
 

@@ -21,6 +21,7 @@ import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   adjustInventoryQuantityMaria,
   attachEarnestMoneyFileMaria,
+  attachWorkOrderFileMaria,
   createBankAccountMaria,
   createBankTransactionMaria,
   createEarnestMoneyMaria,
@@ -59,6 +60,7 @@ import {
   deleteWorkOrderMaria,
   downloadDocumentFromMaria,
   downloadEarnestMoneyFileFromMaria,
+  downloadWorkOrderFileFromMaria,
   recordEarnestWithdrawalMaria,
   recordLoanPaymentMaria,
   releaseInvoiceGstMaria,
@@ -366,6 +368,11 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       targetDate: String(d.targetDate ?? ''),
       status: (d.status as WorkOrderStatus) ?? 'Active',
       notes: String(d.notes ?? ''),
+      fileName: String(d.fileName ?? ''),
+      fileType: String(d.fileType ?? ''),
+      fileSize: Number(d.fileSize ?? 0),
+      hasCloudFile: Boolean(d.hasCloudFile),
+      chunkCount: Number(d.chunkCount ?? 0),
     }));
 
     subscribeList<PurchaseOrder>('purchaseOrders', setPurchaseOrders, (id, d) => ({
@@ -1016,10 +1023,11 @@ export async function updateWorkspaceOwnerPhoto(
 export async function createWorkOrder(
   uid: string,
   input: Omit<WorkOrder, 'id' | 'ownerId'>,
+  file?: File | null,
 ): Promise<string> {
   assertAdminAccess();
   if (IS_MARIADB_MODE) {
-    return createWorkOrderMaria(input);
+    return createWorkOrderMaria(input, file);
   }
   const id = makeId('wo');
   const path = `workOrders/${id}`;
@@ -1029,6 +1037,13 @@ export async function createWorkOrder(
   if (!isValidOptionalDateStr(input.poDate)) {
     throw new Error('P.O. Date must use YYYY-MM-DD format.');
   }
+  if (file) {
+    if (file.size > BLUEPRINT_LIMITS.FirmDocument.maxFileBytes) {
+      throw new Error('Work Order PDF must be 25 MB or less.');
+    }
+    await saveDocumentFile(id, file);
+  }
+  let createdParent = false;
   try {
     await setDoc(doc(db, 'workOrders', id), {
       ownerId: uid,
@@ -1043,12 +1058,43 @@ export async function createWorkOrder(
       targetDate: input.targetDate,
       status: input.status,
       notes: clampString(input.notes, BLUEPRINT_LIMITS.WorkOrder.notes.maxLength),
+      fileName: clampString(
+        file ? file.name : String(input.fileName ?? ''),
+        BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength,
+      ),
+      fileType: clampString(
+        file ? file.type || 'application/pdf' : String(input.fileType ?? ''),
+        BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength,
+      ),
+      fileSize: toNonNegNumber(file ? file.size : input.fileSize ?? 0),
+      hasCloudFile: false,
+      chunkCount: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    createdParent = true;
+
+    if (file) {
+      const { chunkCount } = await uploadDocumentChunks(uid, id, file, 'workOrders');
+      await updateDoc(doc(db, 'workOrders', id), {
+        hasCloudFile: true,
+        chunkCount,
+        updatedAt: serverTimestamp(),
+      });
+    }
     notifyFirebaseRefresh('workOrders');
     return id;
   } catch (error) {
+    if (createdParent) {
+      try {
+        await deleteDoc(doc(db, 'workOrders', id));
+      } catch {
+        // Ignore rollback failure
+      }
+    }
+    if (file) {
+      await deleteDocumentFile(id);
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -1068,10 +1114,12 @@ export async function updateWorkOrder(
     | 'status'
     | 'notes'
   >,
+  file?: File | null,
+  uid?: string,
 ): Promise<void> {
   assertAdminAccess();
   if (IS_MARIADB_MODE) {
-    return updateWorkOrderMaria(id, input);
+    return updateWorkOrderMaria(id, input, file);
   }
   const path = `workOrders/${id}`;
   if (!isValidDateStr(input.workOrderDate) || !isValidDateStr(input.startDate) || !isValidDateStr(input.targetDate)) {
@@ -1080,7 +1128,19 @@ export async function updateWorkOrder(
   if (!isValidOptionalDateStr(input.poDate)) {
     throw new Error('P.O. Date must use YYYY-MM-DD format.');
   }
+  if (file && file.size > BLUEPRINT_LIMITS.FirmDocument.maxFileBytes) {
+    throw new Error('Work Order PDF must be 25 MB or less.');
+  }
   try {
+    let chunkCount = 0;
+    let previousChunkIds: string[] = [];
+    if (file && uid) {
+      await saveDocumentFile(id, file);
+      const uploaded = await uploadDocumentChunks(uid, id, file, 'workOrders');
+      chunkCount = uploaded.chunkCount;
+      previousChunkIds = uploaded.previousChunkIds;
+    }
+
     await updateDoc(doc(db, 'workOrders', id), {
       workOrderDate: input.workOrderDate,
       poNumber: clampString(input.poNumber, BLUEPRINT_LIMITS.WorkOrder.poNumber.maxLength),
@@ -1092,12 +1152,94 @@ export async function updateWorkOrder(
       targetDate: input.targetDate,
       status: input.status,
       notes: clampString(input.notes, BLUEPRINT_LIMITS.WorkOrder.notes.maxLength),
+      ...(file && uid
+        ? {
+            fileName: clampString(file.name, BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength),
+            fileType: clampString(
+              file.type || 'application/pdf',
+              BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength,
+            ),
+            fileSize: toNonNegNumber(file.size),
+            hasCloudFile: true,
+            chunkCount,
+          }
+        : {}),
       updatedAt: serverTimestamp(),
     });
+    if (file && uid && previousChunkIds.length > 0) {
+      await deleteChunkDocs(id, uid, previousChunkIds, 'workOrders');
+    }
     notifyFirebaseRefresh('workOrders');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function attachWorkOrderFile(
+  uid: string,
+  id: string,
+  file: File,
+): Promise<void> {
+  assertAdminAccess();
+  if (file.size > BLUEPRINT_LIMITS.FirmDocument.maxFileBytes) {
+    throw new Error('Work Order PDF must be 25 MB or less.');
+  }
+  if (IS_MARIADB_MODE) {
+    return attachWorkOrderFileMaria(id, file);
+  }
+  const path = `workOrders/${id}`;
+  try {
+    await saveDocumentFile(id, file);
+    const { chunkCount, previousChunkIds } = await uploadDocumentChunks(
+      uid,
+      id,
+      file,
+      'workOrders',
+    );
+    await updateDoc(doc(db, 'workOrders', id), {
+      fileName: clampString(file.name, BLUEPRINT_LIMITS.FirmDocument.fileName.maxLength),
+      fileType: clampString(
+        file.type || 'application/pdf',
+        BLUEPRINT_LIMITS.FirmDocument.fileType.maxLength,
+      ),
+      fileSize: toNonNegNumber(file.size),
+      hasCloudFile: true,
+      chunkCount,
+      updatedAt: serverTimestamp(),
+    });
+    if (previousChunkIds.length > 0) {
+      await deleteChunkDocs(id, uid, previousChunkIds, 'workOrders');
+    }
+    notifyFirebaseRefresh('workOrders');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function downloadWorkOrderFile(
+  uid: string,
+  entry: Pick<WorkOrder, 'id' | 'fileName' | 'fileType' | 'hasCloudFile' | 'chunkCount'>,
+): Promise<{ fileName: string; fileType: string; blob: Blob } | null> {
+  const localRec = await getDocumentFile(entry.id);
+  if (localRec) {
+    return localRec;
+  }
+  if (IS_MARIADB_MODE) {
+    return downloadWorkOrderFileFromMaria({
+      id: entry.id,
+      fileName: entry.fileName || 'work-order.pdf',
+      fileType: entry.fileType || 'application/pdf',
+    });
+  }
+  return downloadDocumentFromCloud(
+    uid,
+    {
+      id: entry.id,
+      fileName: entry.fileName || 'work-order.pdf',
+      fileType: entry.fileType || 'application/pdf',
+    },
+    'workOrders',
+  );
 }
 
 export async function updateWorkOrderStatus(id: string, status: WorkOrderStatus): Promise<void> {
@@ -1117,14 +1259,18 @@ export async function updateWorkOrderStatus(id: string, status: WorkOrderStatus)
   }
 }
 
-export async function deleteWorkOrder(id: string): Promise<void> {
+export async function deleteWorkOrder(id: string, uid?: string): Promise<void> {
   assertAdminAccess();
   if (IS_MARIADB_MODE) {
     return deleteWorkOrderMaria(id);
   }
   const path = `workOrders/${id}`;
   try {
+    if (uid) {
+      await deleteChunkDocs(id, uid, undefined, 'workOrders');
+    }
     await deleteDoc(doc(db, 'workOrders', id));
+    await deleteDocumentFile(id);
     notifyFirebaseRefresh('workOrders');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -2958,7 +3104,7 @@ async function deleteChunkDocs(
   docId: string,
   uid: string,
   chunkIds?: string[],
-  parentCollection: 'firmDocuments' | 'earnestMoney' = 'firmDocuments',
+  parentCollection: 'firmDocuments' | 'earnestMoney' | 'workOrders' = 'firmDocuments',
 ): Promise<void> {
   let idsToDelete = chunkIds;
   if (!idsToDelete) {
@@ -2984,7 +3130,7 @@ async function uploadDocumentChunks(
   uid: string,
   docId: string,
   blob: Blob,
-  parentCollection: 'firmDocuments' | 'earnestMoney' = 'firmDocuments',
+  parentCollection: 'firmDocuments' | 'earnestMoney' | 'workOrders' = 'firmDocuments',
 ): Promise<{ chunkCount: number; newChunkIds: string[]; previousChunkIds: string[] }> {
   if (blob.size > BLUEPRINT_LIMITS.FirmDocument.maxFileBytes) {
     throw new Error('File size must be 25 MB or less.');
@@ -3044,12 +3190,16 @@ async function uploadDocumentChunks(
 export async function downloadDocumentFromCloud(
   uid: string,
   docItem: Pick<FirmDocument, 'id' | 'fileName' | 'fileType'>,
-  parentCollection: 'firmDocuments' | 'earnestMoney' = 'firmDocuments',
+  parentCollection: 'firmDocuments' | 'earnestMoney' | 'workOrders' = 'firmDocuments',
 ): Promise<{ fileName: string; fileType: string; blob: Blob } | null> {
   if (IS_MARIADB_MODE) {
-    return parentCollection === 'earnestMoney'
-      ? downloadEarnestMoneyFileFromMaria(docItem)
-      : downloadDocumentFromMaria(docItem);
+    if (parentCollection === 'earnestMoney') {
+      return downloadEarnestMoneyFileFromMaria(docItem);
+    }
+    if (parentCollection === 'workOrders') {
+      return downloadWorkOrderFileFromMaria(docItem);
+    }
+    return downloadDocumentFromMaria(docItem);
   }
   const path = `${parentCollection}/${docItem.id}/fileChunks`;
   try {

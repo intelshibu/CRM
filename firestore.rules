@@ -178,7 +178,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'workOrderNo', 'workOrderDate', 'poNumber', 'poDate',
           'title', 'clientName', 'contractValue',
-          'startDate', 'targetDate', 'status', 'notes', 'createdAt', 'updatedAt'
+          'startDate', 'targetDate', 'status', 'notes',
+          'fileName', 'fileType', 'fileSize', 'hasCloudFile', 'chunkCount',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -192,7 +194,12 @@ service cloud.firestore {
         && isValidDateString(data.startDate)
         && isValidDateString(data.targetDate)
         && data.status in ['Active', 'On Hold', 'Completed', 'Cancelled']
-        && data.notes is string && data.notes.size() <= 500;
+        && data.notes is string && data.notes.size() <= 500
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 200))
+        && (!('fileType' in data) || (data.fileType is string && data.fileType.size() <= 100))
+        && (!('fileSize' in data) || isNonNegNumber(data.fileSize))
+        && (!('hasCloudFile' in data) || data.hasCloudFile is bool)
+        && (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 60));
     }
 
     function isValidPurchaseOrder(data) {
@@ -776,6 +783,11 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Relational Ownership Helpers
     // -------------------------------------------------------------------------
+    function canReadWorkOrder(workOrderId) {
+      return exists(/databases/$(database)/documents/workOrders/$(workOrderId))
+        && canReadWorkspace(get(/databases/$(database)/documents/workOrders/$(workOrderId)).data.ownerId);
+    }
+
     function ownsWorkOrder(workOrderId) {
       return exists(/databases/$(database)/documents/workOrders/$(workOrderId))
         && canWriteWorkspace(get(/databases/$(database)/documents/workOrders/$(workOrderId)).data.ownerId);
@@ -899,18 +911,57 @@ service cloud.firestore {
         && isValidCreateTimestamps(incoming());
       allow update: if isVerifiedUser() && isValidId(workOrderId)
         && canWriteWorkspace(existing().ownerId)
-        && !(existing().status in ['Completed', 'Cancelled'])
         && isValidWorkOrder(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
         && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'workOrderDate', 'poNumber', 'poDate', 'title', 'clientName',
-            'contractValue', 'startDate', 'targetDate', 'status', 'notes', 'updatedAt'
-          ])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['hasCloudFile', 'chunkCount', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['fileName', 'fileType', 'fileSize', 'hasCloudFile', 'chunkCount', 'updatedAt'])
+          || (
+            !(existing().status in ['Completed', 'Cancelled'])
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'workOrderDate', 'poNumber', 'poDate', 'title', 'clientName',
+                'contractValue', 'startDate', 'targetDate', 'status', 'notes', 'updatedAt'
+              ])
+              || incoming().diff(existing()).affectedKeys().hasOnly([
+                'workOrderDate', 'poNumber', 'poDate', 'title', 'clientName',
+                'contractValue', 'startDate', 'targetDate', 'status', 'notes',
+                'fileName', 'fileType', 'fileSize', 'hasCloudFile', 'chunkCount', 'updatedAt'
+              ])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          )
         );
       allow delete: if isVerifiedUser() && isValidId(workOrderId) && canWriteWorkspace(existing().ownerId);
+
+      match /fileChunks/{chunkId} {
+        allow get: if isValidId(workOrderId) && isValidId(chunkId)
+          && canReadWorkspace(existing().ownerId)
+          && canReadWorkOrder(workOrderId);
+        allow list: if isSignedIn()
+          && canReadWorkspace(resource.data.ownerId)
+          && canReadWorkOrder(workOrderId);
+        allow create: if isVerifiedUser() && isValidId(workOrderId) && isValidId(chunkId)
+          && isValidFirmDocumentChunk(incoming())
+          && incoming().docId == workOrderId
+          && isValidCreateTimestamps(incoming())
+          && ownsWorkOrder(workOrderId);
+        allow update: if isVerifiedUser() && isValidId(workOrderId) && isValidId(chunkId)
+          && canWriteWorkspace(existing().ownerId)
+          && ownsWorkOrder(workOrderId)
+          && isValidFirmDocumentChunk(incoming())
+          && isValidUpdateTimestamps(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().docId == existing().docId
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'chunkIndex', 'data', 'updatedAt'
+          ]);
+        allow delete: if isValidId(workOrderId) && isValidId(chunkId)
+          && isVerifiedUser()
+          && canWriteWorkspace(existing().ownerId)
+          && ownsWorkOrder(workOrderId);
+      }
     }
 
     match /purchaseOrders/{poId} {
