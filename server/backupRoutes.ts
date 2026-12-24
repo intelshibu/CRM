@@ -232,6 +232,7 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
     ['loan_expenses', 'vendor_id', "ALTER TABLE loan_expenses ADD COLUMN vendor_id VARCHAR(128) NOT NULL DEFAULT '' AFTER project_expense_id"],
     ['loan_expenses', 'vendor_name', "ALTER TABLE loan_expenses ADD COLUMN vendor_name VARCHAR(120) NOT NULL DEFAULT '' AFTER vendor_id"],
     ['loan_expenses', 'status', "ALTER TABLE loan_expenses ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'Paid' AFTER vendor_name"],
+    ['earnest_money', 'interest_rate', 'ALTER TABLE earnest_money ADD COLUMN interest_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00 AFTER deposited_amount'],
     ['invoices', 'gst_hold_status', "ALTER TABLE invoices ADD COLUMN gst_hold_status VARCHAR(16) NOT NULL DEFAULT 'None' AFTER status"],
     ['invoices', 'gst_hold_amount', 'ALTER TABLE invoices ADD COLUMN gst_hold_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER gst_hold_status'],
     ['invoices', 'gst_released_date', "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount"],
@@ -390,6 +391,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         workOrderNo: String(d.work_order_no ?? ''),
         instrumentNo: String(d.instrument_no ?? ''),
         depositedAmount: Number(d.deposited_amount ?? 0),
+        interestRate: Number(d.interest_rate ?? 0),
         depositDate: String(d.deposit_date ?? ''),
         withdrawnAmount: Number(d.withdrawn_amount ?? 0),
         withdrawalDate: String(d.withdrawal_date ?? ''),
@@ -1049,13 +1051,14 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
             ? statusRaw
             : 'Held';
           await conn.query(
-            `INSERT INTO earnest_money (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, deposit_date, withdrawn_amount, withdrawal_date, status, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO earnest_money (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, interest_rate, deposit_date, withdrawn_amount, withdrawal_date, status, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                work_order_id = VALUES(work_order_id),
                work_order_no = VALUES(work_order_no),
                instrument_no = VALUES(instrument_no),
                deposited_amount = VALUES(deposited_amount),
+               interest_rate = VALUES(interest_rate),
                deposit_date = VALUES(deposit_date),
                withdrawn_amount = VALUES(withdrawn_amount),
                withdrawal_date = VALUES(withdrawal_date),
@@ -1068,6 +1071,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.workOrderNo ?? ''), 64),
               clampString(String(d.instrumentNo ?? ''), BLUEPRINT_LIMITS.EarnestMoney.instrumentNo.maxLength),
               toNum(d.depositedAmount),
+              Math.min(100, Math.round(toNum(d.interestRate ?? 0) * 100) / 100),
               clampString(String(d.depositDate ?? ''), 10),
               toNum(d.withdrawnAmount),
               clampString(String(d.withdrawalDate ?? ''), 10),

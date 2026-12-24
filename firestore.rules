@@ -223,8 +223,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'workOrderId', 'workOrderNo', 'instrumentNo', 'depositedAmount',
-          'depositDate', 'withdrawnAmount', 'withdrawalDate', 'status', 'remarks',
-          'createdAt', 'updatedAt'
+          'interestRate', 'depositDate', 'withdrawnAmount', 'withdrawalDate', 'status',
+          'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -232,6 +232,7 @@ service cloud.firestore {
         && data.workOrderNo is string && data.workOrderNo.size() >= 1 && data.workOrderNo.size() <= 64
         && data.instrumentNo is string && data.instrumentNo.size() >= 1 && data.instrumentNo.size() <= 64
         && isNonNegNumber(data.depositedAmount)
+        && (!('interestRate' in data) || (isNonNegNumber(data.interestRate) && data.interestRate <= 100))
         && isValidDateString(data.depositDate)
         && isNonNegNumber(data.withdrawnAmount)
         && data.withdrawnAmount <= data.depositedAmount
@@ -933,7 +934,7 @@ service cloud.firestore {
         && incoming().workOrderId == existing().workOrderId
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['instrumentNo', 'depositedAmount', 'depositDate', 'withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['instrumentNo', 'depositedAmount', 'interestRate', 'depositDate', 'withdrawnAmount', 'withdrawalDate', 'status', 'remarks', 'updatedAt'])
         );
       allow delete: if isVerifiedUser() && isValidId(emdId) && canWriteWorkspace(existing().ownerId);
     }

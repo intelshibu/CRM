@@ -73,6 +73,7 @@ export interface EarnestMoney {
   workOrderNo: string;
   instrumentNo: string;
   depositedAmount: number;
+  interestRate?: number;
   depositDate: string;
   withdrawnAmount: number;
   withdrawalDate: string;

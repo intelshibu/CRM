@@ -385,6 +385,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       workOrderNo: String(d.workOrderNo ?? ''),
       instrumentNo: String(d.instrumentNo ?? ''),
       depositedAmount: Number(d.depositedAmount ?? 0),
+      interestRate: Number(d.interestRate ?? 0),
       depositDate: String(d.depositDate ?? ''),
       withdrawnAmount: Number(d.withdrawnAmount ?? 0),
       withdrawalDate: String(d.withdrawalDate ?? ''),
@@ -1225,6 +1226,7 @@ export async function createEarnestMoney(
   const id = makeId('emd');
   const path = `earnestMoney/${id}`;
   const deposited = toNonNegNumber(input.depositedAmount);
+  const interestRate = Math.min(100, Math.round(toNonNegNumber(input.interestRate ?? 0) * 100) / 100);
   const withdrawn = Math.min(deposited, toNonNegNumber(input.withdrawnAmount));
   if (!isValidDateStr(input.depositDate) || !isValidOptionalDateStr(input.withdrawalDate)) {
     throw new Error('Invalid date format.');
@@ -1236,6 +1238,7 @@ export async function createEarnestMoney(
       workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.EarnestMoney.workOrderNo.maxLength),
       instrumentNo: clampString(input.instrumentNo, BLUEPRINT_LIMITS.EarnestMoney.instrumentNo.maxLength),
       depositedAmount: deposited,
+      interestRate,
       depositDate: input.depositDate,
       withdrawnAmount: withdrawn,
       withdrawalDate: input.withdrawalDate,

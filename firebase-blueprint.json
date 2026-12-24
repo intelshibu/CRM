@@ -243,6 +243,9 @@
         "depositedAmount": {
           "type": "number"
         },
+        "interestRate": {
+          "type": "number"
+        },
         "depositDate": {
           "type": "string",
           "minLength": 10,

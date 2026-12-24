@@ -983,6 +983,11 @@ export function createApiRouter(): Router {
           "ALTER TABLE loan_expenses ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'Paid' AFTER vendor_name",
         ],
         [
+          'earnest_money',
+          'interest_rate',
+          'ALTER TABLE earnest_money ADD COLUMN interest_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00 AFTER deposited_amount',
+        ],
+        [
           'loans',
           'bank_account_id',
           "ALTER TABLE loans ADD COLUMN bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER payment_mode",
@@ -2144,6 +2149,7 @@ export function createApiRouter(): Router {
         workOrderNo: String(d.work_order_no ?? ''),
         instrumentNo: String(d.instrument_no ?? ''),
         depositedAmount: Number(d.deposited_amount ?? 0),
+        interestRate: Number(d.interest_rate ?? 0),
         depositDate: String(d.deposit_date ?? ''),
         withdrawnAmount: Number(d.withdrawn_amount ?? 0),
         withdrawalDate: String(d.withdrawal_date ?? ''),
@@ -2797,6 +2803,7 @@ export function createApiRouter(): Router {
       const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
       const deposited = toNonNegNumber(b.depositedAmount);
+      const interestRate = Math.min(100, Math.round(toNonNegNumber(b.interestRate ?? 0) * 100) / 100);
       const withdrawn = Math.min(deposited, toNonNegNumber(b.withdrawnAmount));
       if (!isValidDateStr(String(b.depositDate ?? '')) || !isValidOptionalDateStr(String(b.withdrawalDate ?? ''))) {
         res.status(400).json({ error: 'Invalid date format.' });
@@ -2805,8 +2812,8 @@ export function createApiRouter(): Router {
       const id = makeId('emd');
       await pool.query(
         `INSERT INTO earnest_money
-         (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, deposit_date, withdrawn_amount, withdrawal_date, status, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, interest_rate, deposit_date, withdrawn_amount, withdrawal_date, status, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -2814,6 +2821,7 @@ export function createApiRouter(): Router {
           clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.EarnestMoney.workOrderNo.maxLength),
           clampString(String(b.instrumentNo ?? ''), BLUEPRINT_LIMITS.EarnestMoney.instrumentNo.maxLength),
           deposited,
+          interestRate,
           String(b.depositDate),
           withdrawn,
           String(b.withdrawalDate ?? ''),

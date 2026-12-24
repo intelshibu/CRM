@@ -1161,7 +1161,8 @@ export function LoansView({
     const bankAccountId = selectedBank ? selectedBank.id : '';
     const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
 
-    const expenseStatus: LoanExpenseStatus = expenseForm.status === 'Unpaid' ? 'Unpaid' : 'Paid';
+    const expenseStatus: LoanExpenseStatus =
+      expenseForm.vendorId && expenseForm.status === 'Unpaid' ? 'Unpaid' : 'Paid';
     const oldPaid =
       editingExpense?.bankAccountId && editingExpense.status !== 'Unpaid'
         ? editingExpense.amount
@@ -3116,14 +3117,21 @@ export function LoansView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="sm:col-span-2">
+          <div className={expenseForm.vendorId ? 'grid grid-cols-1 sm:grid-cols-3 gap-4' : ''}>
+            <div className={expenseForm.vendorId ? 'sm:col-span-2' : ''}>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Vendor Name (Optional — Reflects in Vendor Ledger)
               </label>
               <select
                 value={expenseForm.vendorId}
-                onChange={(e) => setExpenseForm({ ...expenseForm, vendorId: e.target.value })}
+                onChange={(e) => {
+                  const nextVendorId = e.target.value;
+                  setExpenseForm((prev) => ({
+                    ...prev,
+                    vendorId: nextVendorId,
+                    status: nextVendorId ? prev.status : 'Paid',
+                  }));
+                }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
                 <option value="">None</option>
@@ -3135,25 +3143,27 @@ export function LoansView({
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Payment Status *
-              </label>
-              <select
-                required
-                value={expenseForm.status}
-                onChange={(e) =>
-                  setExpenseForm({
-                    ...expenseForm,
-                    status: e.target.value as LoanExpenseStatus,
-                  })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
-              >
-                <option value="Paid">Paid</option>
-                <option value="Unpaid">Unpaid</option>
-              </select>
-            </div>
+            {expenseForm.vendorId && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Payment Status *
+                </label>
+                <select
+                  required
+                  value={expenseForm.status}
+                  onChange={(e) =>
+                    setExpenseForm({
+                      ...expenseForm,
+                      status: e.target.value as LoanExpenseStatus,
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                >
+                  <option value="Paid">Paid</option>
+                  <option value="Unpaid">Unpaid</option>
+                </select>
+              </div>
+            )}
           </div>
           {selectedExpenseVendorObj ? (
             <div
@@ -3258,7 +3268,7 @@ export function LoansView({
                 <p className="mt-1 text-[11px] text-amber-700">
                   Loan was received in Cash (Bank Account: None). Amount will not be deducted from any Bank Account.
                 </p>
-              ) : expenseForm.status === 'Unpaid' && expenseForm.bankAccountId ? (
+              ) : expenseForm.vendorId && expenseForm.status === 'Unpaid' && expenseForm.bankAccountId ? (
                 <p className="mt-1 text-[11px] text-amber-700">
                   Marked as Unpaid — amount will not be deducted from Bank Account yet.
                 </p>
@@ -3267,7 +3277,7 @@ export function LoansView({
               expenseForm.workOrderId !== NO_CLIENT_VALUE &&
               expenseForm.workOrderId !== PERSONAL_CLIENT_VALUE ? (
                 <p className="mt-1 text-[11px] text-emerald-700">
-                  Will also reflect in Project Expenses as {expenseForm.status}.
+                  Will also reflect in Project Expenses as {expenseForm.vendorId ? expenseForm.status : 'Paid'}.
                 </p>
               ) : expenseForm.workOrderId === PERSONAL_CLIENT_VALUE ? (
                 <p className="mt-1 text-[11px] text-slate-500">
