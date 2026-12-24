@@ -41,17 +41,90 @@ export interface ScopableOperationsData {
   projectBills: ProjectBill[];
 }
 
+export interface OperatorIdentity {
+  uid?: string;
+  fullName?: string;
+}
+
+export function normalizeBankTxOperatorIds(raw: unknown): string[] {
+  let list: unknown[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      return [];
+    }
+  } else {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const cleaned = clampString(item.trim(), BLUEPRINT_LIMITS.id.maxLength);
+    if (!cleaned || !BLUEPRINT_LIMITS.id.pattern.test(cleaned)) continue;
+    if (seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+    if (out.length >= BLUEPRINT_LIMITS.BankTransaction.maxOperators) break;
+  }
+  return out;
+}
+
+export function normalizeBankTxOperatorNames(raw: unknown): string[] {
+  return normalizeNameList(
+    raw,
+    BLUEPRINT_LIMITS.BankTransaction.maxOperators,
+    BLUEPRINT_LIMITS.BankTransaction.operatorNameMaxLength,
+  );
+}
+
+export function matchesOperatorBankTransaction(
+  tx: Pick<BankTransaction, 'operatorIds' | 'operatorNames'>,
+  operator?: OperatorIdentity | null,
+): boolean {
+  if (!operator) return false;
+  const uid = String(operator.uid ?? '').trim();
+  const ids = Array.isArray(tx.operatorIds)
+    ? tx.operatorIds.map((v) => String(v ?? '').trim()).filter(Boolean)
+    : [];
+  if (uid && ids.includes(uid)) {
+    return true;
+  }
+  const fullNameNorm = String(operator.fullName ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  if (!fullNameNorm) return false;
+  const names = Array.isArray(tx.operatorNames) ? tx.operatorNames : [];
+  return names.some(
+    (name) =>
+      String(name ?? '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase() === fullNameNorm,
+  );
+}
+
 export interface OperatorScopedBankSummary {
   balanceByBankId: Map<string, number>;
   remainingByBorrower: { borrowerName: string; remaining: number }[];
   totalRemainingByBorrower: number;
   totalClientExpenses: number;
   nonLoanClientExpenses: number;
+  manualBankNetDelta: number;
   totalBankScopedBalance: number;
 }
 
 export function computeOperatorScopedBankSummary(data: {
   bankAccounts: BankAccount[];
+  bankTransactions?: BankTransaction[];
   loans: Loan[];
   loanExpenses: LoanExpense[];
   projectExpenses: ProjectExpense[];
@@ -175,6 +248,21 @@ export function computeOperatorScopedBankSummary(data: {
     }
   }
 
+  const activeBankIds = new Set(
+    data.bankAccounts.filter((acc) => acc.status === 'Active').map((acc) => acc.id),
+  );
+  let manualBankNetDelta = 0;
+  for (const tx of data.bankTransactions ?? []) {
+    if (!tx.bankAccountId) continue;
+    const amt = round2(Number(tx.amount) || 0);
+    if (amt <= 0) continue;
+    const delta = tx.txType === 'Debit' ? -amt : amt;
+    addDelta(tx.bankAccountId, delta);
+    if (activeBankIds.has(tx.bankAccountId)) {
+      manualBankNetDelta = round2(manualBankNetDelta + delta);
+    }
+  }
+
   const nonLoanClientExpenses = round2(
     nonLoanProjectExpenseTotal + labourTotal + vendorPaymentTotal + gstTotal,
   );
@@ -194,6 +282,7 @@ export function computeOperatorScopedBankSummary(data: {
     totalRemainingByBorrower,
     totalClientExpenses,
     nonLoanClientExpenses,
+    manualBankNetDelta,
     totalBankScopedBalance,
   };
 }
@@ -263,6 +352,7 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
   data: T,
   allowedClients: string[],
   allowedBorrowers: string[] = [],
+  operatorIdentity?: OperatorIdentity,
 ): T {
   const normClients = normalizeAllowedClients(allowedClients);
   const normBorrowers = normalizeAllowedBorrowers(allowedBorrowers);
@@ -444,8 +534,17 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     );
   }
 
+  // Manual bank credit/debit entries are visible only to explicitly assigned operators
+  const bankTransactions: BankTransaction[] =
+    operatorIdentity && Array.isArray(data.bankTransactions)
+      ? data.bankTransactions.filter((tx) =>
+          matchesOperatorBankTransaction(tx, operatorIdentity),
+        )
+      : [];
+
   const scopedBankSummary = computeOperatorScopedBankSummary({
     bankAccounts: data.bankAccounts,
+    bankTransactions,
     loans,
     loanExpenses,
     projectExpenses,
@@ -459,9 +558,6 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     ...acc,
     openingBalance: round2(scopedBankSummary.balanceByBankId.get(acc.id) ?? 0),
   }));
-
-  // Manual bank credit/debit entries are firm-wide admin ledger adjustments
-  const bankTransactions: BankTransaction[] = [];
 
   // Official firm documents are company-wide, hidden for scoped operators
   const firmDocuments: FirmDocument[] = [];

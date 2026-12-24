@@ -442,6 +442,8 @@ async function main() {
         reference_no VARCHAR(64) NOT NULL DEFAULT '',
         description VARCHAR(300) NOT NULL DEFAULT '',
         balance_after DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        operator_ids LONGTEXT NULL,
+        operator_names LONGTEXT NULL,
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         INDEX idx_bank_tx_owner (owner_id),
@@ -560,6 +562,8 @@ async function main() {
       ['invoices', 'gst_released_date', "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount"],
       ['invoices', 'gst_released_bank_account_id', "ALTER TABLE invoices ADD COLUMN gst_released_bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER gst_released_date"],
       ['invoices', 'gst_released_bank_name', "ALTER TABLE invoices ADD COLUMN gst_released_bank_name VARCHAR(160) NOT NULL DEFAULT '' AFTER gst_released_bank_account_id"],
+      ['bank_transactions', 'operator_ids', 'ALTER TABLE bank_transactions ADD COLUMN operator_ids LONGTEXT NULL AFTER balance_after'],
+      ['bank_transactions', 'operator_names', 'ALTER TABLE bank_transactions ADD COLUMN operator_names LONGTEXT NULL AFTER operator_ids'],
     ];
     for (const [tbl, colName, ddl] of extraMigrCols) {
       const [mCols] = await conn.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${tbl} LIKE ?`, [colName]);
@@ -1174,9 +1178,15 @@ async function main() {
 
     for (const { id, data: d } of bankTransactions) {
       const txType: BankTxType = d.txType === 'Debit' ? 'Debit' : 'Credit';
+      const opIds = Array.isArray(d.operatorIds)
+        ? d.operatorIds.map((v) => String(v ?? '').trim()).filter(Boolean)
+        : [];
+      const opNames = Array.isArray(d.operatorNames)
+        ? d.operatorNames.map((v) => String(v ?? '').trim()).filter(Boolean)
+        : [];
       await conn.query(
-        `INSERT INTO bank_transactions (id, owner_id, bank_account_id, bank_account_name, tx_date, tx_type, amount, payment_mode, reference_no, description, balance_after)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO bank_transactions (id, owner_id, bank_account_id, bank_account_name, tx_date, tx_type, amount, payment_mode, reference_no, description, balance_after, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            bank_account_id = VALUES(bank_account_id),
            bank_account_name = VALUES(bank_account_name),
@@ -1186,7 +1196,9 @@ async function main() {
            payment_mode = VALUES(payment_mode),
            reference_no = VALUES(reference_no),
            description = VALUES(description),
-           balance_after = VALUES(balance_after)`,
+           balance_after = VALUES(balance_after),
+           operator_ids = VALUES(operator_ids),
+           operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -1199,6 +1211,8 @@ async function main() {
           String(d.referenceNo ?? ''),
           String(d.description ?? ''),
           Math.max(0, Number(d.balanceAfter ?? 0)),
+          JSON.stringify(opIds),
+          JSON.stringify(opNames),
         ],
       );
     }

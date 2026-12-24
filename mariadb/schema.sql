@@ -329,6 +329,8 @@ CREATE TABLE IF NOT EXISTS bank_transactions (
   reference_no VARCHAR(64) NOT NULL DEFAULT '',
   description VARCHAR(300) NOT NULL DEFAULT '',
   balance_after DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_bank_tx_owner (owner_id),

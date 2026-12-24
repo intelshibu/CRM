@@ -1420,6 +1420,27 @@
         "balanceAfter": {
           "type": "number"
         },
+        "operatorIds": {
+          "type": "array",
+          "description": "Optional list of Operator member IDs allowed to see this credit/debit entry and its balance.",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          }
+        },
+        "operatorNames": {
+          "type": "array",
+          "description": "Optional list of Operator display names for this credit/debit entry.",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

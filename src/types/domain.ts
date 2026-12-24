@@ -361,6 +361,8 @@ export interface BankTransaction {
   referenceNo: string;
   description: string;
   balanceAfter: number;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export interface FirmDocument {

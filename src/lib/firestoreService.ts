@@ -118,6 +118,10 @@ import {
 import { isValidPhotoDataUrl } from './avatarImage';
 import { numberToIndianRupeesWords, todayIsoDate } from './format';
 import { coerceCircleName } from './sdReminder';
+import {
+  normalizeBankTxOperatorIds,
+  normalizeBankTxOperatorNames,
+} from './clientAccess';
 import type {
   BalancePaymentEntry,
   BankAccount,
@@ -732,6 +736,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       referenceNo: String(d.referenceNo ?? ''),
       description: String(d.description ?? ''),
       balanceAfter: Number(d.balanceAfter ?? 0),
+      operatorIds: normalizeBankTxOperatorIds(d.operatorIds),
+      operatorNames: normalizeBankTxOperatorNames(d.operatorNames),
     }));
 
     subscribeList<FirmDocument>('firmDocuments', setFirmDocuments, (id, d) => ({
@@ -3050,6 +3056,9 @@ export async function createBankTransaction(
     BLUEPRINT_LIMITS.BankTransaction.description.maxLength,
   );
   const balanceAfter = toNonNegNumber(input.balanceAfter);
+  const operatorIds = normalizeBankTxOperatorIds(input.operatorIds);
+  const operatorNames =
+    operatorIds.length > 0 ? normalizeBankTxOperatorNames(input.operatorNames) : [];
 
   const sanitized: Omit<BankTransaction, 'id' | 'ownerId'> = {
     bankAccountId,
@@ -3061,6 +3070,7 @@ export async function createBankTransaction(
     referenceNo,
     description,
     balanceAfter,
+    ...(operatorIds.length > 0 ? { operatorIds, operatorNames } : {}),
   };
 
   if (IS_MARIADB_MODE) {

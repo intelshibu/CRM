@@ -271,6 +271,8 @@ export const BLUEPRINT_LIMITS = {
     paymentModes: ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'] as const,
     referenceNo: { minLength: 0, maxLength: 64 },
     description: { minLength: 0, maxLength: 300 },
+    maxOperators: 50,
+    operatorNameMaxLength: 120,
   },
 } as const;
 

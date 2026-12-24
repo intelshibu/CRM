@@ -585,6 +585,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'bankAccountId', 'bankAccountName', 'txDate', 'txType',
           'amount', 'paymentMode', 'referenceNo', 'description', 'balanceAfter',
+          'operatorIds', 'operatorNames',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -597,7 +598,21 @@ service cloud.firestore {
         && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
         && data.referenceNo is string && data.referenceNo.size() <= 64
         && data.description is string && data.description.size() <= 300
-        && isNonNegNumber(data.balanceAfter);
+        && isNonNegNumber(data.balanceAfter)
+        && (!('operatorIds' in data) || (
+          data.operatorIds is list
+          && data.operatorIds.size() <= 50
+          && (data.operatorIds.size() == 0 || isValidId(data.operatorIds[0]))
+        ))
+        && (!('operatorNames' in data) || (
+          data.operatorNames is list
+          && data.operatorNames.size() <= 50
+          && (data.operatorNames.size() == 0 || (
+            data.operatorNames[0] is string
+            && data.operatorNames[0].size() >= 1
+            && data.operatorNames[0].size() <= 120
+          ))
+        ));
     }
 
     function isValidLoanExpense(data) {
@@ -1311,7 +1326,7 @@ service cloud.firestore {
         && incoming().bankAccountId == existing().bankAccountId
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'bankAccountName', 'txDate', 'txType', 'amount', 'paymentMode',
-          'referenceNo', 'description', 'balanceAfter', 'updatedAt'
+          'referenceNo', 'description', 'balanceAfter', 'operatorIds', 'operatorNames', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(bankTxId) && canWriteWorkspace(existing().ownerId);
     }

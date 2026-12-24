@@ -48,8 +48,11 @@ import { coerceCircleName, computeSdWithdrawalReminder } from '../src/lib/sdRemi
 import {
   filterOperationsByAllowedClients,
   isClientRestrictedOperator,
+  matchesOperatorBankTransaction,
   normalizeAllowedBorrowers,
   normalizeAllowedClients,
+  normalizeBankTxOperatorIds,
+  normalizeBankTxOperatorNames,
 } from '../src/lib/clientAccess.ts';
 import { isValidPhotoDataUrl } from '../src/lib/avatarImage.ts';
 import type {
@@ -647,12 +650,22 @@ export async function ensureBankTransactionsTable(pool: Pool): Promise<void> {
       reference_no VARCHAR(64) NOT NULL DEFAULT '',
       description VARCHAR(300) NOT NULL DEFAULT '',
       balance_after DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      operator_ids LONGTEXT NULL,
+      operator_names LONGTEXT NULL,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       INDEX idx_bank_tx_owner (owner_id),
       INDEX idx_bank_tx_account (bank_account_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  const [opIdCols] = await pool.query<RowDataPacket[]>("SHOW COLUMNS FROM bank_transactions LIKE 'operator_ids'");
+  if (opIdCols.length === 0) {
+    await pool.query('ALTER TABLE bank_transactions ADD COLUMN operator_ids LONGTEXT NULL AFTER balance_after');
+  }
+  const [opNameCols] = await pool.query<RowDataPacket[]>("SHOW COLUMNS FROM bank_transactions LIKE 'operator_names'");
+  if (opNameCols.length === 0) {
+    await pool.query('ALTER TABLE bank_transactions ADD COLUMN operator_names LONGTEXT NULL AFTER operator_ids');
+  }
   bankTransactionsTableEnsured = true;
 }
 
@@ -2592,7 +2605,14 @@ export function createApiRouter(): Router {
         referenceNo: String(d.reference_no ?? ''),
         description: String(d.description ?? ''),
         balanceAfter: Number(d.balance_after ?? 0),
+        operatorIds: normalizeBankTxOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeBankTxOperatorNames(parseJsonArray<string>(d.operator_names)),
       }));
+
+      const operatorIdentity =
+        req.authUser!.role === 'Operator'
+          ? { uid: req.authUser!.uid, fullName: req.authUser!.fullName }
+          : undefined;
 
       const payload = {
         workspace,
@@ -2610,7 +2630,10 @@ export function createApiRouter(): Router {
         loans,
         loanExpenses,
         bankAccounts,
-        bankTransactions,
+        bankTransactions:
+          operatorIdentity !== undefined
+            ? bankTransactions.filter((tx) => matchesOperatorBankTransaction(tx, operatorIdentity))
+            : bankTransactions,
         firmDocuments,
         invoices,
         projectBills,
@@ -2624,6 +2647,7 @@ export function createApiRouter(): Router {
             payload,
             req.authUser!.allowedClients,
             req.authUser!.allowedBorrowers,
+            operatorIdentity,
           )
         : payload;
       res.setHeader('Cache-Control', 'no-store');
@@ -4481,11 +4505,14 @@ export function createApiRouter(): Router {
         BLUEPRINT_LIMITS.BankTransaction.description.maxLength,
       );
       const balanceAfter = toNonNegNumber(b.balanceAfter);
+      const operatorIds = normalizeBankTxOperatorIds(b.operatorIds);
+      const operatorNames =
+        operatorIds.length > 0 ? normalizeBankTxOperatorNames(b.operatorNames) : [];
       const id = makeId('btx');
       await pool.query(
         `INSERT INTO bank_transactions
-         (id, owner_id, bank_account_id, bank_account_name, tx_date, tx_type, amount, payment_mode, reference_no, description, balance_after)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, bank_account_id, bank_account_name, tx_date, tx_type, amount, payment_mode, reference_no, description, balance_after, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -4498,6 +4525,8 @@ export function createApiRouter(): Router {
           referenceNo,
           description,
           balanceAfter,
+          JSON.stringify(operatorIds),
+          JSON.stringify(operatorNames),
         ],
       );
       res.status(201).json({ id });

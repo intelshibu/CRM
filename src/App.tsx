@@ -11,6 +11,7 @@ import { IS_MARIADB_MODE } from './lib/backendConfig';
 import {
   filterOperationsByAllowedClients,
   isClientRestrictedOperator,
+  matchesOperatorBankTransaction,
 } from './lib/clientAccess';
 import { useOperationsData } from './lib/firestoreService';
 import { notifyOperationsRefresh } from './lib/mariadbClient';
@@ -173,15 +174,26 @@ function DashboardShell() {
 
   const rawOps = useOperationsData(authReady, workspaceUid);
   const ops = useMemo(() => {
+    const operatorIdentity =
+      !isAdmin && user ? { uid: user.uid, fullName: user.fullName } : undefined;
     if (isRestrictedOperator && user) {
       return filterOperationsByAllowedClients(
         rawOps,
         user.allowedClients,
         user.allowedBorrowers,
+        operatorIdentity,
       );
     }
+    if (!isAdmin && operatorIdentity) {
+      return {
+        ...rawOps,
+        bankTransactions: rawOps.bankTransactions.filter((tx) =>
+          matchesOperatorBankTransaction(tx, operatorIdentity),
+        ),
+      };
+    }
     return rawOps;
-  }, [rawOps, isRestrictedOperator, user]);
+  }, [rawOps, isRestrictedOperator, isAdmin, user]);
 
   const vendorSummaries: VendorBalanceSummary[] = useMemo(() => {
     return ops.vendors
@@ -594,6 +606,7 @@ function DashboardShell() {
           {activeSection === 'bank-accounts' && (
             <BankAccountsView
               uid={workspaceUid || user.uid}
+              currentUser={user}
               workspace={ops.workspace}
               bankAccounts={ops.bankAccounts}
               bankTransactions={ops.bankTransactions}

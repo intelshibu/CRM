@@ -202,6 +202,8 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
       reference_no VARCHAR(64) NOT NULL DEFAULT '',
       description VARCHAR(300) NOT NULL DEFAULT '',
       balance_after DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      operator_ids LONGTEXT NULL,
+      operator_names LONGTEXT NULL,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       INDEX idx_bank_tx_owner (owner_id),
@@ -270,6 +272,8 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
     ['invoices', 'gst_released_date', "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount"],
     ['invoices', 'gst_released_bank_account_id', "ALTER TABLE invoices ADD COLUMN gst_released_bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER gst_released_date"],
     ['invoices', 'gst_released_bank_name', "ALTER TABLE invoices ADD COLUMN gst_released_bank_name VARCHAR(160) NOT NULL DEFAULT '' AFTER gst_released_bank_account_id"],
+    ['bank_transactions', 'operator_ids', 'ALTER TABLE bank_transactions ADD COLUMN operator_ids LONGTEXT NULL AFTER balance_after'],
+    ['bank_transactions', 'operator_names', 'ALTER TABLE bank_transactions ADD COLUMN operator_names LONGTEXT NULL AFTER operator_ids'],
   ];
   for (const [tbl, col, ddl] of extraCols) {
     const [rows] = await pool.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${tbl} LIKE ?`, [col]);
@@ -700,6 +704,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         referenceNo: String(d.reference_no ?? ''),
         description: String(d.description ?? ''),
         balanceAfter: Number(d.balance_after ?? 0),
+        operatorIds: parseJsonArray<string>(d.operator_ids),
+        operatorNames: parseJsonArray<string>(d.operator_names),
       }));
 
       const firmDocuments: FirmDocument[] = docRows.map((d) => ({
@@ -1709,9 +1715,18 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           ).includes(String(d.paymentMode ?? ''))
             ? (String(d.paymentMode) as PaymentMode)
             : 'Bank Transfer';
+          const opIds = Array.isArray(d.operatorIds)
+            ? d.operatorIds.map((v) => String(v ?? '').trim()).filter(Boolean).slice(0, BLUEPRINT_LIMITS.BankTransaction.maxOperators)
+            : [];
+          const opNames = Array.isArray(d.operatorNames)
+            ? d.operatorNames
+                .map((v) => clampString(String(v ?? ''), BLUEPRINT_LIMITS.BankTransaction.operatorNameMaxLength))
+                .filter(Boolean)
+                .slice(0, BLUEPRINT_LIMITS.BankTransaction.maxOperators)
+            : [];
           await conn.query(
-            `INSERT INTO bank_transactions (id, owner_id, bank_account_id, bank_account_name, tx_date, tx_type, amount, payment_mode, reference_no, description, balance_after)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO bank_transactions (id, owner_id, bank_account_id, bank_account_name, tx_date, tx_type, amount, payment_mode, reference_no, description, balance_after, operator_ids, operator_names)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                bank_account_id = VALUES(bank_account_id),
                bank_account_name = VALUES(bank_account_name),
@@ -1721,7 +1736,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                payment_mode = VALUES(payment_mode),
                reference_no = VALUES(reference_no),
                description = VALUES(description),
-               balance_after = VALUES(balance_after)`,
+               balance_after = VALUES(balance_after),
+               operator_ids = VALUES(operator_ids),
+               operator_names = VALUES(operator_names)`,
             [
               sanitizeId(d.id, 'btx', i),
               uid,
@@ -1743,6 +1760,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                 BLUEPRINT_LIMITS.BankTransaction.description.maxLength,
               ),
               toNum(d.balanceAfter),
+              JSON.stringify(opIds),
+              JSON.stringify(opNames),
             ],
           );
         }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -12,8 +12,10 @@ import {
   Plus,
   Search,
   Trash2,
+  Users,
   Wallet,
 } from 'lucide-react';
+import { listWorkspaceMembers, type AppUser } from '../lib/authSession';
 import {
   createBankAccount,
   createBankTransaction,
@@ -22,7 +24,10 @@ import {
   updateBankAccount,
 } from '../lib/firestoreService';
 import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
-import { computeOperatorScopedBankSummary } from '../lib/clientAccess';
+import {
+  computeOperatorScopedBankSummary,
+  matchesOperatorBankTransaction,
+} from '../lib/clientAccess';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { BLUEPRINT_LIMITS, round2 } from '../lib/validation';
 import type {
@@ -40,12 +45,14 @@ import type {
   PettyCashEntry,
   ProjectExpense,
   VendorTransaction,
+  WorkspaceMember,
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
 
 interface BankAccountsViewProps {
   uid: string;
+  currentUser?: AppUser | null;
   workspace: WorkspaceProfile | null;
   bankAccounts: BankAccount[];
   bankTransactions?: BankTransaction[];
@@ -104,6 +111,7 @@ const EMPTY_FORM: BankAccountFormState = {
 
 export function BankAccountsView({
   uid,
+  currentUser = null,
   workspace,
   bankAccounts,
   bankTransactions = [],
@@ -141,8 +149,13 @@ export function BankAccountsView({
   const [adjustPaymentMode, setAdjustPaymentMode] = useState<PaymentMode>('Bank Transfer');
   const [adjustRefNo, setAdjustRefNo] = useState('');
   const [adjustDescription, setAdjustDescription] = useState('');
+  const [adjustOperatorIds, setAdjustOperatorIds] = useState<string[]>([]);
   const [adjustSaving, setAdjustSaving] = useState(false);
   const [adjustError, setAdjustError] = useState<string | null>(null);
+
+  const [operators, setOperators] = useState<WorkspaceMember[]>([]);
+  const [operatorsLoading, setOperatorsLoading] = useState(false);
+  const [operatorsError, setOperatorsError] = useState<string | null>(null);
 
   const [stmtAccountFilter, setStmtAccountFilter] = useState('ALL');
   const [stmtTypeFilter, setStmtTypeFilter] = useState<'ALL' | BankTxType>('ALL');
@@ -153,6 +166,33 @@ export function BankAccountsView({
   const [stmtError, setStmtError] = useState<string | null>(null);
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (readOnly || !currentUser || currentUser.role !== 'Administrator') {
+      setOperators([]);
+      return;
+    }
+    let active = true;
+    setOperatorsLoading(true);
+    setOperatorsError(null);
+    listWorkspaceMembers(currentUser, workspace?.ownerPhotoDataUrl || '')
+      .then((list) => {
+        if (!active) return;
+        setOperators(list.filter((m) => m.role === 'Operator'));
+      })
+      .catch((err) => {
+        if (!active) return;
+        setOperatorsError(
+          err instanceof Error ? err.message : 'Unable to load operators list.',
+        );
+      })
+      .finally(() => {
+        if (active) setOperatorsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [readOnly, currentUser, workspace?.ownerPhotoDataUrl]);
 
   const bankNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -197,10 +237,23 @@ export function BankAccountsView({
       });
   }, [bankAccounts, search, statusFilter, typeFilter]);
 
+  const visibleBankTransactions = useMemo(() => {
+    if (!isOperator) return bankTransactions;
+    if (!currentUser) return [];
+    const operatorIdentity = {
+      uid: currentUser.uid,
+      fullName: currentUser.fullName,
+    };
+    return bankTransactions.filter((tx) =>
+      matchesOperatorBankTransaction(tx, operatorIdentity),
+    );
+  }, [bankTransactions, isOperator, currentUser]);
+
   const operatorScoped = useMemo(
     () =>
       computeOperatorScopedBankSummary({
         bankAccounts,
+        bankTransactions: visibleBankTransactions,
         loans,
         loanExpenses,
         projectExpenses,
@@ -211,6 +264,7 @@ export function BankAccountsView({
       }),
     [
       bankAccounts,
+      visibleBankTransactions,
       loans,
       loanExpenses,
       projectExpenses,
@@ -255,25 +309,24 @@ export function BankAccountsView({
       loanExpenses.map((le) => le.projectExpenseId || '').filter(Boolean),
     );
 
-    // 1. Manual Credit / Debit entries recorded directly in Bank Accounts (Admin only)
-    if (!isOperator) {
-      for (const tx of bankTransactions) {
-        if (!tx.bankAccountId) continue;
-        rows.push({
-          id: `manual-${tx.id}`,
-          date: tx.txDate || '',
-          bankAccountId: tx.bankAccountId,
-          bankAccountName: resolveName(tx.bankAccountId, tx.bankAccountName),
-          txType: tx.txType === 'Debit' ? 'Debit' : 'Credit',
-          amount: round2(Number(tx.amount) || 0),
-          source: tx.txType === 'Credit' ? 'Manual Credit' : 'Manual Debit',
-          particulars: tx.description || (tx.txType === 'Credit' ? 'Manual bank credit' : 'Manual bank debit'),
-          paymentMode: tx.paymentMode || 'Bank Transfer',
-          referenceNo: tx.referenceNo || '',
-          manualTx: tx,
-          balanceAfter: round2(Number(tx.balanceAfter) || 0),
-        });
-      }
+    // 1. Manual Credit / Debit entries recorded directly in Bank Accounts
+    // Admin sees all; Operators only see entries explicitly assigned to them
+    for (const tx of visibleBankTransactions) {
+      if (!tx.bankAccountId) continue;
+      rows.push({
+        id: `manual-${tx.id}`,
+        date: tx.txDate || '',
+        bankAccountId: tx.bankAccountId,
+        bankAccountName: resolveName(tx.bankAccountId, tx.bankAccountName),
+        txType: tx.txType === 'Debit' ? 'Debit' : 'Credit',
+        amount: round2(Number(tx.amount) || 0),
+        source: tx.txType === 'Credit' ? 'Manual Credit' : 'Manual Debit',
+        particulars: tx.description || (tx.txType === 'Credit' ? 'Manual bank credit' : 'Manual bank debit'),
+        paymentMode: tx.paymentMode || 'Bank Transfer',
+        referenceNo: tx.referenceNo || '',
+        manualTx: tx,
+        balanceAfter: round2(Number(tx.balanceAfter) || 0),
+      });
     }
 
     // 2. APDCL Invoices — GST Released into bank (Admin only)
@@ -497,7 +550,7 @@ export function BankAccountsView({
     });
   }, [
     bankNameById,
-    bankTransactions,
+    visibleBankTransactions,
     invoices,
     vendorTransactions,
     labourPayments,
@@ -659,7 +712,16 @@ export function BankAccountsView({
     setAdjustPaymentMode('Bank Transfer');
     setAdjustRefNo('');
     setAdjustDescription('');
+    setAdjustOperatorIds([]);
     setAdjustError(null);
+  };
+
+  const toggleAdjustOperator = (operatorId: string) => {
+    setAdjustOperatorIds((prev) =>
+      prev.includes(operatorId)
+        ? prev.filter((id) => id !== operatorId)
+        : [...prev, operatorId],
+    );
   };
 
   const handleConfirmAdjust = async (e: React.FormEvent) => {
@@ -678,6 +740,7 @@ export function BankAccountsView({
     const delta = adjustMode === 'CREDIT' ? amt : -amt;
     const currentBal = Number(adjustTarget.openingBalance) || 0;
     const nextBal = Math.max(0, round2(currentBal + delta));
+    const selectedOperators = operators.filter((op) => adjustOperatorIds.includes(op.id));
     setAdjustSaving(true);
     try {
       await applyBankBalanceAdjustments(
@@ -695,6 +758,8 @@ export function BankAccountsView({
         referenceNo: adjustRefNo.trim(),
         description: adjustDescription.trim(),
         balanceAfter: nextBal,
+        operatorIds: selectedOperators.map((op) => op.id),
+        operatorNames: selectedOperators.map((op) => op.name),
       });
       setAdjustTarget(null);
     } catch (err) {
@@ -741,9 +806,24 @@ export function BankAccountsView({
               {formatCurrency(summary.activeBalance, currency)}
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">
-              Loans &amp; assigned client expenses across {summary.activeCount} active{' '}
+              Loans, assigned client expenses &amp; operator bank entries across {summary.activeCount} active{' '}
               {summary.activeCount === 1 ? 'account' : 'accounts'}
             </div>
+            {operatorScoped.manualBankNetDelta !== 0 && (
+              <div className="text-[11px] font-mono text-slate-600 mt-1">
+                Direct Credit/Debit:{' '}
+                <span
+                  className={
+                    operatorScoped.manualBankNetDelta >= 0
+                      ? 'text-emerald-700 font-semibold'
+                      : 'text-red-700 font-semibold'
+                  }
+                >
+                  {operatorScoped.manualBankNetDelta >= 0 ? '+' : '−'}
+                  {formatCurrency(Math.abs(operatorScoped.manualBankNetDelta), currency)}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="bg-white border border-slate-200 rounded-lg p-4 min-w-0">
@@ -1240,11 +1320,18 @@ export function BankAccountsView({
                         >
                           {row.source}
                         </span>
-                        {row.manualTx && typeof row.balanceAfter === 'number' && (
+                        {!isOperator && row.manualTx && typeof row.balanceAfter === 'number' && (
                           <span className="text-[10px] font-mono text-slate-500">
                             Bal: {formatCurrency(row.balanceAfter, currency)}
                           </span>
                         )}
+                        {!isOperator &&
+                          row.manualTx?.operatorNames &&
+                          row.manualTx.operatorNames.length > 0 && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                              Operator: {row.manualTx.operatorNames.join(', ')}
+                            </span>
+                          )}
                       </div>
                       <div className="text-slate-700 mt-0.5 leading-snug">
                         {row.particulars || '—'}
@@ -1683,6 +1770,77 @@ export function BankAccountsView({
                 }
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
               />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                  <Users className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Select Operator (Visibility)</span>
+                </label>
+                {adjustOperatorIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setAdjustOperatorIds([])}
+                    className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    Clear selection
+                  </button>
+                )}
+              </div>
+
+              {operatorsLoading ? (
+                <div className="text-xs text-slate-500 py-1">Loading operators...</div>
+              ) : operatorsError ? (
+                <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                  {operatorsError}
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAdjustOperatorIds([])}
+                    aria-pressed={adjustOperatorIds.length === 0}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                      adjustOperatorIds.length === 0
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {adjustOperatorIds.length === 0 && <Check className="w-3 h-3" />}
+                    <span>None (Admin Only)</span>
+                  </button>
+
+                  {operators.map((op) => {
+                    const selected = adjustOperatorIds.includes(op.id);
+                    return (
+                      <button
+                        key={op.id}
+                        type="button"
+                        onClick={() => toggleAdjustOperator(op.id)}
+                        aria-pressed={selected}
+                        title={op.email ? `${op.name} (${op.email})` : op.name}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-blue-700 text-white border-blue-700'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        {selected && <Check className="w-3 h-3" />}
+                        <span>{op.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <p className="text-[11px] text-slate-500 mt-1.5">
+                {operators.length === 0 && !operatorsLoading
+                  ? 'No operators added yet. Entry will be visible to Admin only.'
+                  : adjustOperatorIds.length === 0
+                    ? 'Admin only — hidden from all operator accounts.'
+                    : `Only the selected operator${adjustOperatorIds.length === 1 ? '' : 's'} will see this ${adjustMode === 'CREDIT' ? 'credited' : 'debited'} balance.`}
+              </p>
             </div>
 
             {(() => {
