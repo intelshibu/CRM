@@ -39,6 +39,7 @@ function totalRecordCount(c: BackupSummaryCounts): number {
     (c.pettyCashEntries ?? 0) +
     c.loans +
     (c.bankAccounts ?? 0) +
+    (c.bankTransactions ?? 0) +
     c.firmDocuments +
     c.invoices +
     (c.projectBills ?? 0)
@@ -84,6 +85,7 @@ export function DatabaseView({ uid, ops }: DatabaseViewProps) {
       { label: 'Inventory', count: ops.inventoryItems.length },
       { label: 'Loans', count: ops.loans.length },
       { label: 'Bank Accounts', count: ops.bankAccounts.length },
+      { label: 'Bank Tx / Credits', count: ops.bankTransactions.length },
       { label: 'GST Payments', count: ops.gstPayments.length },
       { label: 'Firm Documents', count: ops.firmDocuments.length },
     ],

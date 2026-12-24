@@ -29,6 +29,8 @@ import type {
   BankAccount,
   BankAccountStatus,
   BankAccountType,
+  BankTransaction,
+  BankTxType,
   CurrencyCode,
   EarnestMoney,
   EarnestMoneyStatus,
@@ -134,6 +136,7 @@ const DATA_TABLES_WITH_ID = [
   'loans',
   'loan_expenses',
   'bank_accounts',
+  'bank_transactions',
   'firm_documents',
   'invoices',
   'project_bills',
@@ -184,6 +187,25 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       INDEX idx_bank_accounts_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS bank_transactions (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      bank_account_id VARCHAR(128) NOT NULL,
+      bank_account_name VARCHAR(160) NOT NULL,
+      tx_date VARCHAR(10) NOT NULL,
+      tx_type VARCHAR(16) NOT NULL,
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+      reference_no VARCHAR(64) NOT NULL DEFAULT '',
+      description VARCHAR(300) NOT NULL DEFAULT '',
+      balance_after DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_bank_tx_owner (owner_id),
+      INDEX idx_bank_tx_account (bank_account_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
   await pool.query(`
@@ -326,6 +348,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         [loanRows],
         [loanExpRows],
         [bankAccRows],
+        [bankTxRows],
         [docRows],
         [invoiceRows],
         [billRows],
@@ -346,6 +369,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loan_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM bank_accounts WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM bank_transactions WHERE owner_id = ? ORDER BY tx_date DESC, created_at DESC', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM firm_documents WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM invoices WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM project_bills WHERE owner_id = ?', [uid]),
@@ -660,6 +684,24 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         remarks: String(d.remarks ?? ''),
       }));
 
+      const bankTransactions: BankTransaction[] = bankTxRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
+        txDate: String(d.tx_date ?? ''),
+        txType: d.tx_type === 'Debit' ? 'Debit' : 'Credit',
+        amount: Number(d.amount ?? 0),
+        paymentMode: (BLUEPRINT_LIMITS.BankTransaction.paymentModes as readonly string[]).includes(
+          String(d.payment_mode ?? ''),
+        )
+          ? (d.payment_mode as PaymentMode)
+          : 'Bank Transfer',
+        referenceNo: String(d.reference_no ?? ''),
+        description: String(d.description ?? ''),
+        balanceAfter: Number(d.balance_after ?? 0),
+      }));
+
       const firmDocuments: FirmDocument[] = docRows.map((d) => ({
         id: String(d.id),
         ownerId: String(d.owner_id),
@@ -812,6 +854,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         loans,
         loanExpenses,
         bankAccounts,
+        bankTransactions,
         firmDocuments,
         invoices,
         projectBills,
@@ -872,6 +915,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
       const bankAccounts = Array.isArray(rawBackup.bankAccounts)
         ? assertArray(rawBackup.bankAccounts, 'bankAccounts')
         : [];
+      const bankTransactions = Array.isArray(rawBackup.bankTransactions)
+        ? assertArray(rawBackup.bankTransactions, 'bankTransactions')
+        : [];
       const firmDocuments = assertArray(rawBackup.firmDocuments, 'firmDocuments');
       const invoices = assertArray(rawBackup.invoices, 'invoices');
       const projectBills = Array.isArray(rawBackup.projectBills)
@@ -927,6 +973,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
             loans: loans.map((r, i) => sanitizeId(r.id, 'ln', i)),
             loan_expenses: loanExpenses.map((r, i) => sanitizeId(r.id, 'lnx', i)),
             bank_accounts: bankAccounts.map((r, i) => sanitizeId(r.id, 'bnk', i)),
+            bank_transactions: bankTransactions.map((r, i) => sanitizeId(r.id, 'btx', i)),
             firm_documents: firmDocuments.map((r, i) => sanitizeId(r.id, 'doc', i)),
             invoices: invoices.map((r, i) => sanitizeId(r.id, 'invoice', i)),
             project_bills: projectBills.map((r, i) => sanitizeId(r.id, 'bill', i)),
@@ -1654,6 +1701,52 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           );
         }
 
+        for (let i = 0; i < bankTransactions.length; i++) {
+          const d = bankTransactions[i];
+          const txType: BankTxType = d.txType === 'Debit' ? 'Debit' : 'Credit';
+          const paymentMode: PaymentMode = (
+            BLUEPRINT_LIMITS.BankTransaction.paymentModes as readonly string[]
+          ).includes(String(d.paymentMode ?? ''))
+            ? (String(d.paymentMode) as PaymentMode)
+            : 'Bank Transfer';
+          await conn.query(
+            `INSERT INTO bank_transactions (id, owner_id, bank_account_id, bank_account_name, tx_date, tx_type, amount, payment_mode, reference_no, description, balance_after)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               bank_account_id = VALUES(bank_account_id),
+               bank_account_name = VALUES(bank_account_name),
+               tx_date = VALUES(tx_date),
+               tx_type = VALUES(tx_type),
+               amount = VALUES(amount),
+               payment_mode = VALUES(payment_mode),
+               reference_no = VALUES(reference_no),
+               description = VALUES(description),
+               balance_after = VALUES(balance_after)`,
+            [
+              sanitizeId(d.id, 'btx', i),
+              uid,
+              clampString(String(d.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength),
+              clampString(
+                String(d.bankAccountName ?? 'Bank Account'),
+                BLUEPRINT_LIMITS.BankTransaction.bankAccountName.maxLength,
+              ),
+              clampString(String(d.txDate ?? ''), 10),
+              txType,
+              Math.max(0.01, toNum(d.amount)),
+              paymentMode,
+              clampString(
+                String(d.referenceNo ?? ''),
+                BLUEPRINT_LIMITS.BankTransaction.referenceNo.maxLength,
+              ),
+              clampString(
+                String(d.description ?? ''),
+                BLUEPRINT_LIMITS.BankTransaction.description.maxLength,
+              ),
+              toNum(d.balanceAfter),
+            ],
+          );
+        }
+
         const fileDocIds = new Set(
           firmDocumentFiles.map((f) => clampString(String(f.docId ?? '').trim(), 128)).filter(Boolean),
         );
@@ -2000,6 +2093,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           loans: loans.length,
           loanExpenses: loanExpenses.length,
           bankAccounts: bankAccounts.length,
+          bankTransactions: bankTransactions.length,
           firmDocuments: firmDocuments.length,
           invoices: invoices.length,
           projectBills: projectBills.length,
