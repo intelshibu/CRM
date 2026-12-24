@@ -102,6 +102,7 @@ export const BLUEPRINT_LIMITS = {
       'Site Utilities',
       'Testing & Permits',
       'Office & Admin',
+      'Official Expense',
       'Miscellaneous',
     ] as const,
     title: { minLength: 1, maxLength: 160 },

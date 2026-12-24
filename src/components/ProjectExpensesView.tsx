@@ -68,6 +68,8 @@ function mapProjectCategoryToLoanExpenseType(category: string): LoanExpenseType 
       return 'Labour Payment';
     case 'Testing & Permits':
       return 'EMD';
+    case 'Official Expense':
+      return 'Official Expense';
     default:
       return 'Misc Exp';
   }
