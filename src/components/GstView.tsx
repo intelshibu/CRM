@@ -596,7 +596,7 @@ export function GstView({
         <div className="bg-gradient-to-r from-emerald-900 to-slate-900 rounded-lg p-4 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
           <div>
             <div className="text-xs font-medium text-emerald-300 uppercase tracking-wider">
-              GST Summary Vendor {selectedVendorOption ? `(${selectedVendorOption.name})` : selectedProjectLabel !== 'All Projects' ? `(${selectedProjectLabel})` : ''}
+              GST Summary {selectedVendorOption ? `(${selectedVendorOption.name})` : selectedProjectLabel !== 'All Projects' ? `(${selectedProjectLabel})` : ''}
             </div>
             <div className="text-xs text-slate-300 mt-0.5">
               Output GST (Invoices) − Input GST (Paid Vendor Purchases 18%)
