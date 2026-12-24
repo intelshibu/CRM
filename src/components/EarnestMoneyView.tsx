@@ -26,6 +26,9 @@ interface EarnestMoneyViewProps {
   readOnly?: boolean;
 }
 
+const PRESET_EMD_WORK_ORDERS = ['APDCL', 'GMC', 'PWD'] as const;
+const PRESET_EMD_PREFIX = '__PRESET__:';
+
 export function EarnestMoneyView({
   uid,
   workspace,
@@ -81,7 +84,7 @@ export function EarnestMoneyView({
 
   const openCreateModal = () => {
     setCreateForm({
-      workOrderId: workOrders[0]?.id ?? '',
+      workOrderId: workOrders[0]?.id ?? `${PRESET_EMD_PREFIX}${PRESET_EMD_WORK_ORDERS[0]}`,
       instrumentNo: `EMD-${new Date().getFullYear()}-${String(earnestMoney.length + 101)}`,
       depositedAmount: '',
       depositDate: todayIsoDate(),
@@ -96,9 +99,15 @@ export function EarnestMoneyView({
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    const wo = workOrders.find((w) => w.id === createForm.workOrderId);
-    if (!wo) {
-      setFormError('Please create or select a Work Order first.');
+    const isPreset = createForm.workOrderId.startsWith(PRESET_EMD_PREFIX);
+    const presetLabel = isPreset
+      ? createForm.workOrderId.slice(PRESET_EMD_PREFIX.length)
+      : '';
+    const isValidPreset =
+      isPreset && (PRESET_EMD_WORK_ORDERS as readonly string[]).includes(presetLabel);
+    const wo = isPreset ? undefined : workOrders.find((w) => w.id === createForm.workOrderId);
+    if (!isValidPreset && !wo) {
+      setFormError('Please select a Work Order or choose APDCL, GMC, or PWD.');
       return;
     }
     const dep = Number(createForm.depositedAmount || 0);
@@ -118,8 +127,8 @@ export function EarnestMoneyView({
     setSaving(true);
     try {
       await createEarnestMoney(uid, {
-        workOrderId: wo.id,
-        workOrderNo: wo.workOrderNo,
+        workOrderId: isValidPreset ? '' : wo!.id,
+        workOrderNo: isValidPreset ? presetLabel : wo!.workOrderNo,
         instrumentNo: createForm.instrumentNo,
         depositedAmount: dep,
         depositDate: createForm.depositDate,
@@ -260,8 +269,7 @@ export function EarnestMoneyView({
             <button
               type="button"
               onClick={openCreateModal}
-              disabled={workOrders.length === 0}
-              className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-3.5 py-2 bg-black hover:bg-red-600 disabled:opacity-40 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-3.5 py-2 bg-black hover:bg-red-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Record EMD</span>
@@ -396,6 +404,11 @@ export function EarnestMoneyView({
               onChange={(e) => setCreateForm({ ...createForm, workOrderId: e.target.value })}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
             >
+              {PRESET_EMD_WORK_ORDERS.map((name) => (
+                <option key={name} value={`${PRESET_EMD_PREFIX}${name}`}>
+                  {name}
+                </option>
+              ))}
               {workOrders.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.workOrderNo}

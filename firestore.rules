@@ -228,7 +228,7 @@ service cloud.firestore {
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
-        && isValidId(data.workOrderId)
+        && isValidOptionalId(data.workOrderId)
         && data.workOrderNo is string && data.workOrderNo.size() >= 1 && data.workOrderNo.size() <= 64
         && data.instrumentNo is string && data.instrumentNo.size() >= 1 && data.instrumentNo.size() <= 64
         && isNonNegNumber(data.depositedAmount)
@@ -923,7 +923,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser() && isValidId(emdId)
         && isValidEarnestMoney(incoming())
         && isValidCreateTimestamps(incoming())
-        && ownsWorkOrder(incoming().workOrderId);
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
       allow update: if isVerifiedUser() && isValidId(emdId)
         && canWriteWorkspace(existing().ownerId)
         && !(existing().status in ['Withdrawn', 'Forfeited'])
