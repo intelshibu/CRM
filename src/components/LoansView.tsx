@@ -50,6 +50,7 @@ import type {
   CurrencyCode,
   Loan,
   LoanExpense,
+  LoanExpenseStatus,
   LoanExpenseType,
   LoanRepaymentEntry,
   LoanStatus,
@@ -198,6 +199,7 @@ export function LoansView({
     title: '',
     paidTo: '',
     vendorId: '',
+    status: 'Paid' as LoanExpenseStatus,
     amount: '',
     paymentMode: 'Bank Transfer' as PaymentMode,
     bankAccountId: '',
@@ -779,7 +781,12 @@ export function LoansView({
         ? loanExpenses.filter((exp) => exp.loanId === editingLoan.id && Boolean(exp.bankAccountId))
         : [];
     const clearedExpenseRefundDeltas: BankBalanceDelta[] = expensesToClearBank
-      .filter((exp) => exp.amount > 0 && !exp.projectExpenseId?.startsWith('ptc_'))
+      .filter(
+        (exp) =>
+          exp.amount > 0 &&
+          exp.status !== 'Unpaid' &&
+          !exp.projectExpenseId?.startsWith('ptc_'),
+      )
       .map((exp) => ({ bankAccountId: exp.bankAccountId!, delta: exp.amount }));
 
     const oldDeltas = editingLoan ? collectRepaymentBankDeltas(editingLoan.repayments, 1) : [];
@@ -815,6 +822,7 @@ export function LoansView({
           projectExpenseId: exp.projectExpenseId ?? '',
           vendorId: exp.vendorId ?? '',
           vendorName: exp.vendorName ?? '',
+          status: exp.status === 'Unpaid' ? 'Unpaid' : 'Paid',
           amount: exp.amount,
           paymentMode: exp.paymentMode,
           bankAccountId: '',
@@ -864,7 +872,7 @@ export function LoansView({
     const linkedExpenses = loanExpenses.filter((exp) => exp.loanId === loan.id);
     const repaymentRefunds = collectRepaymentBankDeltas(loan.repayments, 1);
     const expenseRefunds: BankBalanceDelta[] = linkedExpenses
-      .filter((exp) => exp.amount > 0 && Boolean(exp.bankAccountId))
+      .filter((exp) => exp.amount > 0 && exp.status !== 'Unpaid' && Boolean(exp.bankAccountId))
       .map((exp) => ({ bankAccountId: exp.bankAccountId!, delta: exp.amount }));
     const loanReceiptRefund =
       loan.bankAccountId && loan.loanAmount > 0
@@ -1033,6 +1041,7 @@ export function LoansView({
       title: '',
       paidTo: '',
       vendorId: '',
+      status: 'Paid',
       amount: '',
       paymentMode: 'Bank Transfer',
       bankAccountId: isInitialLoanCash ? '' : (activeBankAccounts[0]?.id ?? ''),
@@ -1082,6 +1091,12 @@ export function LoansView({
       title: exp.title || exp.expenseType,
       paidTo: exp.paidTo || '',
       vendorId: linkedVendorId,
+      status:
+        exp.status === 'Unpaid'
+          ? 'Unpaid'
+          : linkedProj?.status === 'Unpaid'
+            ? 'Unpaid'
+            : 'Paid',
       amount: String(exp.amount),
       paymentMode: exp.paymentMode,
       bankAccountId: isLinkedLoanCash ? '' : (exp.bankAccountId || ''),
@@ -1146,8 +1161,12 @@ export function LoansView({
     const bankAccountId = selectedBank ? selectedBank.id : '';
     const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
 
-    const oldPaid = editingExpense?.bankAccountId ? editingExpense.amount : 0;
-    const newPaid = bankAccountId ? amount : 0;
+    const expenseStatus: LoanExpenseStatus = expenseForm.status === 'Unpaid' ? 'Unpaid' : 'Paid';
+    const oldPaid =
+      editingExpense?.bankAccountId && editingExpense.status !== 'Unpaid'
+        ? editingExpense.amount
+        : 0;
+    const newPaid = bankAccountId && expenseStatus === 'Paid' ? amount : 0;
     const netByBank = new Map<string, number>();
     if (editingExpense?.bankAccountId && oldPaid > 0) {
       netByBank.set(editingExpense.bankAccountId, (netByBank.get(editingExpense.bankAccountId) ?? 0) + oldPaid);
@@ -1201,7 +1220,7 @@ export function LoansView({
       let nextProjectExpenseId = '';
       let linkedVoucherNo = '';
       if (!skipProjectExpense && wo) {
-        const projStatus: ProjectExpenseStatus = bankAccountId ? 'Paid' : 'Unpaid';
+        const projStatus: ProjectExpenseStatus = expenseStatus;
         const existingVoucher = (existingLinkedProj?.voucherNo ?? '').trim();
         const isLegacyVoucher = /^LE-\d+$/i.test(existingVoucher) || /^LE-lnx_/i.test(existingVoucher);
         const voucherNo =
@@ -1249,6 +1268,7 @@ export function LoansView({
         projectExpenseId: nextProjectExpenseId,
         vendorId: selectedVendor ? selectedVendor.id : '',
         vendorName: selectedVendor ? selectedVendor.vendorName : '',
+        status: expenseStatus,
         amount,
         paymentMode: expenseForm.paymentMode,
         bankAccountId,
@@ -1346,45 +1366,47 @@ export function LoansView({
           });
         }
 
-        const matchedPayment = existingLinkedVendorTxs.find(
-          (t) =>
-            t.txType === 'Payment' &&
-            t.vendorId === selectedVendor.id &&
-            !claimedTxIds.has(t.id),
-        );
-        if (matchedPayment) {
-          claimedTxIds.add(matchedPayment.id);
-          await updateVendorTransaction(matchedPayment.id, {
-            workOrderNo: woNo,
-            txType: 'Payment',
-            txDate: expenseForm.expenseDate,
-            amount: purchaseBreakdown.totalAmount,
-            baseAmount: 0,
-            gstAmount: 0,
-            referenceNo: paymentRefNo,
-            paymentMode: syncedPaymentMode,
-            bankAccountId: '',
-            bankAccountName: '',
-            projectExpenseId: vendorLinkKey,
-            description: paymentDescription,
-          });
-        } else {
-          await createVendorTransaction(uid, {
-            vendorId: selectedVendor.id,
-            vendorName: selectedVendor.vendorName,
-            workOrderNo: woNo,
-            txType: 'Payment',
-            txDate: expenseForm.expenseDate,
-            amount: purchaseBreakdown.totalAmount,
-            baseAmount: 0,
-            gstAmount: 0,
-            referenceNo: paymentRefNo,
-            paymentMode: syncedPaymentMode,
-            bankAccountId: '',
-            bankAccountName: '',
-            projectExpenseId: vendorLinkKey,
-            description: paymentDescription,
-          });
+        if (expenseStatus === 'Paid') {
+          const matchedPayment = existingLinkedVendorTxs.find(
+            (t) =>
+              t.txType === 'Payment' &&
+              t.vendorId === selectedVendor.id &&
+              !claimedTxIds.has(t.id),
+          );
+          if (matchedPayment) {
+            claimedTxIds.add(matchedPayment.id);
+            await updateVendorTransaction(matchedPayment.id, {
+              workOrderNo: woNo,
+              txType: 'Payment',
+              txDate: expenseForm.expenseDate,
+              amount: purchaseBreakdown.totalAmount,
+              baseAmount: 0,
+              gstAmount: 0,
+              referenceNo: paymentRefNo,
+              paymentMode: syncedPaymentMode,
+              bankAccountId: '',
+              bankAccountName: '',
+              projectExpenseId: vendorLinkKey,
+              description: paymentDescription,
+            });
+          } else {
+            await createVendorTransaction(uid, {
+              vendorId: selectedVendor.id,
+              vendorName: selectedVendor.vendorName,
+              workOrderNo: woNo,
+              txType: 'Payment',
+              txDate: expenseForm.expenseDate,
+              amount: purchaseBreakdown.totalAmount,
+              baseAmount: 0,
+              gstAmount: 0,
+              referenceNo: paymentRefNo,
+              paymentMode: syncedPaymentMode,
+              bankAccountId: '',
+              bankAccountName: '',
+              projectExpenseId: vendorLinkKey,
+              description: paymentDescription,
+            });
+          }
         }
       }
 
@@ -1441,7 +1463,7 @@ export function LoansView({
         await deleteProjectExpense(existingLinkedProj.id);
       }
       const isSyncedFromPettyCash = Boolean(exp.projectExpenseId?.startsWith('ptc_'));
-      if (exp.amount > 0 && exp.bankAccountId && !isSyncedFromPettyCash) {
+      if (exp.amount > 0 && exp.status !== 'Unpaid' && exp.bankAccountId && !isSyncedFromPettyCash) {
         await applyBankBalanceAdjustments(
           bankAccounts,
           [{ bankAccountId: exp.bankAccountId, delta: exp.amount }],
@@ -1850,10 +1872,21 @@ export function LoansView({
                               <div className="font-medium text-slate-900">
                                 {exp.title || exp.expenseType}
                               </div>
-                              <div className="text-[11px] text-slate-500">
-                                {exp.paymentMode}
-                                {exp.bankAccountName ? ` · ${exp.bankAccountName}` : ''}
-                                {exp.paidTo ? ` · Paid to: ${exp.paidTo}` : ''}
+                              <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5">
+                                <span>
+                                  {exp.paymentMode}
+                                  {exp.bankAccountName ? ` · ${exp.bankAccountName}` : ''}
+                                  {exp.paidTo ? ` · Paid to: ${exp.paidTo}` : ''}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded border ${
+                                    exp.status === 'Unpaid'
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  }`}
+                                >
+                                  {exp.status === 'Unpaid' ? 'Unpaid' : 'Paid'}
+                                </span>
                               </div>
                             </td>
                             <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-red-700 whitespace-nowrap">
@@ -2286,12 +2319,29 @@ export function LoansView({
                           )}
                         </td>
                         <td className="py-3 px-4">
-                          <div className="text-xs font-medium text-slate-800">
-                            {exp.paymentMode}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-medium text-slate-800">
+                              {exp.paymentMode}
+                            </span>
+                            <span
+                              className={`inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded border ${
+                                exp.status === 'Unpaid'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              }`}
+                            >
+                              {exp.status === 'Unpaid' ? 'Unpaid' : 'Paid'}
+                            </span>
                           </div>
                           {exp.vendorName && (
-                            <div className="inline-flex items-center gap-1 mt-0.5 text-[11px] font-medium px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-800 border-emerald-200">
-                              Vendor: {exp.vendorName} (Paid)
+                            <div
+                              className={`inline-flex items-center gap-1 mt-0.5 text-[11px] font-medium px-1.5 py-0.5 rounded border ${
+                                exp.status === 'Unpaid'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              }`}
+                            >
+                              Vendor: {exp.vendorName} ({exp.status === 'Unpaid' ? 'Unpaid Purchase' : 'Paid'})
                             </div>
                           )}
                           {exp.paidTo && (
@@ -3066,27 +3116,57 @@ export function LoansView({
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Vendor Name (Optional — Reflects in Vendor Ledger as Paid)
-            </label>
-            <select
-              value={expenseForm.vendorId}
-              onChange={(e) => setExpenseForm({ ...expenseForm, vendorId: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Vendor Name (Optional — Reflects in Vendor Ledger)
+              </label>
+              <select
+                value={expenseForm.vendorId}
+                onChange={(e) => setExpenseForm({ ...expenseForm, vendorId: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="">None</option>
+                {sortedVendors.map((vendor) => (
+                  <option key={vendor.id} value={vendor.id}>
+                    {vendor.vendorName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Payment Status *
+              </label>
+              <select
+                required
+                value={expenseForm.status}
+                onChange={(e) =>
+                  setExpenseForm({
+                    ...expenseForm,
+                    status: e.target.value as LoanExpenseStatus,
+                  })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                <option value="Paid">Paid</option>
+                <option value="Unpaid">Unpaid</option>
+              </select>
+            </div>
+          </div>
+          {selectedExpenseVendorObj ? (
+            <div
+              className={`-mt-2 text-[11px] rounded border px-2.5 py-1.5 ${
+                expenseForm.status === 'Paid'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-amber-200 bg-amber-50 text-amber-900'
+              }`}
             >
-              <option value="">None</option>
-              {sortedVendors.map((vendor) => (
-                <option key={vendor.id} value={vendor.id}>
-                  {vendor.vendorName}
-                </option>
-              ))}
-            </select>
-            {selectedExpenseVendorObj ? (
-              <div className="mt-1.5 text-[11px] rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-emerald-900">
-                {expenseVendorPurchasePreview ? (
+              {expenseVendorPurchasePreview ? (
+                expenseForm.status === 'Paid' ? (
                   <>
-                    A Purchase + Payment entry for{' '}
+                    A <span className="font-semibold">Purchase + Payment</span> entry for{' '}
                     <span className="font-semibold">{selectedExpenseVendorObj.vendorName}</span>{' '}
                     (Total:{' '}
                     <span className="font-mono font-semibold">
@@ -3099,18 +3179,33 @@ export function LoansView({
                   </>
                 ) : (
                   <>
-                    Enter an Expense Amount above to record a <span className="font-semibold">Paid</span>{' '}
-                    entry for <span className="font-semibold">{selectedExpenseVendorObj.vendorName}</span>{' '}
-                    in Vendor Ledger.
+                    A <span className="font-semibold">Purchase</span> entry only for{' '}
+                    <span className="font-semibold">{selectedExpenseVendorObj.vendorName}</span>{' '}
+                    (Total:{' '}
+                    <span className="font-mono font-semibold">
+                      {formatCurrency(expenseVendorPurchasePreview.totalAmount, currency)}
+                    </span>
+                    , Base: {formatCurrency(expenseVendorPurchasePreview.baseAmount, currency)}, GST 18%:{' '}
+                    {formatCurrency(expenseVendorPurchasePreview.gstAmount, currency)}) will be recorded
+                    in Vendor Ledger as <span className="font-semibold">Unpaid</span>.
                   </>
-                )}
-              </div>
-            ) : (
-              <p className="text-[11px] text-slate-500 mt-1">
-                Optional. Select a vendor to record both the Purchase and Payment in Vendor Ledger as Paid.
-              </p>
-            )}
-          </div>
+                )
+              ) : (
+                <>
+                  Enter an Expense Amount above to record a{' '}
+                  <span className="font-semibold">
+                    {expenseForm.status === 'Paid' ? 'Purchase + Payment (Paid)' : 'Purchase (Unpaid)'}
+                  </span>{' '}
+                  entry for <span className="font-semibold">{selectedExpenseVendorObj.vendorName}</span>{' '}
+                  in Vendor Ledger.
+                </>
+              )}
+            </div>
+          ) : (
+            <p className="-mt-2 text-[11px] text-slate-500">
+              Optional. Select a vendor to record a Purchase entry in Vendor Ledger (also marked Paid by default).
+            </p>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -3159,18 +3254,20 @@ export function LoansView({
                   </option>
                 ))}
               </select>
-              {isSelectedExpenseLoanCash && (
+              {isSelectedExpenseLoanCash ? (
                 <p className="mt-1 text-[11px] text-amber-700">
                   Loan was received in Cash (Bank Account: None). Amount will not be deducted from any Bank Account.
                 </p>
-              )}
+              ) : expenseForm.status === 'Unpaid' && expenseForm.bankAccountId ? (
+                <p className="mt-1 text-[11px] text-amber-700">
+                  Marked as Unpaid — amount will not be deducted from Bank Account yet.
+                </p>
+              ) : null}
               {expenseForm.workOrderId &&
               expenseForm.workOrderId !== NO_CLIENT_VALUE &&
               expenseForm.workOrderId !== PERSONAL_CLIENT_VALUE ? (
                 <p className="mt-1 text-[11px] text-emerald-700">
-                  {!isSelectedExpenseLoanCash && expenseForm.bankAccountId
-                    ? 'Will also reflect in Project Expenses as Paid.'
-                    : 'Will also reflect in Project Expenses as Unpaid.'}
+                  Will also reflect in Project Expenses as {expenseForm.status}.
                 </p>
               ) : expenseForm.workOrderId === PERSONAL_CLIENT_VALUE ? (
                 <p className="mt-1 text-[11px] text-slate-500">

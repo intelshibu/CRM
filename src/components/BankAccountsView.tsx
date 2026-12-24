@@ -412,7 +412,7 @@ export function BankAccountsView({
     // 9. Loan Expenses paid from bank (Debit — skip if already mirrored as Paid Project Expense)
     for (const le of loanExpenses) {
       const amt = round2(Number(le.amount) || 0);
-      if (!le.bankAccountId || amt <= 0) continue;
+      if (!le.bankAccountId || le.status === 'Unpaid' || amt <= 0) continue;
       if (le.projectExpenseId) {
         const linkedExp = projectExpById.get(le.projectExpenseId);
         if (linkedExp && linkedExp.status === 'Paid' && linkedExp.bankAccountId === le.bankAccountId) {

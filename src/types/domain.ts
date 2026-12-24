@@ -293,6 +293,8 @@ export type LoanExpenseType =
   | 'Treasury Challan'
   | 'Misc Exp';
 
+export type LoanExpenseStatus = 'Paid' | 'Unpaid';
+
 export interface LoanExpense {
   id: string;
   ownerId: string;
@@ -308,6 +310,7 @@ export interface LoanExpense {
   projectExpenseId?: string;
   vendorId?: string;
   vendorName?: string;
+  status?: LoanExpenseStatus;
   amount: number;
   paymentMode: PaymentMode;
   bankAccountId?: string;

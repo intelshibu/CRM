@@ -231,6 +231,7 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
     ['loan_expenses', 'project_expense_id', "ALTER TABLE loan_expenses ADD COLUMN project_expense_id VARCHAR(128) NOT NULL DEFAULT '' AFTER paid_to"],
     ['loan_expenses', 'vendor_id', "ALTER TABLE loan_expenses ADD COLUMN vendor_id VARCHAR(128) NOT NULL DEFAULT '' AFTER project_expense_id"],
     ['loan_expenses', 'vendor_name', "ALTER TABLE loan_expenses ADD COLUMN vendor_name VARCHAR(120) NOT NULL DEFAULT '' AFTER vendor_id"],
+    ['loan_expenses', 'status', "ALTER TABLE loan_expenses ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'Paid' AFTER vendor_name"],
     ['invoices', 'gst_hold_status', "ALTER TABLE invoices ADD COLUMN gst_hold_status VARCHAR(16) NOT NULL DEFAULT 'None' AFTER status"],
     ['invoices', 'gst_hold_amount', 'ALTER TABLE invoices ADD COLUMN gst_hold_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00 AFTER gst_hold_status'],
     ['invoices', 'gst_released_date', "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount"],
@@ -606,6 +607,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         projectExpenseId: String(d.project_expense_id ?? ''),
         vendorId: String(d.vendor_id ?? ''),
         vendorName: String(d.vendor_name ?? ''),
+        status: String(d.status ?? '') === 'Unpaid' ? 'Unpaid' : 'Paid',
         amount: Number(d.amount ?? 0),
         paymentMode: coerceLoanPaymentMode(d.payment_mode),
         bankAccountId: String(d.bank_account_id ?? ''),
@@ -1522,9 +1524,10 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           const leVendorName = leVendorId
             ? clampString(String(d.vendorName ?? ''), BLUEPRINT_LIMITS.LoanExpense.vendorName.maxLength)
             : '';
+          const leStatus = String(d.status ?? '') === 'Unpaid' ? 'Unpaid' : 'Paid';
           await conn.query(
-            `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, title, paid_to, project_expense_id, vendor_id, vendor_name, amount, payment_mode, bank_account_id, bank_account_name, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO loan_expenses (id, owner_id, loan_id, borrower_name, work_order_id, work_order_no, client_name, expense_date, expense_type, title, paid_to, project_expense_id, vendor_id, vendor_name, status, amount, payment_mode, bank_account_id, bank_account_name, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                loan_id = VALUES(loan_id),
                borrower_name = VALUES(borrower_name),
@@ -1538,6 +1541,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                project_expense_id = VALUES(project_expense_id),
                vendor_id = VALUES(vendor_id),
                vendor_name = VALUES(vendor_name),
+               status = VALUES(status),
                amount = VALUES(amount),
                payment_mode = VALUES(payment_mode),
                bank_account_id = VALUES(bank_account_id),
@@ -1558,6 +1562,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               clampString(String(d.projectExpenseId ?? ''), BLUEPRINT_LIMITS.LoanExpense.projectExpenseId.maxLength),
               leVendorId,
               leVendorName,
+              leStatus,
               toNum(d.amount),
               coerceLoanPaymentMode(d.paymentMode),
               leBankId,

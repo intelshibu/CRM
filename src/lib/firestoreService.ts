@@ -670,6 +670,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       projectExpenseId: String(d.projectExpenseId ?? ''),
       vendorId: String(d.vendorId ?? ''),
       vendorName: String(d.vendorName ?? ''),
+      status: d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
       amount: Number(d.amount ?? 0),
       paymentMode: coerceLoanPaymentMode(d.paymentMode),
       bankAccountId: String(d.bankAccountId ?? ''),
@@ -2534,6 +2535,7 @@ export async function createLoanExpense(
   const vendorName = vendorId
     ? clampString(String(input.vendorName ?? ''), BLUEPRINT_LIMITS.LoanExpense.vendorName.maxLength)
     : '';
+  const status = input.status === 'Unpaid' ? 'Unpaid' : 'Paid';
   const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
@@ -2553,6 +2555,7 @@ export async function createLoanExpense(
       projectExpenseId,
       vendorId,
       vendorName,
+      status,
       amount,
       paymentMode: coerceLoanPaymentMode(input.paymentMode),
       bankAccountId,
@@ -2599,6 +2602,7 @@ export async function updateLoanExpense(
   const vendorName = vendorId
     ? clampString(String(input.vendorName ?? ''), BLUEPRINT_LIMITS.LoanExpense.vendorName.maxLength)
     : '';
+  const status = input.status === 'Unpaid' ? 'Unpaid' : 'Paid';
   const bankAccountId = clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength);
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
@@ -2617,6 +2621,7 @@ export async function updateLoanExpense(
       projectExpenseId,
       vendorId,
       vendorName,
+      status,
       amount,
       paymentMode: coerceLoanPaymentMode(input.paymentMode),
       bankAccountId,

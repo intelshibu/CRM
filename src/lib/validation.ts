@@ -154,6 +154,7 @@ export const BLUEPRINT_LIMITS = {
     projectExpenseId: { minLength: 0, maxLength: 128 },
     vendorId: { minLength: 0, maxLength: 128 },
     vendorName: { minLength: 0, maxLength: 120 },
+    statuses: ['Paid', 'Unpaid'] as const,
     expenseTypes: [
       'Transportation',
       'Material Purchase',
