@@ -1609,13 +1609,8 @@ export function LoansView({
                   const balance = Math.max(0, Math.round((loan.loanAmount - loan.paidAmount) * 100) / 100);
                   const isPaid = loan.status === 'Paid';
                   const paymentTypeLabel = getLoanPaymentTypeLabel(loan);
-                  const loanExpStats = expenseStatsByLoan.get(loan.id);
-                  const loanExpRemaining = Math.round(
-                    (loan.loanAmount - (loanExpStats?.totalSpent ?? 0)) * 100,
-                  ) / 100;
                   return (
-                    <React.Fragment key={loan.id}>
-                      <tr className="hover:bg-slate-50/70 transition-colors align-top">
+                      <tr key={loan.id} className="hover:bg-slate-50/70 transition-colors align-top">
                         <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
                           {loan.loanDate}
                         </td>
@@ -1735,48 +1730,6 @@ export function LoansView({
                             </td>
                           )}
                       </tr>
-                      <tr className="bg-slate-50/60 border-b border-slate-200/80">
-                        <td colSpan={readOnly ? 8 : 9} className="py-2 px-4 text-xs text-slate-600">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                              <span className="font-semibold text-slate-700 inline-flex items-center gap-1">
-                                <ReceiptIndianRupee className="w-3.5 h-3.5 text-slate-500" />
-                                Loan Expenses ({loanExpStats?.count ?? 0}):
-                              </span>
-                              <span className="font-mono tabular-nums text-red-700 font-semibold">
-                                Spent {formatCurrency(loanExpStats?.totalSpent ?? 0, currency)}
-                              </span>
-                              <span className="text-slate-300">|</span>
-                              <span
-                                className={`font-mono tabular-nums font-semibold ${
-                                  loanExpRemaining < 0 ? 'text-red-700' : 'text-blue-700'
-                                }`}
-                              >
-                                Remaining Balance {formatCurrency(loanExpRemaining, currency)}
-                              </span>
-                              {loanExpStats &&
-                                Object.entries(loanExpStats.byType).map(([type, amt]) => (
-                                  <span
-                                    key={`${loan.id}-exp-type-${type}`}
-                                    className="font-mono tabular-nums text-[11px] text-slate-600"
-                                  >
-                                    · {type}: {formatCurrency(amt ?? 0, currency)}
-                                  </span>
-                                ))}
-                            </div>
-                            {!readOnly && (
-                              <button
-                                type="button"
-                                onClick={() => openCreateExpenseModal(loan.id)}
-                                className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer whitespace-nowrap"
-                              >
-                                + Record Expense
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    </React.Fragment>
                   );
                 })
               )}
