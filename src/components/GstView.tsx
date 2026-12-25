@@ -3,16 +3,21 @@ import { FileDown, FileSpreadsheet, Pencil, Plus, Search, Trash2 } from 'lucide-
 import { exportGstReportExcel } from '../lib/excelExport';
 import {
   createGstPayment,
+  createGstTdsReceipt,
   deleteGstPayment,
+  deleteGstTdsReceipt,
   updateBankAccount,
   updateGstPayment,
+  updateGstTdsReceipt,
 } from '../lib/firestoreService';
 import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import {
   buildGstSummary,
+  buildGstTdsSummary,
   getGstProjectKey,
   type GstInvoiceScope,
+  type GstTdsInvoiceRow,
   type ProjectGstRow,
 } from '../lib/gstSummary';
 import { exportGstReportPdf } from '../lib/pdfExport';
@@ -23,6 +28,7 @@ import type {
   BankAccount,
   CurrencyCode,
   GstPayment,
+  GstTdsReceipt,
   Invoice,
   PaymentMode,
   Vendor,
@@ -46,6 +52,7 @@ interface GstViewProps {
   vendors?: Vendor[];
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
+  gstTdsReceipts?: GstTdsReceipt[];
   bankAccounts: BankAccount[];
   operators?: WorkspaceMember[];
   operatorsLoading?: boolean;
@@ -53,6 +60,7 @@ interface GstViewProps {
 }
 
 type DetailTab = 'ALL' | 'OUTPUT' | 'INPUT' | 'PAYMENTS';
+type GstTdsSubTab = 'INVOICES' | 'RECEIPTS';
 
 const PAYMENT_MODES: PaymentMode[] = ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'];
 
@@ -64,6 +72,7 @@ export function GstView({
   vendors = [],
   vendorTransactions,
   gstPayments,
+  gstTdsReceipts = [],
   bankAccounts,
   operators = [],
   operatorsLoading = false,
@@ -75,6 +84,7 @@ export function GstView({
   const [invoiceScope, setInvoiceScope] = useState<GstInvoiceScope>('ACTIVE');
   const [search, setSearch] = useState('');
   const [detailTab, setDetailTab] = useState<DetailTab>('ALL');
+  const [tdsSubTab, setTdsSubTab] = useState<GstTdsSubTab>('INVOICES');
   const [actionError, setActionError] = useState<string | null>(null);
   const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
 
@@ -94,6 +104,24 @@ export function GstView({
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Record / Edit GST Portal Receipt (1% CGST + 1% SGST) Modal
+  const [tdsModalOpen, setTdsModalOpen] = useState(false);
+  const [editingTdsReceipt, setEditingTdsReceipt] = useState<GstTdsReceipt | null>(null);
+  const [tdsForm, setTdsForm] = useState({
+    projectKey: 'UNALLOCATED',
+    invoiceId: '',
+    invoiceNo: '',
+    receivedDate: todayIsoDate(),
+    cgstTdsAmount: '',
+    sgstTdsAmount: '',
+    portalReferenceNo: '',
+    remarks: '',
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
+  });
+  const [tdsSaving, setTdsSaving] = useState(false);
+  const [tdsError, setTdsError] = useState<string | null>(null);
 
   const activeBankAccounts = useMemo(
     () => bankAccounts.filter((b) => b.status === 'Active'),
@@ -117,6 +145,11 @@ export function GstView({
         activeWoNos.add(p.workOrderNo.trim());
       }
     });
+    gstTdsReceipts.forEach((r) => {
+      if (r.workOrderNo.trim()) {
+        activeWoNos.add(r.workOrderNo.trim());
+      }
+    });
 
     const list = Array.from(activeWoNos)
       .sort()
@@ -134,7 +167,8 @@ export function GstView({
     const hasUnallocated =
       invoices.some((inv) => inv.status !== 'Cancelled' && !inv.workOrderNo.trim() && (inv.totalCgstAmount + inv.totalSgstAmount > 0)) ||
       vendorTransactions.some((tx) => tx.txType === 'Purchase' && !tx.workOrderNo.trim() && tx.gstAmount > 0) ||
-      gstPayments.some((p) => !p.workOrderNo.trim() && p.amount > 0);
+      gstPayments.some((p) => !p.workOrderNo.trim() && p.amount > 0) ||
+      gstTdsReceipts.some((r) => !r.workOrderNo.trim() && r.amount > 0);
     if (hasUnallocated || list.length === 0) {
       if (list.length === 0 && !hasUnallocated) return [];
       list.push({
@@ -146,7 +180,7 @@ export function GstView({
       });
     }
     return list;
-  }, [workOrders, invoices, vendorTransactions, gstPayments]);
+  }, [workOrders, invoices, vendorTransactions, gstPayments, gstTdsReceipts]);
 
   const vendorOptions = useMemo(() => {
     const byId = new Map<string, { id: string; name: string; gstin: string }>();
@@ -262,9 +296,35 @@ export function GstView({
     ],
   );
 
+  const gstTdsSummary = useMemo(
+    () =>
+      buildGstTdsSummary({
+        workOrders,
+        invoices,
+        gstTdsReceipts,
+        invoiceScope,
+        projectFilter,
+        search,
+      }),
+    [workOrders, invoices, gstTdsReceipts, invoiceScope, projectFilter, search],
+  );
+
+  const unfilteredGstTdsSummary = useMemo(
+    () =>
+      buildGstTdsSummary({
+        workOrders,
+        invoices,
+        gstTdsReceipts,
+        invoiceScope,
+      }),
+    [workOrders, invoices, gstTdsReceipts, invoiceScope],
+  );
+
   const { rows, outputInvoices, inputPurchases, gstPayments: filteredPayments, totals } = summary;
   const paidTotals = paidSummary.totals;
-  const hasAnyData = rows.length > 0;
+  const tdsTotals = gstTdsSummary.totals;
+  const hasAnyData =
+    rows.length > 0 || gstTdsSummary.invoiceRows.length > 0 || gstTdsSummary.receipts.length > 0;
   const selectedProjectLabel =
     projectFilter === 'ALL'
       ? 'All Projects'
@@ -464,6 +524,116 @@ export function GstView({
     }
   };
 
+  const openNewTdsReceipt = (row?: GstTdsInvoiceRow) => {
+    const defaultKey =
+      row?.projectKey ??
+      (projectFilter !== 'ALL' ? projectFilter : (projectOptions[0]?.key ?? 'UNALLOCATED'));
+    const suggestedCgst = row
+      ? round2(Math.max(0, row.cgstTds1Pct - row.receivedCgst)) || row.cgstTds1Pct
+      : 0;
+    const suggestedSgst = row
+      ? round2(Math.max(0, row.sgstTds1Pct - row.receivedSgst)) || row.sgstTds1Pct
+      : 0;
+
+    setEditingTdsReceipt(null);
+    setTdsForm({
+      projectKey: defaultKey,
+      invoiceId: row?.invoice.id ?? '',
+      invoiceNo: row?.invoice.invoiceNo ?? '',
+      receivedDate: todayIsoDate(),
+      cgstTdsAmount: suggestedCgst > 0 ? String(suggestedCgst) : '',
+      sgstTdsAmount: suggestedSgst > 0 ? String(suggestedSgst) : '',
+      portalReferenceNo: '',
+      remarks: '',
+      operatorIds: [],
+      operatorNames: [],
+    });
+    setTdsError(null);
+    setTdsModalOpen(true);
+  };
+
+  const openEditTdsReceipt = (rec: GstTdsReceipt) => {
+    setEditingTdsReceipt(rec);
+    setTdsForm({
+      projectKey: getGstProjectKey(rec.workOrderNo),
+      invoiceId: rec.invoiceId || '',
+      invoiceNo: rec.invoiceNo || '',
+      receivedDate: rec.receivedDate,
+      cgstTdsAmount: String(rec.cgstTdsAmount),
+      sgstTdsAmount: String(rec.sgstTdsAmount),
+      portalReferenceNo: rec.portalReferenceNo || '',
+      remarks: rec.remarks || '',
+      operatorIds: Array.isArray(rec.operatorIds) ? rec.operatorIds : [],
+      operatorNames: Array.isArray(rec.operatorNames) ? rec.operatorNames : [],
+    });
+    setTdsError(null);
+    setTdsModalOpen(true);
+  };
+
+  const handleSaveTdsReceipt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTdsError(null);
+    if (!tdsForm.receivedDate) {
+      setTdsError('Received Date in GST Portal is required.');
+      return;
+    }
+    const cgst = round2(Number(tdsForm.cgstTdsAmount || 0));
+    const sgst = round2(Number(tdsForm.sgstTdsAmount || 0));
+    const total = round2(cgst + sgst);
+    if (cgst < 0 || sgst < 0 || total <= 0) {
+      setTdsError('1% CGST + 1% SGST received amount must be greater than zero.');
+      return;
+    }
+
+    const matchedInv = tdsForm.invoiceId
+      ? invoices.find((inv) => inv.id === tdsForm.invoiceId)
+      : undefined;
+    const effectiveKey = matchedInv
+      ? getGstProjectKey(matchedInv.workOrderNo)
+      : tdsForm.projectKey;
+    const isUnallocated = effectiveKey === 'UNALLOCATED';
+    const matchedWo = isUnallocated
+      ? undefined
+      : workOrders.find((w) => w.workOrderNo.trim() === effectiveKey);
+
+    setTdsSaving(true);
+    try {
+      const payload: Omit<GstTdsReceipt, 'id' | 'ownerId'> = {
+        workOrderId: matchedWo?.id ?? '',
+        workOrderNo: isUnallocated ? '' : effectiveKey,
+        invoiceId: matchedInv?.id ?? tdsForm.invoiceId,
+        invoiceNo: matchedInv?.invoiceNo ?? tdsForm.invoiceNo.trim(),
+        receivedDate: tdsForm.receivedDate,
+        cgstTdsAmount: cgst,
+        sgstTdsAmount: sgst,
+        amount: total,
+        portalReferenceNo: tdsForm.portalReferenceNo.trim(),
+        remarks: tdsForm.remarks.trim(),
+        operatorIds: tdsForm.operatorIds,
+        operatorNames: tdsForm.operatorNames,
+      };
+      if (editingTdsReceipt) {
+        await updateGstTdsReceipt(editingTdsReceipt.id, payload);
+      } else {
+        await createGstTdsReceipt(uid, payload);
+      }
+      setTdsModalOpen(false);
+    } catch (err) {
+      setTdsError(err instanceof Error ? err.message : 'Failed to save GST Portal receipt.');
+    } finally {
+      setTdsSaving(false);
+    }
+  };
+
+  const handleDeleteTdsReceipt = async (rec: GstTdsReceipt) => {
+    setActionError(null);
+    try {
+      await deleteGstTdsReceipt(rec.id);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete GST Portal receipt.');
+    }
+  };
+
   return (
     <div className="space-y-6">
       {actionError && (
@@ -633,6 +803,329 @@ export function GstView({
         </div>
       </div>
 
+      {/* 1% CGST & 1% SGST (APDCL Invoices -> GST Portal Cash Ledger) */}
+      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">
+              1% CGST &amp; 1% SGST — APDCL GST TDS &amp; GST Portal Receipts
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Auto-calculated from APDCL invoices (1% CGST + 1% SGST on taxable value). Record with date when received in your GST Portal.
+            </p>
+          </div>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => openNewTdsReceipt()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-black hover:bg-red-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap self-start sm:self-center"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Record Received in GST Portal</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 border-b border-slate-200">
+          <div className="bg-slate-50/80 border border-slate-200 rounded-md p-3.5">
+            <div className="text-xs text-slate-500">1% CGST (APDCL Invoices)</div>
+            <div className="text-lg font-bold font-mono tabular-nums text-blue-700 mt-1">
+              {formatCurrency(tdsTotals.cgstTds1Pct, currency)}
+            </div>
+            <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-1">
+              Portal Received: {formatCurrency(tdsTotals.receivedCgst, currency)}
+            </div>
+          </div>
+
+          <div className="bg-slate-50/80 border border-slate-200 rounded-md p-3.5">
+            <div className="text-xs text-slate-500">1% SGST (APDCL Invoices)</div>
+            <div className="text-lg font-bold font-mono tabular-nums text-blue-700 mt-1">
+              {formatCurrency(tdsTotals.sgstTds1Pct, currency)}
+            </div>
+            <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-1">
+              Portal Received: {formatCurrency(tdsTotals.receivedSgst, currency)}
+            </div>
+          </div>
+
+          <div className="bg-slate-50/80 border border-slate-200 rounded-md p-3.5">
+            <div className="text-xs text-slate-500">Total 2% GST TDS Deducted</div>
+            <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
+              {formatCurrency(tdsTotals.totalTds2Pct, currency)}
+            </div>
+            <div className="text-[11px] text-slate-600 mt-1">
+              Across {tdsTotals.invoiceCount} APDCL Invoice{tdsTotals.invoiceCount === 1 ? '' : 's'}
+            </div>
+          </div>
+
+          <div className="bg-emerald-50/50 border border-emerald-200 rounded-md p-3.5">
+            <div className="text-xs text-emerald-900 font-medium">Received in GST Portal</div>
+            <div className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-1">
+              {formatCurrency(tdsTotals.receivedTotal, currency)}
+            </div>
+            <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-1">
+              Pending: {formatCurrency(tdsTotals.pendingTotal, currency)} · {tdsTotals.receiptCount} Record{tdsTotals.receiptCount === 1 ? '' : 's'}
+            </div>
+          </div>
+        </div>
+
+        <div className="px-4 py-2.5 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center p-1 bg-slate-100 rounded-md gap-1">
+            <button
+              type="button"
+              onClick={() => setTdsSubTab('INVOICES')}
+              className={`px-3 py-1 text-xs font-medium rounded cursor-pointer whitespace-nowrap ${
+                tdsSubTab === 'INVOICES' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              APDCL Invoices — 1% CGST &amp; 1% SGST ({gstTdsSummary.invoiceRows.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTdsSubTab('RECEIPTS')}
+              className={`px-3 py-1 text-xs font-medium rounded cursor-pointer whitespace-nowrap ${
+                tdsSubTab === 'RECEIPTS' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              GST Portal Received History ({gstTdsSummary.receipts.length})
+            </button>
+          </div>
+        </div>
+
+        {tdsSubTab === 'INVOICES' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                  <th className="py-3 px-4 whitespace-nowrap">Invoice Date</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Invoice No</th>
+                  <th className="py-3 px-4">Work Order / Client</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Taxable Amt</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">1% CGST</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">1% SGST</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Total 2% TDS</th>
+                  <th className="py-3 px-4 whitespace-nowrap">GST Portal Status</th>
+                  {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Record</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {gstTdsSummary.invoiceRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={readOnly ? 8 : 9} className="py-8 px-4 text-center text-slate-500">
+                      No matching APDCL invoices found for 1% CGST &amp; 1% SGST calculation.
+                    </td>
+                  </tr>
+                ) : (
+                  gstTdsSummary.invoiceRows.map((row) => {
+                    const latestReceipt = row.receipts[0];
+                    return (
+                      <tr key={row.invoice.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                          {row.invoice.invoiceDate}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-slate-900 font-medium whitespace-nowrap">
+                          <div>{row.invoice.invoiceNo}</div>
+                          <div className="text-[10px] font-sans text-slate-500">{row.invoice.status}</div>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-700">
+                          <div className="font-mono text-blue-700">{row.invoice.workOrderNo || 'Unallocated'}</div>
+                          <div className="text-slate-600 truncate max-w-xs">{row.clientName || row.projectTitle}</div>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          {formatCurrency(row.taxableAmount, currency)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700 font-medium whitespace-nowrap">
+                          {formatCurrency(row.cgstTds1Pct, currency)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700 font-medium whitespace-nowrap">
+                          {formatCurrency(row.sgstTds1Pct, currency)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 font-semibold whitespace-nowrap">
+                          {formatCurrency(row.totalTds2Pct, currency)}
+                        </td>
+                        <td className="py-3 px-4 text-xs whitespace-nowrap">
+                          {row.receipts.length > 0 ? (
+                            <div>
+                              <span
+                                className={`inline-block font-semibold px-2 py-0.5 rounded border ${
+                                  row.pendingTotal <= 0
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-blue-50 text-blue-700 border-blue-200'
+                                }`}
+                              >
+                                {row.pendingTotal <= 0 ? 'Received' : 'Part Received'} · {latestReceipt.receivedDate}
+                              </span>
+                              <div className="text-[11px] font-mono text-slate-600 mt-0.5">
+                                {formatCurrency(row.receivedTotal, currency)}
+                                {row.pendingTotal > 0 ? ` (Bal: ${formatCurrency(row.pendingTotal, currency)})` : ''}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="inline-block font-semibold px-2 py-0.5 rounded border bg-amber-50 text-amber-700 border-amber-200">
+                              Pending in Portal
+                            </span>
+                          )}
+                        </td>
+                        {!readOnly && (
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openNewTdsReceipt(row)}
+                              className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded cursor-pointer"
+                            >
+                              {row.receipts.length > 0 ? '+ Add' : 'Record'}
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+              {gstTdsSummary.invoiceRows.length > 0 && (
+                <tfoot>
+                  <tr className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
+                    <td colSpan={3} className="py-3 px-4">
+                      Totals ({tdsTotals.invoiceCount} Invoice{tdsTotals.invoiceCount === 1 ? '' : 's'})
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatCurrency(tdsTotals.taxableAmount, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700 whitespace-nowrap">
+                      {formatCurrency(tdsTotals.cgstTds1Pct, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700 whitespace-nowrap">
+                      {formatCurrency(tdsTotals.sgstTds1Pct, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatCurrency(tdsTotals.totalTds2Pct, currency)}
+                    </td>
+                    <td className="py-3 px-4 font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                      Rec: {formatCurrency(tdsTotals.receivedTotal, currency)}
+                    </td>
+                    {!readOnly && <td className="py-3 px-4" />}
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                  <th className="py-3 px-4 whitespace-nowrap">Received Date</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Portal Ref / ARN</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Invoice No</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Work Order</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">1% CGST</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">1% SGST</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Total Received</th>
+                  <th className="py-3 px-4">Remarks</th>
+                  {!readOnly && <th className="py-3 px-4 text-right whitespace-nowrap">Action</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {gstTdsSummary.receipts.length === 0 ? (
+                  <tr>
+                    <td colSpan={readOnly ? 8 : 9} className="py-8 px-4 text-center text-slate-500">
+                      {readOnly
+                        ? 'No GST Portal receipts recorded yet.'
+                        : 'No GST Portal receipts recorded yet. Click “Record Received in GST Portal” or “Record” on an invoice row.'}
+                    </td>
+                  </tr>
+                ) : (
+                  gstTdsSummary.receipts.map((rec) => (
+                    <tr key={rec.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-4 font-mono text-xs text-slate-900 font-medium tabular-nums whitespace-nowrap">
+                        {rec.receivedDate}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
+                        {rec.portalReferenceNo || '—'}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-900 whitespace-nowrap">
+                        {rec.invoiceNo || '—'}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs text-blue-700 whitespace-nowrap">
+                        {rec.workOrderNo || 'Unallocated'}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700 whitespace-nowrap">
+                        {formatCurrency(rec.cgstTdsAmount, currency)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700 whitespace-nowrap">
+                        {formatCurrency(rec.sgstTdsAmount, currency)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-semibold whitespace-nowrap">
+                        {formatCurrency(rec.amount, currency)}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-600 max-w-xs">
+                        <div className="truncate">{rec.remarks || '—'}</div>
+                        <div className="mt-1">
+                          <OperatorBadges
+                            names={rec.operatorNames}
+                            canEdit={!readOnly}
+                            onClick={() =>
+                              setAssignTarget({
+                                collection: 'gst-tds-receipts',
+                                id: rec.id,
+                                label: rec.invoiceNo || rec.portalReferenceNo || 'GST Portal Receipt',
+                                operatorIds: rec.operatorIds,
+                                operatorNames: rec.operatorNames,
+                              })
+                            }
+                          />
+                        </div>
+                      </td>
+                      {!readOnly && (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditTdsReceipt(rec)}
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                              title="Edit GST Portal receipt"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTdsReceipt(rec)}
+                              className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                              title="Delete GST Portal receipt"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+              {gstTdsSummary.receipts.length > 0 && (
+                <tfoot>
+                  <tr className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
+                    <td colSpan={4} className="py-3 px-4">
+                      Total Received in GST Portal ({gstTdsSummary.receipts.length} Record{gstTdsSummary.receipts.length === 1 ? '' : 's'})
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700 whitespace-nowrap">
+                      {formatCurrency(tdsTotals.receivedCgst, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-blue-700 whitespace-nowrap">
+                      {formatCurrency(tdsTotals.receivedSgst, currency)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                      {formatCurrency(tdsTotals.receivedTotal, currency)}
+                    </td>
+                    <td className="py-3 px-4" />
+                    {!readOnly && <td className="py-3 px-4" />}
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
+      </div>
+
       {/* Toolbar */}
       <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full xl:w-auto min-w-0">
@@ -701,7 +1194,7 @@ export function GstView({
           <button
             type="button"
             disabled={!hasAnyData}
-            onClick={() => exportGstReportExcel(workspace, summary)}
+            onClick={() => exportGstReportExcel(workspace, summary, gstTdsSummary)}
             className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
@@ -710,7 +1203,7 @@ export function GstView({
           <button
             type="button"
             disabled={!hasAnyData}
-            onClick={() => exportGstReportPdf(workspace, summary, exportSubtitle)}
+            onClick={() => exportGstReportPdf(workspace, summary, exportSubtitle, gstTdsSummary)}
             className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap"
           >
             <FileDown className="w-3.5 h-3.5" />
@@ -1516,6 +2009,210 @@ export function GstView({
               className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
             >
               {saving ? 'Saving...' : editingPayment ? 'Save Changes' : 'Save Payment'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Record / Edit GST Portal Receipt (1% CGST + 1% SGST) Modal */}
+      <Modal
+        open={tdsModalOpen}
+        onClose={() => setTdsModalOpen(false)}
+        title={
+          editingTdsReceipt
+            ? `Edit GST Portal Receipt — ${editingTdsReceipt.invoiceNo || editingTdsReceipt.receivedDate}`
+            : 'Record 1% CGST & 1% SGST Received in GST Portal'
+        }
+        subtitle="Record the date and 1% CGST + 1% SGST amounts received in your GST Portal Electronic Cash Ledger."
+      >
+        <form onSubmit={handleSaveTdsReceipt} className="space-y-4">
+          {tdsError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
+              {tdsError}
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="gst-tds-invoice" className="block text-xs font-medium text-slate-700 mb-1">
+              APDCL Invoice (Optional — Auto-fills 1% CGST &amp; 1% SGST)
+            </label>
+            <select
+              id="gst-tds-invoice"
+              value={tdsForm.invoiceId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                const matchedRow = unfilteredGstTdsSummary.invoiceRows.find(
+                  (r) => r.invoice.id === nextId,
+                );
+                if (matchedRow) {
+                  const remCgst =
+                    round2(Math.max(0, matchedRow.cgstTds1Pct - matchedRow.receivedCgst)) ||
+                    matchedRow.cgstTds1Pct;
+                  const remSgst =
+                    round2(Math.max(0, matchedRow.sgstTds1Pct - matchedRow.receivedSgst)) ||
+                    matchedRow.sgstTds1Pct;
+                  setTdsForm((prev) => ({
+                    ...prev,
+                    invoiceId: matchedRow.invoice.id,
+                    invoiceNo: matchedRow.invoice.invoiceNo,
+                    projectKey: matchedRow.projectKey,
+                    cgstTdsAmount: String(remCgst),
+                    sgstTdsAmount: String(remSgst),
+                  }));
+                } else {
+                  setTdsForm((prev) => ({
+                    ...prev,
+                    invoiceId: '',
+                    invoiceNo: '',
+                  }));
+                }
+              }}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+            >
+              <option value="">Manual / General Entry (No Specific Invoice)</option>
+              {unfilteredGstTdsSummary.invoiceRows.map((row) => (
+                <option key={row.invoice.id} value={row.invoice.id}>
+                  {row.invoice.invoiceNo} ({row.invoice.invoiceDate}) — 1% C: {formatCurrency(row.cgstTds1Pct, currency)} / 1% S: {formatCurrency(row.sgstTds1Pct, currency)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="gst-tds-project" className="block text-xs font-medium text-slate-700 mb-1">
+                Project / Work Order
+              </label>
+              <select
+                id="gst-tds-project"
+                value={tdsForm.projectKey}
+                onChange={(e) => setTdsForm((prev) => ({ ...prev, projectKey: e.target.value }))}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                {projectOptions.length === 0 && (
+                  <option value="UNALLOCATED">General / Unallocated</option>
+                )}
+                {projectOptions.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.clientLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="gst-tds-date" className="block text-xs font-medium text-slate-700 mb-1">
+                Received Date in GST Portal *
+              </label>
+              <input
+                id="gst-tds-date"
+                type="date"
+                required
+                value={tdsForm.receivedDate}
+                onChange={(e) => setTdsForm((prev) => ({ ...prev, receivedDate: e.target.value }))}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="gst-tds-cgst" className="block text-xs font-medium text-slate-700 mb-1">
+                1% CGST Received *
+              </label>
+              <input
+                id="gst-tds-cgst"
+                type="number"
+                min="0"
+                step="0.01"
+                required
+                value={tdsForm.cgstTdsAmount}
+                onChange={(e) => setTdsForm((prev) => ({ ...prev, cgstTdsAmount: e.target.value }))}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label htmlFor="gst-tds-sgst" className="block text-xs font-medium text-slate-700 mb-1">
+                1% SGST Received *
+              </label>
+              <input
+                id="gst-tds-sgst"
+                type="number"
+                min="0"
+                step="0.01"
+                required
+                value={tdsForm.sgstTdsAmount}
+                onChange={(e) => setTdsForm((prev) => ({ ...prev, sgstTdsAmount: e.target.value }))}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div className="bg-emerald-50 border border-emerald-200 rounded-md px-3.5 py-2.5 flex items-center justify-between">
+            <span className="text-xs font-medium text-emerald-900">
+              Total Received in GST Portal (1% CGST + 1% SGST)
+            </span>
+            <span className="text-sm font-bold font-mono tabular-nums text-emerald-700">
+              {formatCurrency(
+                round2(Number(tdsForm.cgstTdsAmount || 0) + Number(tdsForm.sgstTdsAmount || 0)),
+                currency,
+              )}
+            </span>
+          </div>
+
+          <div>
+            <label htmlFor="gst-tds-ref" className="block text-xs font-medium text-slate-700 mb-1">
+              GST Portal Ref / GSTR-7 ARN No (Optional)
+            </label>
+            <input
+              id="gst-tds-ref"
+              type="text"
+              maxLength={BLUEPRINT_LIMITS.GstTdsReceipt.portalReferenceNo.maxLength}
+              value={tdsForm.portalReferenceNo}
+              onChange={(e) => setTdsForm((prev) => ({ ...prev, portalReferenceNo: e.target.value }))}
+              placeholder="e.g., ARN-AA181226001234"
+              className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="gst-tds-remarks" className="block text-xs font-medium text-slate-700 mb-1">
+              Remarks
+            </label>
+            <textarea
+              id="gst-tds-remarks"
+              rows={2}
+              maxLength={BLUEPRINT_LIMITS.GstTdsReceipt.remarks.maxLength}
+              value={tdsForm.remarks}
+              onChange={(e) => setTdsForm((prev) => ({ ...prev, remarks: e.target.value }))}
+              placeholder="Optional note (e.g., Accepted in GST TDS Credit Received)"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <OperatorMultiSelect
+            operators={operators}
+            selectedIds={tdsForm.operatorIds}
+            onChange={(operatorIds, operatorNames) =>
+              setTdsForm((prev) => ({ ...prev, operatorIds, operatorNames }))
+            }
+            loading={operatorsLoading}
+            disabled={tdsSaving}
+          />
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setTdsModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={tdsSaving}
+              className="px-4 py-2 bg-black hover:bg-red-600 disabled:opacity-60 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer"
+            >
+              {tdsSaving ? 'Saving...' : editingTdsReceipt ? 'Save Changes' : 'Save Receipt'}
             </button>
           </div>
         </form>

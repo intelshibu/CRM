@@ -2,7 +2,7 @@ import * as XLSX from 'xlsx';
 import { formatDisplayDate, todayIsoDate } from './format';
 import { BLUEPRINT_LIMITS } from './validation';
 import { computeSdWithdrawalReminder } from './sdReminder';
-import type { GstSummaryData } from './gstSummary';
+import type { GstSummaryData, GstTdsSummaryData } from './gstSummary';
 import type { IncomeTaxSummaryData, LabourCessSummaryData } from './taxCessSummary';
 import type {
   BankAccountExportRow,
@@ -1159,6 +1159,7 @@ export function exportInvoicesExcel(
 export function exportGstReportExcel(
   workspace: WorkspaceProfile | null,
   summary: GstSummaryData,
+  gstTdsSummary?: GstTdsSummaryData,
 ): void {
   const currency = workspace?.currencyCode ?? 'INR';
   const { totals } = summary;
@@ -1285,15 +1286,97 @@ export function exportGstReportExcel(
     ]),
   ];
 
-  saveWorkbook(
-    [
-      { name: 'Project GST Summary', rows: projectRows },
-      { name: 'GST Payments', rows: paymentRows },
-      { name: 'Output GST Invoices', rows: outputRows },
-      { name: 'Input GST Purchases', rows: inputRows },
-    ],
-    `gst-summary-${todayIsoDate()}.xlsx`,
-  );
+  const sheets: { name: string; rows: (string | number)[][] }[] = [
+    { name: 'Project GST Summary', rows: projectRows },
+    { name: 'GST Payments', rows: paymentRows },
+    { name: 'Output GST Invoices', rows: outputRows },
+    { name: 'Input GST Purchases', rows: inputRows },
+  ];
+
+  if (gstTdsSummary) {
+    const tdsTotals = gstTdsSummary.totals;
+    const tdsInvoiceRows: (string | number)[][] = [
+      [
+        'Invoice Date',
+        'Invoice No',
+        'Work Order No',
+        'Client / Billed To',
+        'Status',
+        `Taxable Amount (${currency})`,
+        `1% CGST (${currency})`,
+        `1% SGST (${currency})`,
+        `Total 2% GST TDS (${currency})`,
+        `Received in GST Portal (${currency})`,
+        `Pending in GST Portal (${currency})`,
+        'GST Portal Received Date(s)',
+      ],
+      ...gstTdsSummary.invoiceRows.map((row) => [
+        row.invoice.invoiceDate,
+        row.invoice.invoiceNo,
+        row.invoice.workOrderNo || 'Unallocated',
+        row.clientName || row.invoice.billedToName || '-',
+        row.invoice.status,
+        row.taxableAmount,
+        row.cgstTds1Pct,
+        row.sgstTds1Pct,
+        row.totalTds2Pct,
+        row.receivedTotal,
+        row.pendingTotal,
+        row.receipts.length > 0 ? row.receipts.map((r) => r.receivedDate).join(', ') : 'Pending',
+      ]),
+      [
+        'TOTAL',
+        `${tdsTotals.invoiceCount} Invoices`,
+        '',
+        '',
+        '',
+        tdsTotals.taxableAmount,
+        tdsTotals.cgstTds1Pct,
+        tdsTotals.sgstTds1Pct,
+        tdsTotals.totalTds2Pct,
+        tdsTotals.receivedTotal,
+        tdsTotals.pendingTotal,
+        '',
+      ],
+    ];
+    sheets.push({ name: 'APDCL 1% CGST & SGST', rows: tdsInvoiceRows });
+
+    const tdsReceiptRows: (string | number)[][] = [
+      [
+        'Received Date (GST Portal)',
+        'Portal Ref / ARN',
+        'Invoice No',
+        'Work Order No',
+        `1% CGST Received (${currency})`,
+        `1% SGST Received (${currency})`,
+        `Total Received (${currency})`,
+        'Remarks',
+      ],
+      ...gstTdsSummary.receipts.map((r) => [
+        r.receivedDate,
+        r.portalReferenceNo || '-',
+        r.invoiceNo || '-',
+        r.workOrderNo || 'General / Unallocated',
+        r.cgstTdsAmount,
+        r.sgstTdsAmount,
+        r.amount,
+        r.remarks || '',
+      ]),
+      [
+        'TOTAL',
+        `${tdsTotals.receiptCount} Receipts`,
+        '',
+        '',
+        tdsTotals.receivedCgst,
+        tdsTotals.receivedSgst,
+        tdsTotals.receivedTotal,
+        '',
+      ],
+    ];
+    sheets.push({ name: 'GST Portal Receipts', rows: tdsReceiptRows });
+  }
+
+  saveWorkbook(sheets, `gst-summary-${todayIsoDate()}.xlsx`);
 }
 
 export function exportIncomeTaxReportExcel(

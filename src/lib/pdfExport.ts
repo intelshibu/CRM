@@ -3,7 +3,7 @@ import autoTable from 'jspdf-autotable';
 import { formatDisplayDate, formatPdfCurrency, formatNumber, numberToIndianRupeesWords, todayIsoDate } from './format';
 import { BLUEPRINT_LIMITS } from './validation';
 import { computeSdWithdrawalReminder } from './sdReminder';
-import type { GstSummaryData } from './gstSummary';
+import type { GstSummaryData, GstTdsSummaryData } from './gstSummary';
 import type { IncomeTaxSummaryData, LabourCessSummaryData } from './taxCessSummary';
 import type {
   BankAccountExportRow,
@@ -2443,6 +2443,7 @@ export async function exportGstReportPdf(
   workspace: WorkspaceProfile | null,
   summary: GstSummaryData,
   subtitle?: string,
+  gstTdsSummary?: GstTdsSummaryData,
 ): Promise<void> {
   const { doc, currency, startY } = await createReportDoc({
     workspace,
@@ -2594,6 +2595,126 @@ export async function exportGstReportPdf(
       ]),
       styles: { fontSize: 6.9, cellPadding: 3.6 },
       headStyles: { fontSize: 6.9 },
+      columnStyles: {
+        0: { halign: 'center' },
+        4: { halign: 'right' },
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+      },
+    });
+  }
+
+  if (gstTdsSummary && gstTdsSummary.invoiceRows.length > 0) {
+    const tdsTotals = gstTdsSummary.totals;
+    y = drawReportSectionHeading(
+      doc,
+      '5. APDCL 1% CGST & 1% SGST (Auto 2% GST TDS from Invoices)',
+      getLastY(doc, y + 80),
+    );
+
+    reportTable(doc, {
+      startY: y,
+      head: [
+        [
+          'Inv Date',
+          'Invoice No',
+          'WO No',
+          'Taxable Amt',
+          '1% CGST',
+          '1% SGST',
+          'Total 2% TDS',
+          'Portal Received',
+          'Pending',
+        ],
+      ],
+      body: gstTdsSummary.invoiceRows.map((row) => [
+        row.invoice.invoiceDate,
+        row.invoice.invoiceNo,
+        row.invoice.workOrderNo || '-',
+        formatPdfCurrency(row.taxableAmount, currency),
+        formatPdfCurrency(row.cgstTds1Pct, currency),
+        formatPdfCurrency(row.sgstTds1Pct, currency),
+        formatPdfCurrency(row.totalTds2Pct, currency),
+        row.receipts.length > 0
+          ? `${formatPdfCurrency(row.receivedTotal, currency)} (${row.receipts[0].receivedDate})`
+          : formatPdfCurrency(0, currency),
+        formatPdfCurrency(row.pendingTotal, currency),
+      ]),
+      foot: [
+        [
+          'TOTAL',
+          `${tdsTotals.invoiceCount} Inv`,
+          '',
+          formatPdfCurrency(tdsTotals.taxableAmount, currency),
+          formatPdfCurrency(tdsTotals.cgstTds1Pct, currency),
+          formatPdfCurrency(tdsTotals.sgstTds1Pct, currency),
+          formatPdfCurrency(tdsTotals.totalTds2Pct, currency),
+          formatPdfCurrency(tdsTotals.receivedTotal, currency),
+          formatPdfCurrency(tdsTotals.pendingTotal, currency),
+        ],
+      ],
+      styles: { fontSize: 6.5, cellPadding: 3.3 },
+      headStyles: { fontSize: 6.5 },
+      footStyles: { fontSize: 6.5 },
+      columnStyles: {
+        0: { halign: 'center' },
+        3: { halign: 'right' },
+        4: { halign: 'right' },
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+        7: { halign: 'right' },
+        8: { halign: 'right' },
+      },
+    });
+  }
+
+  if (gstTdsSummary && gstTdsSummary.receipts.length > 0) {
+    const tdsTotals = gstTdsSummary.totals;
+    y = drawReportSectionHeading(
+      doc,
+      '6. GST Portal Received Record (1% CGST + 1% SGST Credits)',
+      getLastY(doc, y + 80),
+    );
+
+    reportTable(doc, {
+      startY: y,
+      head: [
+        [
+          'Received Date',
+          'Portal Ref / ARN',
+          'Invoice No',
+          'WO No',
+          '1% CGST',
+          '1% SGST',
+          'Total Received',
+          'Remarks',
+        ],
+      ],
+      body: gstTdsSummary.receipts.map((r) => [
+        r.receivedDate,
+        r.portalReferenceNo || '-',
+        r.invoiceNo || '-',
+        r.workOrderNo || '-',
+        formatPdfCurrency(r.cgstTdsAmount, currency),
+        formatPdfCurrency(r.sgstTdsAmount, currency),
+        formatPdfCurrency(r.amount, currency),
+        r.remarks || '-',
+      ]),
+      foot: [
+        [
+          'TOTAL',
+          `${tdsTotals.receiptCount} Receipts`,
+          '',
+          '',
+          formatPdfCurrency(tdsTotals.receivedCgst, currency),
+          formatPdfCurrency(tdsTotals.receivedSgst, currency),
+          formatPdfCurrency(tdsTotals.receivedTotal, currency),
+          '',
+        ],
+      ],
+      styles: { fontSize: 6.6, cellPadding: 3.4 },
+      headStyles: { fontSize: 6.6 },
+      footStyles: { fontSize: 6.6 },
       columnStyles: {
         0: { halign: 'center' },
         4: { halign: 'right' },

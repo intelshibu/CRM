@@ -35,6 +35,7 @@ function totalRecordCount(c: BackupSummaryCounts): number {
     c.vendors +
     c.vendorTransactions +
     c.gstPayments +
+    (c.gstTdsReceipts ?? 0) +
     (c.incomeTaxRecords ?? 0) +
     (c.labourCessRecords ?? 0) +
     c.projectExpenses +
@@ -89,6 +90,7 @@ export function DatabaseView({ uid, ops }: DatabaseViewProps) {
       { label: 'Bank Accounts', count: ops.bankAccounts.length },
       { label: 'Bank Tx / Credits', count: ops.bankTransactions.length },
       { label: 'GST Payments', count: ops.gstPayments.length },
+      { label: 'GST TDS Portal Receipts', count: ops.gstTdsReceipts.length },
       { label: 'Income Tax Records', count: ops.incomeTaxRecords.length },
       { label: 'Labour Cess Records', count: ops.labourCessRecords.length },
       { label: 'Firm Documents', count: ops.firmDocuments.length },

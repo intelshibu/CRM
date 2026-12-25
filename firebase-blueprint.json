@@ -2097,6 +2097,99 @@
         "updatedAt"
       ]
     },
+    "GstTdsReceipt": {
+      "title": "GstTdsReceipt",
+      "description": "1% CGST + 1% SGST TDS deducted on APDCL invoices and credited into the firm's GST Portal cash ledger with receipt date.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "invoiceId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "invoiceNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "receivedDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "cgstTdsAmount": {
+          "type": "number"
+        },
+        "sgstTdsAmount": {
+          "type": "number"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "portalReferenceNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderId",
+        "workOrderNo",
+        "invoiceId",
+        "invoiceNo",
+        "receivedDate",
+        "cgstTdsAmount",
+        "sgstTdsAmount",
+        "amount",
+        "portalReferenceNo",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "IncomeTaxRecord": {
       "title": "IncomeTaxRecord",
       "description": "Project-wise Income Tax TDS (2% I.T deduction) certificates, advance/self-assessment challans, and IT refund records.",
@@ -2637,6 +2730,10 @@
     "/gstPayments/{paymentId}": {
       "schema": { "$ref": "#/entities/GstPayment" },
       "description": "Project-wise GST payable settlement records owned by the authenticated user."
+    },
+    "/gstTdsReceipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/GstTdsReceipt" },
+      "description": "1% CGST + 1% SGST TDS amounts received in the GST Portal from APDCL deductions."
     },
     "/incomeTaxRecords/{recordId}": {
       "schema": { "$ref": "#/entities/IncomeTaxRecord" },

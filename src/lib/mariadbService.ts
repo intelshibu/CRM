@@ -19,6 +19,7 @@ import type {
   EarnestMoneyStatus,
   FirmDocument,
   GstPayment,
+  GstTdsReceipt,
   IncomeTaxRecord,
   InventoryItem,
   Invoice,
@@ -80,6 +81,7 @@ export function useMariaOperationsData(
     vendors: [],
     vendorTransactions: [],
     gstPayments: [],
+    gstTdsReceipts: [],
     incomeTaxRecords: [],
     labourCessRecords: [],
     projectExpenses: [],
@@ -107,6 +109,7 @@ export function useMariaOperationsData(
         vendors: [],
         vendorTransactions: [],
         gstPayments: [],
+        gstTdsReceipts: [],
         incomeTaxRecords: [],
         labourCessRecords: [],
         projectExpenses: [],
@@ -147,6 +150,9 @@ export function useMariaOperationsData(
         if (!cancelled) {
           setData({
             ...snapshot,
+            gstTdsReceipts: Array.isArray(snapshot.gstTdsReceipts)
+              ? snapshot.gstTdsReceipts
+              : [],
             incomeTaxRecords: Array.isArray(snapshot.incomeTaxRecords)
               ? snapshot.incomeTaxRecords
               : [],
@@ -241,6 +247,7 @@ export async function updateRecordOperatorsMaria(
     | 'vendors'
     | 'vendor-transactions'
     | 'gst-payments'
+    | 'gst-tds-receipts'
     | 'income-tax-records'
     | 'labour-cess-records'
     | 'project-expenses'
@@ -707,6 +714,33 @@ export async function updateGstPaymentMaria(
 
 export async function deleteGstPaymentMaria(id: string): Promise<void> {
   await apiRequest(`/api/gst-payments/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  notifyOperationsRefresh();
+}
+
+export async function createGstTdsReceiptMaria(
+  input: Omit<GstTdsReceipt, 'id' | 'ownerId'>,
+): Promise<string> {
+  const res = await apiRequest<{ id: string }>('/api/gst-tds-receipts', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+  return res.id;
+}
+
+export async function updateGstTdsReceiptMaria(
+  id: string,
+  input: Omit<GstTdsReceipt, 'id' | 'ownerId'>,
+): Promise<void> {
+  await apiRequest(`/api/gst-tds-receipts/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+}
+
+export async function deleteGstTdsReceiptMaria(id: string): Promise<void> {
+  await apiRequest(`/api/gst-tds-receipts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   notifyOperationsRefresh();
 }
 

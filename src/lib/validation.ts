@@ -86,6 +86,12 @@ export const BLUEPRINT_LIMITS = {
     challanNo: { minLength: 1, maxLength: 64 },
     remarks: { minLength: 0, maxLength: 300 },
   },
+  GstTdsReceipt: {
+    workOrderNo: { minLength: 0, maxLength: 64 },
+    invoiceNo: { minLength: 0, maxLength: 64 },
+    portalReferenceNo: { minLength: 0, maxLength: 64 },
+    remarks: { minLength: 0, maxLength: 300 },
+  },
   IncomeTaxRecord: {
     workOrderNo: { minLength: 0, maxLength: 64 },
     recordTypes: [

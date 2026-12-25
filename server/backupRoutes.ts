@@ -36,6 +36,7 @@ import type {
   EarnestMoneyStatus,
   FirmDocument,
   GstPayment,
+  GstTdsReceipt,
   IncomeTaxRecord,
   IncomeTaxRecordType,
   InventoryItem,
@@ -137,6 +138,7 @@ const DATA_TABLES_WITH_ID = [
   'project_expenses',
   'petty_cash_entries',
   'gst_payments',
+  'gst_tds_receipts',
   'income_tax_records',
   'labour_cess_records',
   'loans',
@@ -235,6 +237,27 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       INDEX idx_petty_cash_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS gst_tds_receipts (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+      work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+      invoice_id VARCHAR(128) NOT NULL DEFAULT '',
+      invoice_no VARCHAR(64) NOT NULL DEFAULT '',
+      received_date VARCHAR(10) NOT NULL DEFAULT '',
+      cgst_tds_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      sgst_tds_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      portal_reference_no VARCHAR(64) NOT NULL DEFAULT '',
+      remarks VARCHAR(300) NOT NULL DEFAULT '',
+      operator_ids LONGTEXT NULL,
+      operator_names LONGTEXT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_gst_tds_receipts_owner (owner_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
   await pool.query(`
@@ -424,6 +447,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         [expRows],
         [pettyCashRows],
         [gstRows],
+        [gstTdsRows],
         [incomeTaxRows],
         [labourCessRows],
         [loanRows],
@@ -447,6 +471,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         pool.query<RowDataPacket[]>('SELECT * FROM project_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM petty_cash_entries WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM gst_payments WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM gst_tds_receipts WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM income_tax_records WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM labour_cess_records WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
@@ -690,6 +715,23 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         bankAccountName: String(d.bank_account_name ?? ''),
         challanNo: String(d.challan_no ?? ''),
         remarks: String(d.remarks ?? ''),
+      }));
+
+      const gstTdsReceipts: GstTdsReceipt[] = gstTdsRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        invoiceId: String(d.invoice_id ?? ''),
+        invoiceNo: String(d.invoice_no ?? ''),
+        receivedDate: String(d.received_date ?? ''),
+        cgstTdsAmount: Number(d.cgst_tds_amount ?? 0),
+        sgstTdsAmount: Number(d.sgst_tds_amount ?? 0),
+        amount: Number(d.amount ?? 0),
+        portalReferenceNo: String(d.portal_reference_no ?? ''),
+        remarks: String(d.remarks ?? ''),
+        operatorIds: parseJsonArray<string>(d.operator_ids),
+        operatorNames: parseJsonArray<string>(d.operator_names),
       }));
 
       const incomeTaxRecords: IncomeTaxRecord[] = incomeTaxRows.map((d) => ({
@@ -988,6 +1030,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         vendors,
         vendorTransactions,
         gstPayments,
+        gstTdsReceipts,
         incomeTaxRecords,
         labourCessRecords,
         projectExpenses,
@@ -1049,6 +1092,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         ? assertArray(rawBackup.pettyCashEntries, 'pettyCashEntries')
         : [];
       const gstPayments = assertArray(rawBackup.gstPayments, 'gstPayments');
+      const gstTdsReceipts = Array.isArray(rawBackup.gstTdsReceipts)
+        ? assertArray(rawBackup.gstTdsReceipts, 'gstTdsReceipts')
+        : [];
       const incomeTaxRecords = Array.isArray(rawBackup.incomeTaxRecords)
         ? assertArray(rawBackup.incomeTaxRecords, 'incomeTaxRecords')
         : [];
@@ -1117,6 +1163,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
             project_expenses: projectExpenses.map((r, i) => sanitizeId(r.id, 'exp', i)),
             petty_cash_entries: pettyCashEntries.map((r, i) => sanitizeId(r.id, 'pc', i)),
             gst_payments: gstPayments.map((r, i) => sanitizeId(r.id, 'gst', i)),
+            gst_tds_receipts: gstTdsReceipts.map((r, i) => sanitizeId(r.id, 'gtds', i)),
             income_tax_records: incomeTaxRecords.map((r, i) => sanitizeId(r.id, 'itr', i)),
             labour_cess_records: labourCessRecords.map((r, i) => sanitizeId(r.id, 'lcr', i)),
             loans: loans.map((r, i) => sanitizeId(r.id, 'ln', i)),
@@ -1705,6 +1752,53 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               gstBankName,
               clampString(String(d.challanNo ?? ''), BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
+            ],
+          );
+        }
+
+        for (let i = 0; i < gstTdsReceipts.length; i++) {
+          const d = gstTdsReceipts[i];
+          const cgstTds = toNum(d.cgstTdsAmount);
+          const sgstTds = toNum(d.sgstTdsAmount);
+          const totalTds = Math.round((cgstTds + sgstTds) * 100) / 100 || toNum(d.amount);
+          const gtdsOpIds = Array.isArray(d.operatorIds)
+            ? d.operatorIds.map((v) => String(v ?? '').trim()).filter(Boolean)
+            : [];
+          const gtdsOpNames = Array.isArray(d.operatorNames)
+            ? d.operatorNames.map((v) => String(v ?? '').trim()).filter(Boolean)
+            : [];
+          await conn.query(
+            `INSERT INTO gst_tds_receipts
+             (id, owner_id, work_order_id, work_order_no, invoice_id, invoice_no, received_date, cgst_tds_amount, sgst_tds_amount, amount, portal_reference_no, remarks, operator_ids, operator_names)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_id = VALUES(work_order_id),
+               work_order_no = VALUES(work_order_no),
+               invoice_id = VALUES(invoice_id),
+               invoice_no = VALUES(invoice_no),
+               received_date = VALUES(received_date),
+               cgst_tds_amount = VALUES(cgst_tds_amount),
+               sgst_tds_amount = VALUES(sgst_tds_amount),
+               amount = VALUES(amount),
+               portal_reference_no = VALUES(portal_reference_no),
+               remarks = VALUES(remarks),
+               operator_ids = VALUES(operator_ids),
+               operator_names = VALUES(operator_names)`,
+            [
+              sanitizeId(d.id, 'gtds', i),
+              uid,
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(String(d.workOrderNo ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.workOrderNo.maxLength),
+              clampString(String(d.invoiceId ?? ''), 128),
+              clampString(String(d.invoiceNo ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.invoiceNo.maxLength),
+              clampString(String(d.receivedDate ?? ''), 10),
+              cgstTds,
+              sgstTds,
+              totalTds,
+              clampString(String(d.portalReferenceNo ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.portalReferenceNo.maxLength),
+              clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.remarks.maxLength),
+              JSON.stringify(gtdsOpIds),
+              JSON.stringify(gtdsOpNames),
             ],
           );
         }
@@ -2398,6 +2492,7 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           vendors: vendors.length,
           vendorTransactions: vendorTransactions.length,
           gstPayments: gstPayments.length,
+          gstTdsReceipts: gstTdsReceipts.length,
           incomeTaxRecords: incomeTaxRecords.length,
           labourCessRecords: labourCessRecords.length,
           projectExpenses: projectExpenses.length,

@@ -12,6 +12,7 @@ import type {
   EarnestMoney,
   FirmDocument,
   GstPayment,
+  GstTdsReceipt,
   IncomeTaxRecord,
   InventoryItem,
   Invoice,
@@ -39,6 +40,7 @@ export interface ScopableOperationsData {
   vendors: Vendor[];
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
+  gstTdsReceipts?: GstTdsReceipt[];
   incomeTaxRecords?: IncomeTaxRecord[];
   labourCessRecords?: LabourCessRecord[];
   projectExpenses: ProjectExpense[];
@@ -467,6 +469,7 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
   let vendorTransactions = data.vendorTransactions;
   let vendors = data.vendors;
   let gstPayments = data.gstPayments;
+  let gstTdsReceipts = data.gstTdsReceipts ?? [];
   let incomeTaxRecords = data.incomeTaxRecords ?? [];
   let labourCessRecords = data.labourCessRecords ?? [];
   let projectExpenses = data.projectExpenses;
@@ -591,6 +594,10 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
       allowByAssignment(gp, matchesWorkOrder(gp.workOrderId, gp.workOrderNo)),
     );
 
+    gstTdsReceipts = (data.gstTdsReceipts ?? []).filter((rec) =>
+      allowByAssignment(rec, matchesWorkOrder(rec.workOrderId, rec.workOrderNo)),
+    );
+
     incomeTaxRecords = (data.incomeTaxRecords ?? []).filter((rec) =>
       allowByAssignment(rec, matchesWorkOrder(rec.workOrderId, rec.workOrderNo)),
     );
@@ -620,6 +627,7 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     vendorTransactions = data.vendorTransactions.filter((tx) => allowByAssignment(tx, true));
     vendors = data.vendors.filter((v) => allowByAssignment(v, true));
     gstPayments = data.gstPayments.filter((gp) => allowByAssignment(gp, true));
+    gstTdsReceipts = (data.gstTdsReceipts ?? []).filter((rec) => allowByAssignment(rec, true));
     incomeTaxRecords = (data.incomeTaxRecords ?? []).filter((rec) => allowByAssignment(rec, true));
     labourCessRecords = (data.labourCessRecords ?? []).filter((rec) => allowByAssignment(rec, true));
     projectExpenses = data.projectExpenses.filter((pe) => allowByAssignment(pe, true));
@@ -738,6 +746,7 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     vendors,
     vendorTransactions,
     gstPayments,
+    ...(Array.isArray(data.gstTdsReceipts) ? { gstTdsReceipts } : {}),
     ...(Array.isArray(data.incomeTaxRecords) ? { incomeTaxRecords } : {}),
     ...(Array.isArray(data.labourCessRecords) ? { labourCessRecords } : {}),
     projectExpenses,
@@ -791,6 +800,9 @@ export function filterOperationsByOperatorAssignments<T extends ScopableOperatio
     vendors: data.vendors.filter(allow),
     vendorTransactions: data.vendorTransactions.filter(allow),
     gstPayments: data.gstPayments.filter(allow),
+    ...(Array.isArray(data.gstTdsReceipts)
+      ? { gstTdsReceipts: data.gstTdsReceipts.filter(allow) }
+      : {}),
     ...(Array.isArray(data.incomeTaxRecords)
       ? { incomeTaxRecords: data.incomeTaxRecords.filter(allow) }
       : {}),

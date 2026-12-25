@@ -256,6 +256,7 @@ async function main() {
     projectExpenses,
     pettyCashEntries,
     gstPayments,
+    gstTdsReceipts,
     incomeTaxRecords,
     labourCessRecords,
     loans,
@@ -280,6 +281,7 @@ async function main() {
     readCollection('projectExpenses'),
     readCollection('pettyCashEntries'),
     readCollection('gstPayments'),
+    readCollection('gstTdsReceipts'),
     readCollection('incomeTaxRecords'),
     readCollection('labourCessRecords'),
     readCollection('loans'),
@@ -1254,6 +1256,63 @@ async function main() {
     }
 
     await conn.query(`
+      CREATE TABLE IF NOT EXISTS gst_tds_receipts (
+        id VARCHAR(128) NOT NULL PRIMARY KEY,
+        owner_id VARCHAR(128) NOT NULL,
+        work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+        work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+        invoice_id VARCHAR(128) NOT NULL DEFAULT '',
+        invoice_no VARCHAR(64) NOT NULL DEFAULT '',
+        received_date VARCHAR(10) NOT NULL DEFAULT '',
+        cgst_tds_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        sgst_tds_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        portal_reference_no VARCHAR(64) NOT NULL DEFAULT '',
+        remarks VARCHAR(300) NOT NULL DEFAULT '',
+        operator_ids LONGTEXT NULL,
+        operator_names LONGTEXT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_gst_tds_receipts_owner (owner_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    for (const { id, data: d } of gstTdsReceipts) {
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
+      const cgstAmt = Number(d.cgstTdsAmount ?? 0);
+      const sgstAmt = Number(d.sgstTdsAmount ?? 0);
+      const totalAmt = Number(d.amount ?? Math.round((cgstAmt + sgstAmt) * 100) / 100);
+      await conn.query(
+        `INSERT INTO gst_tds_receipts
+         (id, owner_id, work_order_id, work_order_no, invoice_id, invoice_no, received_date, cgst_tds_amount, sgst_tds_amount, amount, portal_reference_no, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
+           invoice_id = VALUES(invoice_id), invoice_no = VALUES(invoice_no),
+           received_date = VALUES(received_date), cgst_tds_amount = VALUES(cgst_tds_amount),
+           sgst_tds_amount = VALUES(sgst_tds_amount), amount = VALUES(amount),
+           portal_reference_no = VALUES(portal_reference_no), remarks = VALUES(remarks),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
+        [
+          id,
+          uid,
+          String(d.workOrderId ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.invoiceId ?? ''),
+          String(d.invoiceNo ?? ''),
+          String(d.receivedDate ?? ''),
+          cgstAmt,
+          sgstAmt,
+          totalAmt,
+          String(d.portalReferenceNo ?? ''),
+          String(d.remarks ?? ''),
+          opIdsJson,
+          opNamesJson,
+        ],
+      );
+    }
+
+    await conn.query(`
       CREATE TABLE IF NOT EXISTS income_tax_records (
         id VARCHAR(128) NOT NULL PRIMARY KEY,
         owner_id VARCHAR(128) NOT NULL,
@@ -1777,6 +1836,7 @@ async function main() {
       totalPruned += await pruneStaleRows(conn, 'project_expenses', 'id', uid, projectExpenses.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'petty_cash_entries', 'id', uid, pettyCashEntries.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'gst_payments', 'id', uid, gstPayments.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'gst_tds_receipts', 'id', uid, gstTdsReceipts.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'income_tax_records', 'id', uid, incomeTaxRecords.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'labour_cess_records', 'id', uid, labourCessRecords.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'loans', 'id', uid, loans.map((r) => r.id));
@@ -1814,6 +1874,7 @@ async function main() {
     console.log(`  - Project Expenses  : ${projectExpenses.length}`);
     console.log(`  - Petty Cash        : ${pettyCashEntries.length}`);
     console.log(`  - GST Payments      : ${gstPayments.length}`);
+    console.log(`  - GST TDS Receipts  : ${gstTdsReceipts.length}`);
     console.log(`  - Income Tax        : ${incomeTaxRecords.length}`);
     console.log(`  - Labour Cess       : ${labourCessRecords.length}`);
     console.log(`  - Loans             : ${loans.length}`);

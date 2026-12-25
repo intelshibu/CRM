@@ -574,6 +574,34 @@ service cloud.firestore {
         && isValidOptionalOperatorNames(data);
     }
 
+    function isValidGstTdsReceipt(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderId', 'workOrderNo', 'invoiceId', 'invoiceNo',
+          'receivedDate', 'cgstTdsAmount', 'sgstTdsAmount', 'amount',
+          'portalReferenceNo', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderId', 'workOrderNo', 'invoiceId', 'invoiceNo',
+          'receivedDate', 'cgstTdsAmount', 'sgstTdsAmount', 'amount',
+          'portalReferenceNo', 'remarks', 'operatorIds', 'operatorNames',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && canWriteWorkspace(data.ownerId)
+        && isValidOptionalId(data.workOrderId)
+        && data.workOrderNo is string && data.workOrderNo.size() <= 64
+        && isValidOptionalId(data.invoiceId)
+        && data.invoiceNo is string && data.invoiceNo.size() <= 64
+        && isValidDateString(data.receivedDate)
+        && isNonNegNumber(data.cgstTdsAmount)
+        && isNonNegNumber(data.sgstTdsAmount)
+        && isPosNumber(data.amount)
+        && data.portalReferenceNo is string && data.portalReferenceNo.size() <= 64
+        && data.remarks is string && data.remarks.size() <= 300
+        && isValidOptionalOperatorIds(data)
+        && isValidOptionalOperatorNames(data);
+    }
+
     function isValidIncomeTaxRecord(data) {
       return data.keys().hasAll([
           'ownerId', 'workOrderId', 'workOrderNo', 'recordDate', 'recordType',
@@ -1399,6 +1427,38 @@ service cloud.firestore {
           'operatorIds', 'operatorNames', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(paymentId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    match /gstTdsReceipts/{receiptId} {
+      allow get: if isValidId(receiptId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
+      allow create: if isVerifiedUser() && isValidId(receiptId)
+        && isValidGstTdsReceipt(incoming())
+        && isValidCreateTimestamps(incoming())
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
+      allow update: if isVerifiedUser() && isValidId(receiptId)
+        && canWriteWorkspace(existing().ownerId)
+        && isValidGstTdsReceipt(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (
+          (
+            (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'workOrderId', 'workOrderNo', 'invoiceId', 'invoiceNo', 'receivedDate',
+              'cgstTdsAmount', 'sgstTdsAmount', 'amount', 'portalReferenceNo', 'remarks',
+              'operatorIds', 'operatorNames', 'updatedAt'
+            ])
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'operatorIds', 'operatorNames', 'updatedAt'
+            ])
+            && isValidOptionalOperatorIds(incoming())
+            && isValidOptionalOperatorNames(incoming())
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(receiptId) && canWriteWorkspace(existing().ownerId);
     }
 
     match /incomeTaxRecords/{recordId} {

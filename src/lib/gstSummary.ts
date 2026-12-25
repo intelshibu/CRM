@@ -1,5 +1,11 @@
-import { round2 } from './validation';
-import type { GstPayment, Invoice, VendorTransaction, WorkOrder } from '../types/domain';
+import { computeApdclBillCalculation, round2 } from './validation';
+import type {
+  GstPayment,
+  GstTdsReceipt,
+  Invoice,
+  VendorTransaction,
+  WorkOrder,
+} from '../types/domain';
 
 export type GstInvoiceScope = 'ACTIVE' | 'ISSUED_PAID' | 'PAID_ONLY';
 
@@ -267,5 +273,178 @@ export function buildGstSummary(params: {
     inputPurchases: [...eligiblePurchases].sort((a, b) => b.txDate.localeCompare(a.txDate)),
     gstPayments: [...eligiblePayments].sort((a, b) => b.paymentDate.localeCompare(a.paymentDate)),
     totals,
+  };
+}
+
+export interface GstTdsInvoiceRow {
+  invoice: Invoice;
+  projectKey: string;
+  projectTitle: string;
+  clientName: string;
+  taxableAmount: number;
+  cgstTds1Pct: number;
+  sgstTds1Pct: number;
+  totalTds2Pct: number;
+  receivedCgst: number;
+  receivedSgst: number;
+  receivedTotal: number;
+  pendingTotal: number;
+  receipts: GstTdsReceipt[];
+}
+
+export interface GstTdsSummaryTotals {
+  invoiceCount: number;
+  taxableAmount: number;
+  cgstTds1Pct: number;
+  sgstTds1Pct: number;
+  totalTds2Pct: number;
+  receivedCgst: number;
+  receivedSgst: number;
+  receivedTotal: number;
+  pendingTotal: number;
+  receiptCount: number;
+}
+
+export interface GstTdsSummaryData {
+  invoiceRows: GstTdsInvoiceRow[];
+  receipts: GstTdsReceipt[];
+  totals: GstTdsSummaryTotals;
+}
+
+export function buildGstTdsSummary(params: {
+  workOrders: WorkOrder[];
+  invoices: Invoice[];
+  gstTdsReceipts: GstTdsReceipt[];
+  invoiceScope: GstInvoiceScope;
+  projectFilter?: string;
+  search?: string;
+}): GstTdsSummaryData {
+  const { workOrders, invoices, gstTdsReceipts, invoiceScope } = params;
+  const projectFilter = params.projectFilter ?? 'ALL';
+  const q = (params.search ?? '').trim().toLowerCase();
+
+  const woMap = new Map<string, WorkOrder>();
+  workOrders.forEach((wo) => {
+    woMap.set(wo.workOrderNo.trim(), wo);
+  });
+
+  const receiptsByInvoiceId = new Map<string, GstTdsReceipt[]>();
+  const filteredReceipts: GstTdsReceipt[] = [];
+
+  for (const r of gstTdsReceipts) {
+    const pKey = getGstProjectKey(r.workOrderNo);
+    if (projectFilter !== 'ALL' && pKey !== projectFilter) continue;
+    const wo = woMap.get(r.workOrderNo.trim());
+    if (q) {
+      const haystack = [
+        r.workOrderNo,
+        wo?.title ?? '',
+        wo?.clientName ?? '',
+        r.invoiceNo,
+        r.portalReferenceNo,
+        r.remarks,
+        r.receivedDate,
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!haystack.includes(q)) continue;
+    }
+    filteredReceipts.push(r);
+    if (r.invoiceId) {
+      const existing = receiptsByInvoiceId.get(r.invoiceId) ?? [];
+      existing.push(r);
+      receiptsByInvoiceId.set(r.invoiceId, existing);
+    }
+  }
+
+  const invoiceRows: GstTdsInvoiceRow[] = [];
+  for (const inv of invoices) {
+    if (inv.status === 'Cancelled') continue;
+    if (invoiceScope === 'ISSUED_PAID' && inv.status !== 'Issued' && inv.status !== 'Paid') {
+      continue;
+    }
+    if (invoiceScope === 'PAID_ONLY' && inv.status !== 'Paid') {
+      continue;
+    }
+    const pKey = getGstProjectKey(inv.workOrderNo);
+    if (projectFilter !== 'ALL' && pKey !== projectFilter) continue;
+
+    const wo = woMap.get(inv.workOrderNo.trim());
+    const projectTitle =
+      pKey === UNALLOCATED_KEY ? 'Unallocated Entries' : (wo?.title ?? 'Project / Work Order');
+    const clientName = wo?.clientName || inv.billedToName || '';
+
+    if (q) {
+      const haystack = [
+        inv.workOrderNo,
+        projectTitle,
+        clientName,
+        inv.invoiceNo,
+        inv.billedToName,
+        inv.billedToGstin,
+        inv.status,
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!haystack.includes(q)) continue;
+    }
+
+    const calc = computeApdclBillCalculation({
+      totalTaxableAmount: inv.totalTaxableAmount,
+      totalCgstAmount: inv.totalCgstAmount,
+      totalSgstAmount: inv.totalSgstAmount,
+      totalAmount: inv.roundedOffTotal || inv.totalInvoiceValue,
+    });
+    const linkedReceipts = (receiptsByInvoiceId.get(inv.id) ?? []).sort((a, b) =>
+      b.receivedDate.localeCompare(a.receivedDate),
+    );
+    const receivedCgst = round2(linkedReceipts.reduce((s, r) => s + r.cgstTdsAmount, 0));
+    const receivedSgst = round2(linkedReceipts.reduce((s, r) => s + r.sgstTdsAmount, 0));
+    const receivedTotal = round2(linkedReceipts.reduce((s, r) => s + r.amount, 0));
+    const totalTds2Pct = round2(calc.cgstTds + calc.sgstTds);
+    const pendingTotal = round2(Math.max(0, totalTds2Pct - receivedTotal));
+
+    invoiceRows.push({
+      invoice: inv,
+      projectKey: pKey,
+      projectTitle,
+      clientName,
+      taxableAmount: calc.taxableAmount,
+      cgstTds1Pct: calc.cgstTds,
+      sgstTds1Pct: calc.sgstTds,
+      totalTds2Pct,
+      receivedCgst,
+      receivedSgst,
+      receivedTotal,
+      pendingTotal,
+      receipts: linkedReceipts,
+    });
+  }
+
+  invoiceRows.sort((a, b) => b.invoice.invoiceDate.localeCompare(a.invoice.invoiceDate));
+  filteredReceipts.sort((a, b) => b.receivedDate.localeCompare(a.receivedDate));
+
+  const receivedCgst = round2(filteredReceipts.reduce((s, r) => s + r.cgstTdsAmount, 0));
+  const receivedSgst = round2(filteredReceipts.reduce((s, r) => s + r.sgstTdsAmount, 0));
+  const receivedTotal = round2(filteredReceipts.reduce((s, r) => s + r.amount, 0));
+  const cgstTds1Pct = round2(invoiceRows.reduce((s, r) => s + r.cgstTds1Pct, 0));
+  const sgstTds1Pct = round2(invoiceRows.reduce((s, r) => s + r.sgstTds1Pct, 0));
+  const totalTds2Pct = round2(cgstTds1Pct + sgstTds1Pct);
+
+  return {
+    invoiceRows,
+    receipts: filteredReceipts,
+    totals: {
+      invoiceCount: invoiceRows.length,
+      taxableAmount: round2(invoiceRows.reduce((s, r) => s + r.taxableAmount, 0)),
+      cgstTds1Pct,
+      sgstTds1Pct,
+      totalTds2Pct,
+      receivedCgst,
+      receivedSgst,
+      receivedTotal,
+      pendingTotal: round2(Math.max(0, totalTds2Pct - receivedTotal)),
+      receiptCount: filteredReceipts.length,
+    },
   };
 }

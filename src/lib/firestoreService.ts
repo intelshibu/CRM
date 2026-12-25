@@ -27,6 +27,7 @@ import {
   createEarnestMoneyMaria,
   createFirmDocumentMaria,
   createGstPaymentMaria,
+  createGstTdsReceiptMaria,
   createIncomeTaxRecordMaria,
   createInventoryItemMaria,
   createInvoiceMaria,
@@ -47,6 +48,7 @@ import {
   deleteEarnestMoneyMaria,
   deleteFirmDocumentMaria,
   deleteGstPaymentMaria,
+  deleteGstTdsReceiptMaria,
   deleteIncomeTaxRecordMaria,
   deleteInventoryItemMaria,
   deleteInvoiceMaria,
@@ -74,6 +76,7 @@ import {
   updateCustomLoanClientNamesMaria,
   updateFirmDocumentMaria,
   updateGstPaymentMaria,
+  updateGstTdsReceiptMaria,
   updateIncomeTaxRecordMaria,
   updateInventoryItemMaria,
   updateInvoiceMaria,
@@ -152,6 +155,7 @@ import type {
   EarnestMoneyStatus,
   FirmDocument,
   GstPayment,
+  GstTdsReceipt,
   IncomeTaxRecord,
   IncomeTaxRecordType,
   InventoryItem,
@@ -211,6 +215,7 @@ export interface OperationsState {
   vendors: Vendor[];
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
+  gstTdsReceipts: GstTdsReceipt[];
   incomeTaxRecords: IncomeTaxRecord[];
   labourCessRecords: LabourCessRecord[];
   projectExpenses: ProjectExpense[];
@@ -235,6 +240,7 @@ type FirebaseCollectionKey =
   | 'vendors'
   | 'vendorTransactions'
   | 'gstPayments'
+  | 'gstTdsReceipts'
   | 'incomeTaxRecords'
   | 'labourCessRecords'
   | 'projectExpenses'
@@ -278,6 +284,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [vendorTransactions, setVendorTransactions] = useState<VendorTransaction[]>([]);
   const [gstPayments, setGstPayments] = useState<GstPayment[]>([]);
+  const [gstTdsReceipts, setGstTdsReceipts] = useState<GstTdsReceipt[]>([]);
   const [incomeTaxRecords, setIncomeTaxRecords] = useState<IncomeTaxRecord[]>([]);
   const [labourCessRecords, setLabourCessRecords] = useState<LabourCessRecord[]>([]);
   const [projectExpenses, setProjectExpenses] = useState<ProjectExpense[]>([]);
@@ -671,6 +678,23 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       operatorNames: normalizeOperatorNames(d.operatorNames),
     }));
 
+    subscribeList<GstTdsReceipt>('gstTdsReceipts', setGstTdsReceipts, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      workOrderId: String(d.workOrderId ?? ''),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      invoiceId: String(d.invoiceId ?? ''),
+      invoiceNo: String(d.invoiceNo ?? ''),
+      receivedDate: String(d.receivedDate ?? ''),
+      cgstTdsAmount: Number(d.cgstTdsAmount ?? 0),
+      sgstTdsAmount: Number(d.sgstTdsAmount ?? 0),
+      amount: Number(d.amount ?? 0),
+      portalReferenceNo: String(d.portalReferenceNo ?? ''),
+      remarks: String(d.remarks ?? ''),
+      operatorIds: normalizeOperatorIds(d.operatorIds),
+      operatorNames: normalizeOperatorNames(d.operatorNames),
+    }));
+
     subscribeList<IncomeTaxRecord>('incomeTaxRecords', setIncomeTaxRecords, (id, d) => ({
       id,
       ownerId: String(d.ownerId ?? ''),
@@ -1014,6 +1038,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     'vendors',
     'vendorTransactions',
     'gstPayments',
+    'gstTdsReceipts',
     'incomeTaxRecords',
     'labourCessRecords',
     'projectExpenses',
@@ -1040,6 +1065,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     vendors,
     vendorTransactions,
     gstPayments,
+    gstTdsReceipts,
     incomeTaxRecords,
     labourCessRecords,
     projectExpenses,
@@ -1179,6 +1205,7 @@ export type OperatorCollectionApiKey =
   | 'vendors'
   | 'vendor-transactions'
   | 'gst-payments'
+  | 'gst-tds-receipts'
   | 'income-tax-records'
   | 'labour-cess-records'
   | 'project-expenses'
@@ -1196,6 +1223,7 @@ const FIRESTORE_COL_BY_API_KEY: Record<OperatorCollectionApiKey, FirebaseCollect
   vendors: 'vendors',
   'vendor-transactions': 'vendorTransactions',
   'gst-payments': 'gstPayments',
+  'gst-tds-receipts': 'gstTdsReceipts',
   'income-tax-records': 'incomeTaxRecords',
   'labour-cess-records': 'labourCessRecords',
   'project-expenses': 'projectExpenses',
@@ -2839,6 +2867,113 @@ export async function deleteGstPayment(id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'gstPayments', id));
     notifyFirebaseRefresh('gstPayments');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// GST TDS Portal Receipt Operations (1% CGST + 1% SGST from APDCL Invoices)
+// -----------------------------------------------------------------------------
+export async function createGstTdsReceipt(
+  uid: string,
+  input: Omit<GstTdsReceipt, 'id' | 'ownerId'>,
+): Promise<string> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return createGstTdsReceiptMaria(input);
+  }
+  const id = makeId('gtds');
+  const path = `gstTdsReceipts/${id}`;
+  if (!isValidDateStr(input.receivedDate)) {
+    throw new Error('Received Date must use YYYY-MM-DD format.');
+  }
+  const cgstTdsAmount = toNonNegNumber(input.cgstTdsAmount);
+  const sgstTdsAmount = toNonNegNumber(input.sgstTdsAmount);
+  const amount = Math.round((cgstTdsAmount + sgstTdsAmount) * 100) / 100;
+  if (amount <= 0) {
+    throw new Error('1% CGST + 1% SGST total amount must be greater than zero.');
+  }
+  try {
+    await setDoc(doc(db, 'gstTdsReceipts', id), {
+      ownerId: uid,
+      workOrderId: clampString(input.workOrderId, BLUEPRINT_LIMITS.id.maxLength),
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.GstTdsReceipt.workOrderNo.maxLength),
+      invoiceId: clampString(input.invoiceId, BLUEPRINT_LIMITS.id.maxLength),
+      invoiceNo: clampString(input.invoiceNo, BLUEPRINT_LIMITS.GstTdsReceipt.invoiceNo.maxLength),
+      receivedDate: input.receivedDate,
+      cgstTdsAmount,
+      sgstTdsAmount,
+      amount,
+      portalReferenceNo: clampString(
+        input.portalReferenceNo,
+        BLUEPRINT_LIMITS.GstTdsReceipt.portalReferenceNo.maxLength,
+      ),
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.GstTdsReceipt.remarks.maxLength),
+      ...buildOperatorFields(input),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('gstTdsReceipts');
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateGstTdsReceipt(
+  id: string,
+  input: Omit<GstTdsReceipt, 'id' | 'ownerId'>,
+): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return updateGstTdsReceiptMaria(id, input);
+  }
+  const path = `gstTdsReceipts/${id}`;
+  if (!isValidDateStr(input.receivedDate)) {
+    throw new Error('Received Date must use YYYY-MM-DD format.');
+  }
+  const cgstTdsAmount = toNonNegNumber(input.cgstTdsAmount);
+  const sgstTdsAmount = toNonNegNumber(input.sgstTdsAmount);
+  const amount = Math.round((cgstTdsAmount + sgstTdsAmount) * 100) / 100;
+  if (amount <= 0) {
+    throw new Error('1% CGST + 1% SGST total amount must be greater than zero.');
+  }
+  try {
+    await updateDoc(doc(db, 'gstTdsReceipts', id), {
+      workOrderId: clampString(input.workOrderId, BLUEPRINT_LIMITS.id.maxLength),
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.GstTdsReceipt.workOrderNo.maxLength),
+      invoiceId: clampString(input.invoiceId, BLUEPRINT_LIMITS.id.maxLength),
+      invoiceNo: clampString(input.invoiceNo, BLUEPRINT_LIMITS.GstTdsReceipt.invoiceNo.maxLength),
+      receivedDate: input.receivedDate,
+      cgstTdsAmount,
+      sgstTdsAmount,
+      amount,
+      portalReferenceNo: clampString(
+        input.portalReferenceNo,
+        BLUEPRINT_LIMITS.GstTdsReceipt.portalReferenceNo.maxLength,
+      ),
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.GstTdsReceipt.remarks.maxLength),
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('gstTdsReceipts');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteGstTdsReceipt(id: string): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return deleteGstTdsReceiptMaria(id);
+  }
+  const path = `gstTdsReceipts/${id}`;
+  try {
+    await deleteDoc(doc(db, 'gstTdsReceipts', id));
+    notifyFirebaseRefresh('gstTdsReceipts');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

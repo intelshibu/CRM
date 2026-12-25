@@ -291,6 +291,26 @@ CREATE TABLE IF NOT EXISTS gst_payments (
   INDEX idx_gst_payments_owner (owner_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS gst_tds_receipts (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  owner_id VARCHAR(128) NOT NULL,
+  work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+  work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+  invoice_id VARCHAR(128) NOT NULL DEFAULT '',
+  invoice_no VARCHAR(64) NOT NULL DEFAULT '',
+  received_date VARCHAR(10) NOT NULL DEFAULT '',
+  cgst_tds_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  sgst_tds_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  portal_reference_no VARCHAR(64) NOT NULL DEFAULT '',
+  remarks VARCHAR(300) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_gst_tds_receipts_owner (owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS income_tax_records (
   id VARCHAR(128) NOT NULL PRIMARY KEY,
   owner_id VARCHAR(128) NOT NULL,

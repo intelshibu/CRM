@@ -233,6 +233,23 @@ export interface GstPayment {
   operatorNames?: string[];
 }
 
+export interface GstTdsReceipt {
+  id: string;
+  ownerId: string;
+  workOrderId: string;
+  workOrderNo: string;
+  invoiceId: string;
+  invoiceNo: string;
+  receivedDate: string;
+  cgstTdsAmount: number;
+  sgstTdsAmount: number;
+  amount: number;
+  portalReferenceNo: string;
+  remarks: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
+}
+
 export type IncomeTaxRecordType =
   | 'TDS Deducted (Invoice)'
   | 'Challan / Advance Tax'

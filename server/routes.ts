@@ -71,6 +71,7 @@ import type {
   EarnestMoneyStatus,
   FirmDocument,
   GstPayment,
+  GstTdsReceipt,
   IncomeTaxRecord,
   IncomeTaxRecordType,
   InventoryItem,
@@ -719,6 +720,34 @@ export async function ensurePettyCashTable(pool: Pool): Promise<void> {
     }
   }
   pettyCashTableEnsured = true;
+}
+
+let gstTdsReceiptsTableEnsured = false;
+
+export async function ensureGstTdsReceiptsTable(pool: Pool): Promise<void> {
+  if (gstTdsReceiptsTableEnsured) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS gst_tds_receipts (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+      work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+      invoice_id VARCHAR(128) NOT NULL DEFAULT '',
+      invoice_no VARCHAR(64) NOT NULL DEFAULT '',
+      received_date VARCHAR(10) NOT NULL DEFAULT '',
+      cgst_tds_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      sgst_tds_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      portal_reference_no VARCHAR(64) NOT NULL DEFAULT '',
+      remarks VARCHAR(300) NOT NULL DEFAULT '',
+      operator_ids LONGTEXT NULL,
+      operator_names LONGTEXT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_gst_tds_receipts_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  gstTdsReceiptsTableEnsured = true;
 }
 
 let incomeTaxTableEnsured = false;
@@ -2234,6 +2263,7 @@ export function createApiRouter(): Router {
       await ensureBankAccountsTable(pool);
       await ensureBankTransactionsTable(pool);
       await ensurePettyCashTable(pool);
+      await ensureGstTdsReceiptsTable(pool);
       await ensureIncomeTaxRecordsTable(pool);
       await ensureLabourCessRecordsTable(pool);
 
@@ -2250,6 +2280,7 @@ export function createApiRouter(): Router {
         [expRows],
         [pettyCashRows],
         [gstRows],
+        [gstTdsRows],
         [incomeTaxRows],
         [labourCessRows],
         [loanRows],
@@ -2272,6 +2303,7 @@ export function createApiRouter(): Router {
         pool.query<RowDataPacket[]>('SELECT * FROM project_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM petty_cash_entries WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM gst_payments WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM gst_tds_receipts WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM income_tax_records WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM labour_cess_records WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
@@ -2531,6 +2563,23 @@ export function createApiRouter(): Router {
         bankAccountId: String(d.bank_account_id ?? ''),
         bankAccountName: String(d.bank_account_name ?? ''),
         challanNo: String(d.challan_no ?? ''),
+        remarks: String(d.remarks ?? ''),
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
+      }));
+
+      const gstTdsReceipts: GstTdsReceipt[] = gstTdsRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        invoiceId: String(d.invoice_id ?? ''),
+        invoiceNo: String(d.invoice_no ?? ''),
+        receivedDate: String(d.received_date ?? ''),
+        cgstTdsAmount: Number(d.cgst_tds_amount ?? 0),
+        sgstTdsAmount: Number(d.sgst_tds_amount ?? 0),
+        amount: Number(d.amount ?? 0),
+        portalReferenceNo: String(d.portal_reference_no ?? ''),
         remarks: String(d.remarks ?? ''),
         operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
         operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
@@ -2821,6 +2870,7 @@ export function createApiRouter(): Router {
         vendors,
         vendorTransactions,
         gstPayments,
+        gstTdsReceipts,
         incomeTaxRecords,
         labourCessRecords,
         projectExpenses,
@@ -2917,6 +2967,7 @@ export function createApiRouter(): Router {
     vendors: 'vendors',
     'vendor-transactions': 'vendor_transactions',
     'gst-payments': 'gst_payments',
+    'gst-tds-receipts': 'gst_tds_receipts',
     'income-tax-records': 'income_tax_records',
     'labour-cess-records': 'labour_cess_records',
     'project-expenses': 'project_expenses',
@@ -4375,6 +4426,108 @@ export function createApiRouter(): Router {
     '/gst-payments/:id',
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM gst_payments WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.workspaceOwnerId,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // GST TDS Receipts (1% CGST + 1% SGST received in GST Portal)
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/gst-tds-receipts',
+    asyncHandler(async (req, res) => {
+      await ensureGstTdsReceiptsTable(pool);
+      const uid = req.authUser!.workspaceOwnerId;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.receivedDate ?? ''))) {
+        res.status(400).json({ error: 'Received Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const cgstTdsAmount = toNonNegNumber(b.cgstTdsAmount);
+      const sgstTdsAmount = toNonNegNumber(b.sgstTdsAmount);
+      const amount = Math.round((cgstTdsAmount + sgstTdsAmount) * 100) / 100;
+      if (amount <= 0) {
+        res.status(400).json({ error: '1% CGST + 1% SGST amount must be greater than zero.' });
+        return;
+      }
+      const id = makeId('gtds');
+      await pool.query(
+        `INSERT INTO gst_tds_receipts
+         (id, owner_id, work_order_id, work_order_no, invoice_id, invoice_no, received_date, cgst_tds_amount, sgst_tds_amount, amount, portal_reference_no, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          clampString(String(b.workOrderId ?? ''), 128),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.workOrderNo.maxLength),
+          clampString(String(b.invoiceId ?? ''), 128),
+          clampString(String(b.invoiceNo ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.invoiceNo.maxLength),
+          String(b.receivedDate),
+          cgstTdsAmount,
+          sgstTdsAmount,
+          amount,
+          clampString(String(b.portalReferenceNo ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.portalReferenceNo.maxLength),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.remarks.maxLength),
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/gst-tds-receipts/:id',
+    asyncHandler(async (req, res) => {
+      await ensureGstTdsReceiptsTable(pool);
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.receivedDate ?? ''))) {
+        res.status(400).json({ error: 'Received Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const cgstTdsAmount = toNonNegNumber(b.cgstTdsAmount);
+      const sgstTdsAmount = toNonNegNumber(b.sgstTdsAmount);
+      const amount = Math.round((cgstTdsAmount + sgstTdsAmount) * 100) / 100;
+      if (amount <= 0) {
+        res.status(400).json({ error: '1% CGST + 1% SGST amount must be greater than zero.' });
+        return;
+      }
+      const hasOps = Object.prototype.hasOwnProperty.call(b, 'operatorIds') || Object.prototype.hasOwnProperty.call(b, 'operatorNames');
+      await pool.query(
+        `UPDATE gst_tds_receipts SET
+           work_order_id = ?, work_order_no = ?, invoice_id = ?, invoice_no = ?, received_date = ?,
+           cgst_tds_amount = ?, sgst_tds_amount = ?, amount = ?, portal_reference_no = ?, remarks = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
+         WHERE id = ? AND owner_id = ?`,
+        [
+          clampString(String(b.workOrderId ?? ''), 128),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.workOrderNo.maxLength),
+          clampString(String(b.invoiceId ?? ''), 128),
+          clampString(String(b.invoiceNo ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.invoiceNo.maxLength),
+          String(b.receivedDate),
+          cgstTdsAmount,
+          sgstTdsAmount,
+          amount,
+          clampString(String(b.portalReferenceNo ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.portalReferenceNo.maxLength),
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.GstTdsReceipt.remarks.maxLength),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
+          req.params.id,
+          req.authUser!.workspaceOwnerId,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/gst-tds-receipts/:id',
+    asyncHandler(async (req, res) => {
+      await ensureGstTdsReceiptsTable(pool);
+      await pool.query('DELETE FROM gst_tds_receipts WHERE id = ? AND owner_id = ?', [
         req.params.id,
         req.authUser!.workspaceOwnerId,
       ]);

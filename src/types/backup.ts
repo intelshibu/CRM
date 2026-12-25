@@ -4,6 +4,7 @@ import type {
   EarnestMoney,
   FirmDocument,
   GstPayment,
+  GstTdsReceipt,
   IncomeTaxRecord,
   InventoryItem,
   Invoice,
@@ -45,6 +46,7 @@ export interface ErpBackupPayload {
   vendors: Vendor[];
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
+  gstTdsReceipts?: GstTdsReceipt[];
   incomeTaxRecords?: IncomeTaxRecord[];
   labourCessRecords?: LabourCessRecord[];
   projectExpenses: ProjectExpense[];
@@ -71,6 +73,7 @@ export interface BackupSummaryCounts {
   vendors: number;
   vendorTransactions: number;
   gstPayments: number;
+  gstTdsReceipts?: number;
   incomeTaxRecords?: number;
   labourCessRecords?: number;
   projectExpenses: number;

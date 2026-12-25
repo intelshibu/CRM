@@ -601,6 +601,7 @@ function DashboardShell() {
               vendors={ops.vendors}
               vendorTransactions={ops.vendorTransactions}
               gstPayments={ops.gstPayments}
+              gstTdsReceipts={ops.gstTdsReceipts}
               bankAccounts={ops.bankAccounts}
               operators={workspaceOperators}
               operatorsLoading={operatorsLoading}
