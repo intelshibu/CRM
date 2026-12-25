@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  FileDown,
   FileSpreadsheet,
   Pencil,
   Plus,
@@ -18,6 +19,7 @@ import {
 } from '../lib/firestoreService';
 import { applyBankBalanceAdjustments, buildBankAccountLabel } from '../lib/bankBalance';
 import { formatCurrency, todayIsoDate } from '../lib/format';
+import { exportDailyExpensesPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS, round2, toNonNegNumber } from '../lib/validation';
 import type {
   BankAccount,
@@ -610,6 +612,16 @@ export function ExpensesView({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const handleExportPdf = () => {
+    const filterParts: string[] = [`${filtered.length} ${filtered.length === 1 ? 'entry' : 'entries'}`];
+    if (categoryFilter !== 'ALL') filterParts.push(`Category: ${categoryFilter}`);
+    if (fromDate || toDate) {
+      filterParts.push(`Date: ${fromDate || 'Start'} to ${toDate || 'Today'}`);
+    }
+    if (search.trim()) filterParts.push(`Search: "${search.trim()}"`);
+    void exportDailyExpensesPdf(workspace, filtered, filterParts.join(' · '));
+  };
+
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* Summary Strip */}
@@ -718,6 +730,15 @@ export function ExpensesView({
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
             <span>Export CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FileDown className="w-3.5 h-3.5 text-slate-700" />
+            <span>Export PDF</span>
           </button>
           {!readOnly && (
             <button

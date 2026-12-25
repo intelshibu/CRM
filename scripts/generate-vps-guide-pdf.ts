@@ -313,11 +313,11 @@ function buildGuide(): void {
     [
       ['App Directory', '/var/www/shiv-erp', 'Contains React + Express app, server.ts, scripts, and .env'],
       ['Runtime & Start Script', 'Node.js 20/22 LTS  |  npm run start:vps', 'Runs NODE_ENV=production tsx server.ts on port 3000'],
-      ['Database Engine', 'MariaDB (database: shiv_erp)', 'User: shiv_erp_user  |  Charset: utf8mb4_unicode_ci'],
+      ['Database Engine', 'MariaDB (database: shiv_erp)', 'User: shiv_erp_user  |  Charset: utf8mb4_unicode_ci (19 tables)'],
       ['Uploaded Documents', 'Inside MariaDB (firm_document_files)', 'Stored as binary blobs — included in mariadb-dump with --hex-blob'],
       ['Process Manager', 'PM2 (process name: shiv-erp)', 'Must be restarted after every code/env change'],
       ['Reverse Proxy & SSL', 'Nginx + Certbot (Let\'s Encrypt)', 'Set client_max_body_size 75M to match Express 75mb limit'],
-      ['Schema Auto-Checks', 'Built into server/routes.ts startup', 'Auto-adds circle_name, project_expenses.status, loan_expenses'],
+      ['Schema Auto-Checks', 'Built into server/routes.ts startup', 'Auto-ensures bank_accounts, bank_transactions, project_bills, petty_cash_entries & operator columns'],
     ],
     { 0: 115, 1: 185 },
   );
@@ -485,7 +485,11 @@ function buildGuide(): void {
       '  SELECT \'users\' AS tbl, COUNT(*) AS cnt FROM users',
       '  UNION ALL SELECT \'work_orders\', COUNT(*) FROM work_orders',
       '  UNION ALL SELECT \'project_expenses\', COUNT(*) FROM project_expenses',
+      '  UNION ALL SELECT \'petty_cash_entries\', COUNT(*) FROM petty_cash_entries',
+      '  UNION ALL SELECT \'bank_accounts\', COUNT(*) FROM bank_accounts',
+      '  UNION ALL SELECT \'bank_transactions\', COUNT(*) FROM bank_transactions',
       '  UNION ALL SELECT \'invoices\', COUNT(*) FROM invoices',
+      '  UNION ALL SELECT \'project_bills\', COUNT(*) FROM project_bills',
       '  UNION ALL SELECT \'loans\', COUNT(*) FROM loans',
       '  UNION ALL SELECT \'loan_expenses\', COUNT(*) FROM loan_expenses',
       '  UNION ALL SELECT \'firm_documents\', COUNT(*) FROM firm_documents',
@@ -495,8 +499,8 @@ function buildGuide(): void {
   );
 
   pdf.callout(
-    'Starting Fresh Instead of Migrating from Another VPS?',
-    'If you ever need a blank database, run: mariadb -u shiv_erp_user -p shiv_erp < /var/www/shiv-erp/mariadb/schema.sql and then run npm run migrate:mariadb to pull data read-only from Firebase Cloud.',
+    'Starting Fresh or Syncing Read-Only from Firebase Cloud',
+    'To initialize schema or apply updates cleanly, run: mariadb -u shiv_erp_user -p shiv_erp < /var/www/shiv-erp/mariadb/schema.sql. Then run npm run migrate:mariadb to sync all ERP modules read-only from Firebase Cloud (Work Orders, EMD/SD, Inventory, Labour, Vendors, GST, Project & Daily Expenses with multi-operators, Loans, Bank Accounts & Statements, APDCL Invoices with GST Hold/Release, Project Bills, and Firm Documents). Existing VPS Operator accounts, passwords, and 2FA are always preserved and never deleted.',
     'info',
   );
 
@@ -552,7 +556,7 @@ function buildGuide(): void {
 
   pdf.callout(
     'Automatic Schema Check on Startup',
-    'When server.ts starts, server/routes.ts automatically checks and adds missing schema updates such as security_deposits.circle_name, project_expenses.status, sd_reminder_emails, and loan_expenses. Always restart PM2 after deploying code updates so the running Node process loads the latest routes.',
+    'When server.ts starts, server/routes.ts automatically checks and adds missing tables/columns (such as users TOTP/photo/permissions, bank_accounts, bank_transactions, project_bills, petty_cash_entries multi-operator & loan columns, security_deposits.circle_name, project_expenses.status, sd_reminder_emails, and loan_expenses). Always restart PM2 after deploying code updates so the running Node process loads the latest routes.',
     'tip',
   );
 
@@ -610,11 +614,13 @@ function buildGuide(): void {
   pdf.table(
     ['Test', 'Expected Result'],
     [
-      ['Login & Session', 'Sign in with existing email/password; refresh page and stay logged in.'],
-      ['Project Expense Ledger', 'Client Name shown (not WO No); Paid/Unpaid counts match OLD VPS; edit Status persists after reload.'],
+      ['Login & Operator Accounts', 'Admin and Operator accounts sign in with existing passwords & 2FA; refresh page stays logged in.'],
+      ['Daily & Project Expenses', 'Daily Expenses (Bank/Cash/None, Loan deduction, multi-operators) and Project Expenses match OLD VPS.'],
+      ['Bank Accounts & Statements', 'Balances, manual Credit/Debit entries, and linked Bank Statement rows match accurately.'],
+      ['APDCL Invoices & Bills', 'Rounded dashboard totals, GST Hold/Release status, and Project Bills render accurately.'],
       ['Loans & Loan Expenses', 'Existing loans, repayments, and Expenses from Loan Amount render with accurate remaining balances.'],
       ['Official Documents', 'Open/download an existing uploaded PDF or certificate to confirm firm_document_files blobs are intact.'],
-      ['PDF & Excel Exports', 'Export Project Expense Register, Loan Expenses, and Tax Invoice PDFs with proper letterhead & footer.'],
+      ['PDF & Excel Exports', 'Export Daily Expenses PDF/CSV, Bank Accounts & Statements PDF/Excel, Tax Invoice & Register PDFs cleanly.'],
       ['Forgot Password / SMTP', 'Trigger password reset email (if SMTP configured) and confirm delivery.'],
       ['Logs & Errors', 'pm2 logs shiv-erp shows zero database errors or missing-column warnings.'],
     ],
@@ -666,12 +672,16 @@ function buildGuide(): void {
         'Reset directly from SSH: cd /var/www/shiv-erp && npm run set-password:vps',
       ],
       [
-        'Deploy future code updates from GitHub',
-        'cd /var/www/shiv-erp && git pull && npm install --legacy-peer-deps && npm run build && pm2 restart shiv-erp',
+        'Deploy code + schema updates from GitHub',
+        'cd /var/www/shiv-erp && git pull && npm install --legacy-peer-deps && mariadb -u shiv_erp_user -p shiv_erp < mariadb/schema.sql && npm run build && pm2 restart shiv-erp',
       ],
       [
         'Sync latest records from Firebase Cloud',
-        'Normal: npm run migrate:mariadb  |  Fast (no files): npm run migrate:mariadb -- --skip-files  |  Full: npm run migrate:mariadb -- --full',
+        'Normal: npm run migrate:mariadb  |  Fast (no files): npm run migrate:mariadb -- --skip-files  |  Full: npm run migrate:mariadb -- --full\n(100% read-only on Firebase; preserves VPS Operator accounts, passwords, and 2FA.)',
+      ],
+      [
+        'Manage VPS Operator passwords / 2FA',
+        'Set or reset passwords in Settings -> Operator Accounts -> Change Password, or via SSH: npm run set-password:vps',
       ],
     ],
     { 0: 165 },

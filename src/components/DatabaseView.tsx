@@ -470,8 +470,9 @@ export function DatabaseView({ uid, ops }: DatabaseViewProps) {
             VPS-to-VPS Complete Migration Guide (PDF)
           </h3>
           <p className="text-xs text-slate-500">
-            Step-by-step runbook covering full package transfer, MariaDB dump with binary documents,
-            .env setup, PM2, Nginx (75M upload limit), Let&apos;s Encrypt SSL, backups, and troubleshooting.
+            Step-by-step runbook covering full package transfer, 19-table MariaDB dump with binary
+            documents, Firebase sync &amp; operator preservation, .env setup, PM2, Nginx (75M upload
+            limit), Let&apos;s Encrypt SSL, backups, and troubleshooting.
           </p>
         </div>
         <button

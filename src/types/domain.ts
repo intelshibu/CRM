@@ -509,3 +509,30 @@ export interface ProjectBill {
   roundedOffTotal: number;
   amountInWords: string;
 }
+
+export interface BankAccountExportRow {
+  bankName: string;
+  branchName: string;
+  accountHolderName: string;
+  accountNumber: string;
+  ifscCode: string;
+  accountType: BankAccountType;
+  upiId: string;
+  status: BankAccountStatus;
+  balance: number;
+  remarks: string;
+}
+
+export interface BankStatementExportRow {
+  date: string;
+  bankAccountName: string;
+  source: string;
+  particulars: string;
+  paymentMode: string;
+  referenceNo: string;
+  txType: BankTxType;
+  amount: number;
+  balanceAfter?: number;
+  operatorNames?: string[];
+}
+

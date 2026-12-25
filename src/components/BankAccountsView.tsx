@@ -7,6 +7,8 @@ import {
   Check,
   Copy,
   CreditCard,
+  FileDown,
+  FileSpreadsheet,
   FileText,
   Pencil,
   Plus,
@@ -28,6 +30,8 @@ import {
   computeOperatorScopedBankSummary,
   matchesOperatorBankTransaction,
 } from '../lib/clientAccess';
+import { exportBankAccountsExcel, exportBankStatementExcel } from '../lib/excelExport';
+import { exportBankAccountsPdf, exportBankStatementPdf } from '../lib/pdfExport';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { BLUEPRINT_LIMITS, round2 } from '../lib/validation';
 import type {
@@ -788,6 +792,74 @@ export function BankAccountsView({
     }
   };
 
+  const buildAccountExportRows = () =>
+    filtered.map((acc) => ({
+      bankName: acc.bankName,
+      branchName: acc.branchName,
+      accountHolderName: acc.accountHolderName,
+      accountNumber: acc.accountNumber,
+      ifscCode: acc.ifscCode,
+      accountType: acc.accountType,
+      upiId: acc.upiId,
+      status: acc.status,
+      balance: getDisplayBalance(acc),
+      remarks: acc.remarks,
+    }));
+
+  const handleExportAccountsExcel = () => {
+    exportBankAccountsExcel(workspace, buildAccountExportRows());
+  };
+
+  const handleExportAccountsPdf = () => {
+    const parts: string[] = [`${filtered.length} ${filtered.length === 1 ? 'account' : 'accounts'}`];
+    if (typeFilter !== 'ALL') parts.push(`Type: ${typeFilter}`);
+    if (statusFilter !== 'ALL') parts.push(`Status: ${statusFilter}`);
+    if (search.trim()) parts.push(`Search: "${search.trim()}"`);
+    void exportBankAccountsPdf(workspace, buildAccountExportRows(), parts.join(' · '));
+  };
+
+  const buildStatementExportRows = () =>
+    filteredStatement.map((row) => ({
+      date: row.date,
+      bankAccountName: row.bankAccountName,
+      source: row.source,
+      particulars: row.particulars,
+      paymentMode: row.paymentMode,
+      referenceNo: row.referenceNo,
+      txType: row.txType,
+      amount: row.amount,
+      balanceAfter: !isOperator ? row.balanceAfter : undefined,
+      operatorNames: !isOperator ? row.manualTx?.operatorNames : undefined,
+    }));
+
+  const handleExportStatementExcel = () => {
+    exportBankStatementExcel(workspace, buildStatementExportRows(), stmtTotals);
+  };
+
+  const handleExportStatementPdf = () => {
+    const parts: string[] = [
+      `${filteredStatement.length} ${filteredStatement.length === 1 ? 'transaction' : 'transactions'}`,
+    ];
+    if (selectedStmtAccount) {
+      parts.push(`Account: ${buildBankAccountLabel(selectedStmtAccount)}`);
+    } else {
+      parts.push('All Bank Accounts');
+    }
+    if (stmtTypeFilter !== 'ALL') parts.push(`Type: ${stmtTypeFilter}`);
+    if (stmtFromDate || stmtToDate) {
+      parts.push(`Date: ${stmtFromDate || 'Start'} to ${stmtToDate || 'Today'}`);
+    }
+    if (stmtSearch.trim()) parts.push(`Search: "${stmtSearch.trim()}"`);
+    void exportBankStatementPdf(workspace, buildStatementExportRows(), {
+      subtitle: parts.join(' · '),
+      totalCredit: stmtTotals.totalCredit,
+      totalDebit: stmtTotals.totalDebit,
+      netMovement: stmtTotals.netMovement,
+      selectedAccountLabel: selectedStmtAccount ? buildBankAccountLabel(selectedStmtAccount) : undefined,
+      selectedAccountBalance: selectedStmtAccount ? getDisplayBalance(selectedStmtAccount) : undefined,
+    });
+  };
+
   return (
     <div className="space-y-5 min-w-0">
       {/* Summary Strip */}
@@ -963,16 +1035,36 @@ export function BankAccountsView({
           </select>
         </div>
 
-        {!readOnly && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-black hover:bg-red-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            onClick={handleExportAccountsExcel}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Bank Account</span>
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Export Excel</span>
           </button>
-        )}
+          <button
+            type="button"
+            onClick={handleExportAccountsPdf}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <FileDown className="w-3.5 h-3.5 text-slate-700" />
+            <span>Export PDF</span>
+          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-black hover:bg-red-600 text-white text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Bank Account</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Accounts Table */}
@@ -1231,6 +1323,25 @@ export function BankAccountsView({
                 Clear
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={handleExportStatementExcel}
+              disabled={filteredStatement.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Export Excel</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportStatementPdf}
+              disabled={filteredStatement.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileDown className="w-3.5 h-3.5 text-slate-700" />
+              <span>Export PDF</span>
+            </button>
           </div>
         </div>
 

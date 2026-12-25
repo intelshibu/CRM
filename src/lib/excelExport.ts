@@ -4,6 +4,8 @@ import { BLUEPRINT_LIMITS } from './validation';
 import { computeSdWithdrawalReminder } from './sdReminder';
 import type { GstSummaryData } from './gstSummary';
 import type {
+  BankAccountExportRow,
+  BankStatementExportRow,
   EarnestMoney,
   FirmDocument,
   InventoryItem,
@@ -1368,5 +1370,122 @@ export function exportProjectBillsExcel(
     `project-bills-${todayIsoDate()}.xlsx`,
   );
 }
+
+export function exportBankAccountsExcel(
+  workspace: WorkspaceProfile | null,
+  accounts: BankAccountExportRow[],
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const totalBalance = accounts.reduce((s, a) => s + (Number(a.balance) || 0), 0);
+  const activeBalance = accounts
+    .filter((a) => a.status === 'Active')
+    .reduce((s, a) => s + (Number(a.balance) || 0), 0);
+
+  const rows: (string | number)[][] = [
+    [
+      'Bank Name',
+      'Branch',
+      'Account Holder Name',
+      'Account Number',
+      'IFSC Code',
+      'Account Type',
+      'UPI ID',
+      'Status',
+      `Balance (${currency})`,
+      'Remarks',
+    ],
+    ...accounts.map((a) => [
+      a.bankName,
+      a.branchName || '-',
+      a.accountHolderName,
+      a.accountNumber,
+      a.ifscCode,
+      a.accountType,
+      a.upiId || '-',
+      a.status,
+      Number(a.balance) || 0,
+      a.remarks || '',
+    ]),
+    [
+      'TOTAL',
+      '',
+      `${accounts.length} Accounts (Active: ${activeBalance.toFixed(2)})`,
+      '',
+      '',
+      '',
+      '',
+      '',
+      Math.round(totalBalance * 100) / 100,
+      '',
+    ],
+  ];
+
+  saveWorkbook([{ name: 'Bank Accounts', rows }], `bank-accounts-${todayIsoDate()}.xlsx`);
+}
+
+export function exportBankStatementExcel(
+  workspace: WorkspaceProfile | null,
+  entries: BankStatementExportRow[],
+  summary?: {
+    totalCredit: number;
+    totalDebit: number;
+    netMovement: number;
+  },
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const totalDebit =
+    summary?.totalDebit ??
+    Math.round(entries.filter((r) => r.txType === 'Debit').reduce((s, r) => s + r.amount, 0) * 100) /
+      100;
+  const totalCredit =
+    summary?.totalCredit ??
+    Math.round(entries.filter((r) => r.txType === 'Credit').reduce((s, r) => s + r.amount, 0) * 100) /
+      100;
+  const netMovement = summary?.netMovement ?? Math.round((totalCredit - totalDebit) * 100) / 100;
+
+  const rows: (string | number)[][] = [
+    [
+      'Date',
+      'Bank Account',
+      'Source',
+      'Particulars',
+      'Payment Mode',
+      'Reference No',
+      'Operators',
+      `Debit (${currency})`,
+      `Credit (${currency})`,
+      `Balance After (${currency})`,
+    ],
+    ...entries.map((r) => [
+      r.date || '-',
+      r.bankAccountName,
+      r.source,
+      r.particulars || '-',
+      r.paymentMode || '-',
+      r.referenceNo || '-',
+      Array.isArray(r.operatorNames) && r.operatorNames.length > 0
+        ? r.operatorNames.join(', ')
+        : '-',
+      r.txType === 'Debit' ? r.amount : '',
+      r.txType === 'Credit' ? r.amount : '',
+      typeof r.balanceAfter === 'number' ? r.balanceAfter : '',
+    ]),
+    [
+      'TOTAL',
+      '',
+      `${entries.length} Transactions`,
+      `Net Movement: ${netMovement >= 0 ? '+' : '-'}${Math.abs(netMovement).toFixed(2)}`,
+      '',
+      '',
+      '',
+      totalDebit,
+      totalCredit,
+      '',
+    ],
+  ];
+
+  saveWorkbook([{ name: 'Bank Statement', rows }], `bank-statement-${todayIsoDate()}.xlsx`);
+}
+
 
 

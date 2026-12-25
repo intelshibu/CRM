@@ -5,6 +5,8 @@ import { BLUEPRINT_LIMITS } from './validation';
 import { computeSdWithdrawalReminder } from './sdReminder';
 import type { GstSummaryData } from './gstSummary';
 import type {
+  BankAccountExportRow,
+  BankStatementExportRow,
   CurrencyCode,
   EarnestMoney,
   FirmDocument,
@@ -13,6 +15,7 @@ import type {
   LabourPayment,
   Loan,
   LoanExpense,
+  PettyCashEntry,
   ProjectBill,
   ProjectExpense,
   PurchaseOrder,
@@ -2911,5 +2914,223 @@ export async function exportProjectBillPdf(
   const safeBillName = (bill.billNo || 'bill').replace(/[^a-zA-Z0-9_-]+/g, '-');
   doc.save(`bill-${safeBillName}.pdf`);
 }
+
+function getDailyExpenseOperatorLabel(entry: PettyCashEntry): string {
+  if (Array.isArray(entry.operatorNames) && entry.operatorNames.length > 0) {
+    const cleaned = entry.operatorNames.map((n) => String(n ?? '').trim()).filter(Boolean);
+    if (cleaned.length > 0) return cleaned.join(', ');
+  }
+  const single = String(entry.operatorName ?? '').trim();
+  return single || '-';
+}
+
+export async function exportDailyExpensesPdf(
+  workspace: WorkspaceProfile | null,
+  entries: PettyCashEntry[],
+  subtitle?: string,
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
+    workspace,
+    reportTitle: 'Daily Expenses Register',
+    subtitle: subtitle || `Total Daily Expense Entries: ${entries.length}`,
+  });
+
+  const totalAmount = entries.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+
+  reportTable(doc, {
+    startY,
+    head: [
+      ['Date', 'Category', 'Description', 'Paid To', 'Voucher No', 'Payment Bank', 'Loan', 'Operators', 'Amount'],
+    ],
+    body: [
+      ...entries.map((e) => [
+        e.entryDate || '-',
+        e.category || '-',
+        e.remarks ? `${e.title}\n(${e.remarks})` : e.title,
+        e.partyName || '-',
+        e.voucherNo || '-',
+        e.bankAccountName || 'Cash',
+        e.borrowerName || '-',
+        getDailyExpenseOperatorLabel(e),
+        formatPdfCurrency(Number(e.amount) || 0, currency),
+      ]),
+      [
+        'TOTAL',
+        '',
+        `${entries.length} Daily Expense ${entries.length === 1 ? 'Entry' : 'Entries'}`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        formatPdfCurrency(totalAmount, currency),
+      ],
+    ],
+    styles: { fontSize: 6.8, cellPadding: 3.8 },
+    headStyles: { fontSize: 6.8 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 52 },
+      8: { halign: 'right' },
+    },
+  });
+
+  addPageNumbers(doc);
+  doc.save(`daily-expenses-${todayIsoDate()}.pdf`);
+}
+
+export async function exportBankAccountsPdf(
+  workspace: WorkspaceProfile | null,
+  accounts: BankAccountExportRow[],
+  subtitle?: string,
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
+    workspace,
+    reportTitle: 'Bank Accounts Directory & Balances',
+    subtitle: subtitle || `Total Bank Accounts: ${accounts.length}`,
+  });
+
+  const totalBalance = accounts.reduce((s, a) => s + (Number(a.balance) || 0), 0);
+  const activeBalance = accounts
+    .filter((a) => a.status === 'Active')
+    .reduce((s, a) => s + (Number(a.balance) || 0), 0);
+
+  reportTable(doc, {
+    startY,
+    head: [
+      ['Bank & Branch', 'Account Holder', 'Account Number', 'IFSC Code', 'Type', 'UPI ID', 'Status', 'Balance'],
+    ],
+    body: [
+      ...accounts.map((a) => [
+        a.branchName ? `${a.bankName}\n${a.branchName}` : a.bankName,
+        a.accountHolderName,
+        a.accountNumber,
+        a.ifscCode,
+        a.accountType,
+        a.upiId || '-',
+        a.status,
+        formatPdfCurrency(Number(a.balance) || 0, currency),
+      ]),
+      [
+        'TOTAL',
+        `${accounts.length} Accounts (Active Bal: ${formatPdfCurrency(activeBalance, currency)})`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        formatPdfCurrency(totalBalance, currency),
+      ],
+    ],
+    styles: { fontSize: 7, cellPadding: 4 },
+    headStyles: { fontSize: 7 },
+    columnStyles: {
+      4: { halign: 'center' },
+      6: { halign: 'center' },
+      7: { halign: 'right' },
+    },
+  });
+
+  addPageNumbers(doc);
+  doc.save(`bank-accounts-${todayIsoDate()}.pdf`);
+}
+
+export async function exportBankStatementPdf(
+  workspace: WorkspaceProfile | null,
+  entries: BankStatementExportRow[],
+  opts?: {
+    subtitle?: string;
+    totalCredit?: number;
+    totalDebit?: number;
+    netMovement?: number;
+    selectedAccountLabel?: string;
+    selectedAccountBalance?: number;
+  },
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
+    workspace,
+    reportTitle: 'Bank Statement — Credit & Debit Ledger',
+    subtitle: opts?.subtitle || `${entries.length} transaction(s)`,
+  });
+
+  const totalDebit =
+    opts?.totalDebit ??
+    entries.filter((r) => r.txType === 'Debit').reduce((s, r) => s + r.amount, 0);
+  const totalCredit =
+    opts?.totalCredit ??
+    entries.filter((r) => r.txType === 'Credit').reduce((s, r) => s + r.amount, 0);
+  const netMovement = opts?.netMovement ?? totalCredit - totalDebit;
+
+  const summaryRows: string[][] = [
+    ['Total Credit (+)', formatPdfCurrency(totalCredit, currency)],
+    ['Total Debit (-)', formatPdfCurrency(totalDebit, currency)],
+    [
+      'Net Movement (Cr - Dr)',
+      `${netMovement >= 0 ? '+' : '-'}${formatPdfCurrency(Math.abs(netMovement), currency)}`,
+    ],
+  ];
+  if (opts?.selectedAccountLabel && typeof opts?.selectedAccountBalance === 'number') {
+    summaryRows.push([
+      `Current Balance (${opts.selectedAccountLabel})`,
+      formatPdfCurrency(opts.selectedAccountBalance, currency),
+    ]);
+  }
+
+  reportTable(doc, {
+    startY,
+    head: [['Statement Summary Metric', 'Amount']],
+    body: summaryRows,
+    styles: { fontSize: 7.4, cellPadding: 4 },
+    headStyles: { fontSize: 7.4 },
+    columnStyles: { 1: { halign: 'right' } },
+  });
+
+  const tableStartY = getLastY(doc, startY + 75);
+
+  reportTable(doc, {
+    startY: tableStartY,
+    head: [['Date', 'Bank Account', 'Source & Particulars', 'Mode / Ref', 'Debit (-)', 'Credit (+)']],
+    body: [
+      ...entries.map((r) => {
+        const opsText =
+          Array.isArray(r.operatorNames) && r.operatorNames.length > 0
+            ? `\nOperators: ${r.operatorNames.join(', ')}`
+            : '';
+        const balText =
+          typeof r.balanceAfter === 'number'
+            ? `\nBal: ${formatPdfCurrency(r.balanceAfter, currency)}`
+            : '';
+        const details = `[${r.source}] ${r.particulars || '-'}${opsText}${balText}`;
+        const modeRef = r.referenceNo ? `${r.paymentMode}\n${r.referenceNo}` : r.paymentMode || '-';
+        return [
+          r.date || '-',
+          r.bankAccountName,
+          details,
+          modeRef,
+          r.txType === 'Debit' ? formatPdfCurrency(r.amount, currency) : '-',
+          r.txType === 'Credit' ? formatPdfCurrency(r.amount, currency) : '-',
+        ];
+      }),
+      [
+        'TOTAL',
+        `${entries.length} Tx`,
+        `Net: ${netMovement >= 0 ? '+' : '-'}${formatPdfCurrency(Math.abs(netMovement), currency)}`,
+        '',
+        formatPdfCurrency(totalDebit, currency),
+        formatPdfCurrency(totalCredit, currency),
+      ],
+    ],
+    styles: { fontSize: 6.8, cellPadding: 3.8 },
+    headStyles: { fontSize: 6.8 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 52 },
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+    },
+  });
+
+  addPageNumbers(doc);
+  doc.save(`bank-statement-${todayIsoDate()}.pdf`);
+}
+
 
 
