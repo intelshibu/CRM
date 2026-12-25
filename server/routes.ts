@@ -1120,6 +1120,7 @@ export function createApiRouter(): Router {
           'gst_payments',
           'project_expenses',
           'invoices',
+          'loans',
         ].flatMap((tbl): [string, string, string][] => [
           [tbl, 'operator_ids', `ALTER TABLE ${tbl} ADD COLUMN operator_ids LONGTEXT NULL`],
           [tbl, 'operator_names', `ALTER TABLE ${tbl} ADD COLUMN operator_names LONGTEXT NULL`],
@@ -2480,6 +2481,8 @@ export function createApiRouter(): Router {
           repayments,
           paymentDetails: String(d.payment_details ?? ''),
           status: (d.status as LoanStatus) ?? 'Pending',
+          operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+          operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
         };
       });
 
@@ -2787,6 +2790,7 @@ export function createApiRouter(): Router {
     'gst-payments': 'gst_payments',
     'project-expenses': 'project_expenses',
     invoices: 'invoices',
+    loans: 'loans',
   };
 
   router.patch(
@@ -4249,11 +4253,13 @@ export function createApiRouter(): Router {
       const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
       const bankAccountName = bankAccountId ? clampString(String(b.bankAccountName ?? ''), 160) : '';
       const finalPaymentMode = coerceLoanPaymentMode(b.paymentMode);
+      const operatorIds = normalizeOperatorIds(b.operatorIds);
+      const operatorNames = normalizeOperatorNames(b.operatorNames);
       const id = makeId('ln');
       await pool.query(
         `INSERT INTO loans
-         (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, bank_account_id, bank_account_name, repayments, payment_details, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, bank_account_id, bank_account_name, repayments, payment_details, status, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -4270,6 +4276,8 @@ export function createApiRouter(): Router {
           JSON.stringify(repayments),
           clampString(String(b.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
           status,
+          JSON.stringify(operatorIds),
+          JSON.stringify(operatorNames),
         ],
       );
       res.status(201).json({ id });
@@ -4292,10 +4300,15 @@ export function createApiRouter(): Router {
       const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
       const bankAccountName = bankAccountId ? clampString(String(b.bankAccountName ?? ''), 160) : '';
       const finalPaymentMode = coerceLoanPaymentMode(b.paymentMode);
+      const hasOpIds = b.operatorIds !== undefined;
+      const hasOpNames = b.operatorNames !== undefined;
+      const operatorIdsJson = hasOpIds ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null;
+      const operatorNamesJson = hasOpNames ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null;
       await pool.query(
         `UPDATE loans SET
            borrower_name = ?, loan_amount = ?, loan_date = ?, custom_field_label = ?, custom_field_value = ?,
-           paid_amount = ?, paid_date = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, repayments = ?, payment_details = ?, status = ?
+           paid_amount = ?, paid_date = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, repayments = ?, payment_details = ?, status = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.Loan.borrowerName.maxLength),
@@ -4311,6 +4324,8 @@ export function createApiRouter(): Router {
           JSON.stringify(repayments),
           clampString(String(b.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
           status,
+          operatorIdsJson,
+          operatorNamesJson,
           req.params.id,
           req.authUser!.workspaceOwnerId,
         ],

@@ -584,10 +584,17 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
   if (hasBorrowerScope) {
     const allowedBorrowerSet = new Set(normBorrowers.map((b) => normalizeKey(b)));
     loans = data.loans.filter((loan) =>
-      allowedBorrowerSet.has(normalizeKey(loan.borrowerName)),
+      allowByAssignment(loan, allowedBorrowerSet.has(normalizeKey(loan.borrowerName))),
     );
     allowedLoanIds = new Set(loans.map((loan) => loan.id).filter(Boolean));
+    const hiddenLoanIds = new Set(
+      data.loans
+        .filter((loan) => operatorIdentity && hasAssignedOperators(loan) && !matchesOperatorAssignment(loan, operatorIdentity))
+        .map((loan) => loan.id)
+        .filter(Boolean),
+    );
     loanExpenses = data.loanExpenses.filter((le) => {
+      if (le.loanId && hiddenLoanIds.has(le.loanId)) return false;
       const borrower = normalizeKey(le.borrowerName);
       if (borrower && allowedBorrowerSet.has(borrower)) return true;
       if (le.loanId && allowedLoanIds.has(le.loanId)) return true;
@@ -601,7 +608,14 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
       return false;
     });
   } else if (hasClientScope) {
+    const hiddenLoanIds = new Set(
+      data.loans
+        .filter((loan) => operatorIdentity && hasAssignedOperators(loan) && !matchesOperatorAssignment(loan, operatorIdentity))
+        .map((loan) => loan.id)
+        .filter(Boolean),
+    );
     loanExpenses = data.loanExpenses.filter((le) => {
+      if (le.loanId && hiddenLoanIds.has(le.loanId)) return false;
       if (matchesWorkOrder(le.workOrderId, le.workOrderNo)) return true;
       const client = normalizeKey(le.clientName);
       return Boolean(client && allowedClientSet.has(client));
@@ -609,11 +623,22 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     allowedLoanIds = new Set(
       loanExpenses.map((le) => le.loanId).filter(Boolean),
     );
-    loans = data.loans.filter((loan) => allowedLoanIds.has(loan.id));
+    loans = data.loans.filter((loan) =>
+      allowByAssignment(loan, allowedLoanIds.has(loan.id)),
+    );
     pettyCashEntries = data.pettyCashEntries.filter((pc) => {
       if (operatorIdentity && matchesSingleOperatorField(pc, operatorIdentity)) return true;
       return Boolean(pc.loanId && allowedLoanIds.has(pc.loanId));
     });
+  } else if (operatorIdentity) {
+    const hiddenLoanIds = new Set(
+      data.loans
+        .filter((loan) => hasAssignedOperators(loan) && !matchesOperatorAssignment(loan, operatorIdentity))
+        .map((loan) => loan.id)
+        .filter(Boolean),
+    );
+    loans = data.loans.filter((loan) => allowByAssignment(loan, true));
+    loanExpenses = data.loanExpenses.filter((le) => !le.loanId || !hiddenLoanIds.has(le.loanId));
   }
 
   // Manual bank credit/debit entries are visible only to explicitly assigned operators
@@ -685,6 +710,13 @@ export function filterOperationsByOperatorAssignments<T extends ScopableOperatio
     return true;
   };
 
+  const hiddenLoanIds = new Set(
+    data.loans
+      .filter((loan) => hasAssignedOperators(loan) && !matchesOperatorAssignment(loan, operatorIdentity))
+      .map((loan) => loan.id)
+      .filter(Boolean),
+  );
+
   return {
     ...data,
     workOrders: data.workOrders.filter(allow),
@@ -698,6 +730,8 @@ export function filterOperationsByOperatorAssignments<T extends ScopableOperatio
     gstPayments: data.gstPayments.filter(allow),
     projectExpenses: data.projectExpenses.filter(allow),
     pettyCashEntries: data.pettyCashEntries.filter(allowPettyCash),
+    loans: data.loans.filter(allow),
+    loanExpenses: data.loanExpenses.filter((le) => !le.loanId || !hiddenLoanIds.has(le.loanId)),
     invoices: data.invoices.filter(allow),
     ...(Array.isArray(data.bankTransactions)
       ? {

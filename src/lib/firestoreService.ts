@@ -702,6 +702,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         repayments,
         paymentDetails: String(d.paymentDetails ?? ''),
         status: (d.status as LoanStatus) ?? 'Pending',
+        operatorIds: normalizeOperatorIds(d.operatorIds),
+        operatorNames: normalizeOperatorNames(d.operatorNames),
       };
     });
 
@@ -1106,7 +1108,8 @@ export type OperatorCollectionApiKey =
   | 'vendor-transactions'
   | 'gst-payments'
   | 'project-expenses'
-  | 'invoices';
+  | 'invoices'
+  | 'loans';
 
 const FIRESTORE_COL_BY_API_KEY: Record<OperatorCollectionApiKey, FirebaseCollectionKey> = {
   'work-orders': 'workOrders',
@@ -1120,6 +1123,7 @@ const FIRESTORE_COL_BY_API_KEY: Record<OperatorCollectionApiKey, FirebaseCollect
   'gst-payments': 'gstPayments',
   'project-expenses': 'projectExpenses',
   invoices: 'invoices',
+  loans: 'loans',
 };
 
 export async function updateRecordOperators(
@@ -2853,6 +2857,7 @@ export async function createLoan(
       repayments,
       paymentDetails: clampString(input.paymentDetails, BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
       status,
+      ...buildOperatorFields(input),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -2901,6 +2906,9 @@ export async function updateLoan(
       repayments,
       paymentDetails: clampString(input.paymentDetails, BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
       status,
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
       updatedAt: serverTimestamp(),
     });
     notifyFirebaseRefresh('loans');

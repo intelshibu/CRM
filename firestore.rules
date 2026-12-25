@@ -592,7 +592,7 @@ service cloud.firestore {
           'ownerId', 'borrowerName', 'loanAmount', 'loanDate', 'customFieldLabel',
           'customFieldValue', 'paidAmount', 'paidDate', 'paymentMode',
           'bankAccountId', 'bankAccountName', 'repayments',
-          'paymentDetails', 'status', 'createdAt', 'updatedAt'
+          'paymentDetails', 'status', 'operatorIds', 'operatorNames', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -611,7 +611,9 @@ service cloud.firestore {
         && data.repayments.size() <= 12
         && (data.repayments.size() == 0 || isValidLoanRepaymentEntry(data.repayments[0]))
         && data.paymentDetails is string && data.paymentDetails.size() <= 300
-        && data.status in ['Pending', 'Partially Paid', 'Paid'];
+        && data.status in ['Pending', 'Partially Paid', 'Paid']
+        && isValidOptionalOperatorIds(data)
+        && isValidOptionalOperatorNames(data);
     }
 
     function isValidBankAccount(data) {
@@ -1320,7 +1322,8 @@ service cloud.firestore {
         && changed.hasOnly([
           'borrowerName', 'loanAmount', 'loanDate', 'customFieldLabel', 'customFieldValue',
           'paidAmount', 'paidDate', 'paymentMode', 'bankAccountId', 'bankAccountName',
-          'repayments', 'paymentDetails', 'status', 'createdAt', 'updatedAt'
+          'repayments', 'paymentDetails', 'status', 'operatorIds', 'operatorNames',
+          'createdAt', 'updatedAt'
         ])
         && data.borrowerName is string && data.borrowerName.size() >= 1 && data.borrowerName.size() <= 120
         && isPosNumber(data.loanAmount)
@@ -1337,7 +1340,9 @@ service cloud.firestore {
         && data.repayments.size() <= 12
         && (data.repayments.size() == 0 || isValidLoanRepaymentEntry(data.repayments[0]))
         && data.paymentDetails is string && data.paymentDetails.size() <= 300
-        && data.status in ['Pending', 'Partially Paid', 'Paid'];
+        && data.status in ['Pending', 'Partially Paid', 'Paid']
+        && isValidOptionalOperatorIds(data)
+        && isValidOptionalOperatorNames(data);
     }
 
     match /loans/{loanId} {
@@ -1348,7 +1353,16 @@ service cloud.firestore {
         && isValidCreateTimestamps(incoming());
       allow update: if isVerifiedUser() && isValidId(loanId)
         && canWriteWorkspace(existing().ownerId)
-        && isValidLoanUpdate(incoming(), existing());
+        && (
+          isValidLoanUpdate(incoming(), existing())
+          || (
+            incoming().ownerId == existing().ownerId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['operatorIds', 'operatorNames', 'updatedAt'])
+            && isValidOptionalOperatorIds(incoming())
+            && isValidOptionalOperatorNames(incoming())
+          )
+        );
       allow delete: if isVerifiedUser() && isValidId(loanId) && canWriteWorkspace(existing().ownerId);
     }
 

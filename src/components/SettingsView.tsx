@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -6,7 +6,6 @@ import {
   Lock,
   Pencil,
   QrCode,
-  Search,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
@@ -108,127 +107,15 @@ export function SettingsView({
     phone: '',
     address: '',
     role: 'Operator' as UserRole,
-    allowedClients: [] as string[],
-    allowedBorrowers: [] as string[],
     photoDataUrl: '',
     password: '',
   });
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [photoProcessing, setPhotoProcessing] = useState(false);
-  const [clientSearch, setClientSearch] = useState('');
-  const [borrowerSearch, setBorrowerSearch] = useState('');
   const [userSaving, setUserSaving] = useState(false);
   const [userFormError, setUserFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceMember | null>(null);
   const [deletingMember, setDeletingMember] = useState(false);
-
-  const clientOptions = useMemo(() => {
-    const map = new Map<string, { name: string; projectCount: number }>();
-    for (const wo of workOrders) {
-      const name = String(wo.clientName ?? '').trim();
-      if (!name) continue;
-      const key = name.toLowerCase();
-      const existing = map.get(key);
-      if (existing) {
-        existing.projectCount += 1;
-      } else {
-        map.set(key, { name, projectCount: 1 });
-      }
-    }
-    for (const assigned of userForm.allowedClients) {
-      const name = assigned.trim();
-      if (!name) continue;
-      const key = name.toLowerCase();
-      if (!map.has(key)) {
-        map.set(key, { name, projectCount: 0 });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [workOrders, userForm.allowedClients]);
-
-  const filteredClientOptions = useMemo(() => {
-    const q = clientSearch.trim().toLowerCase();
-    if (!q) return clientOptions;
-    return clientOptions.filter((c) => c.name.toLowerCase().includes(q));
-  }, [clientOptions, clientSearch]);
-
-  const toggleAllowedClient = (clientName: string) => {
-    const key = clientName.trim().toLowerCase();
-    setUserForm((prev) => {
-      const exists = prev.allowedClients.some((c) => c.toLowerCase() === key);
-      if (exists) {
-        return {
-          ...prev,
-          allowedClients: prev.allowedClients.filter((c) => c.toLowerCase() !== key),
-        };
-      }
-      if (prev.allowedClients.length >= BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedClients) {
-        return prev;
-      }
-      return {
-        ...prev,
-        allowedClients: [...prev.allowedClients, clientName.trim()],
-      };
-    });
-  };
-
-  const borrowerOptions = useMemo(() => {
-    const map = new Map<string, { name: string; loanCount: number }>();
-    for (const loan of loans) {
-      const name = String(loan.borrowerName ?? '').trim();
-      if (!name) continue;
-      const key = name.toLowerCase();
-      const existing = map.get(key);
-      if (existing) {
-        existing.loanCount += 1;
-      } else {
-        map.set(key, { name, loanCount: 1 });
-      }
-    }
-    for (const le of loanExpenses) {
-      const name = String(le.borrowerName ?? '').trim();
-      if (!name) continue;
-      const key = name.toLowerCase();
-      if (!map.has(key)) {
-        map.set(key, { name, loanCount: 0 });
-      }
-    }
-    for (const assigned of userForm.allowedBorrowers) {
-      const name = assigned.trim();
-      if (!name) continue;
-      const key = name.toLowerCase();
-      if (!map.has(key)) {
-        map.set(key, { name, loanCount: 0 });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [loans, loanExpenses, userForm.allowedBorrowers]);
-
-  const filteredBorrowerOptions = useMemo(() => {
-    const q = borrowerSearch.trim().toLowerCase();
-    if (!q) return borrowerOptions;
-    return borrowerOptions.filter((b) => b.name.toLowerCase().includes(q));
-  }, [borrowerOptions, borrowerSearch]);
-
-  const toggleAllowedBorrower = (borrowerName: string) => {
-    const key = borrowerName.trim().toLowerCase();
-    setUserForm((prev) => {
-      const exists = prev.allowedBorrowers.some((b) => b.toLowerCase() === key);
-      if (exists) {
-        return {
-          ...prev,
-          allowedBorrowers: prev.allowedBorrowers.filter((b) => b.toLowerCase() !== key),
-        };
-      }
-      if (prev.allowedBorrowers.length >= BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedBorrowers) {
-        return prev;
-      }
-      return {
-        ...prev,
-        allowedBorrowers: [...prev.allowedBorrowers, borrowerName.trim()],
-      };
-    });
-  };
 
   useEffect(() => {
     if (workspace) {
@@ -283,13 +170,9 @@ export function SettingsView({
       phone: '',
       address: '',
       role: 'Operator',
-      allowedClients: [],
-      allowedBorrowers: [],
       photoDataUrl: '',
       password: '',
     });
-    setClientSearch('');
-    setBorrowerSearch('');
     setUserFormError(null);
     setUserModalOpen(true);
   };
@@ -302,15 +185,9 @@ export function SettingsView({
       phone: member.phone,
       address: member.address,
       role: member.role,
-      allowedClients:
-        member.role === 'Operator' ? normalizeAllowedClients(member.allowedClients) : [],
-      allowedBorrowers:
-        member.role === 'Operator' ? normalizeAllowedBorrowers(member.allowedBorrowers) : [],
       photoDataUrl: member.photoDataUrl || '',
       password: '',
     });
-    setClientSearch('');
-    setBorrowerSearch('');
     setUserFormError(null);
     setUserModalOpen(true);
   };
@@ -369,9 +246,13 @@ export function SettingsView({
     }
 
     const allowedClients =
-      userForm.role === 'Operator' ? normalizeAllowedClients(userForm.allowedClients) : [];
+      userForm.role === 'Operator' && editingMember
+        ? normalizeAllowedClients(editingMember.allowedClients)
+        : [];
     const allowedBorrowers =
-      userForm.role === 'Operator' ? normalizeAllowedBorrowers(userForm.allowedBorrowers) : [];
+      userForm.role === 'Operator' && editingMember
+        ? normalizeAllowedBorrowers(editingMember.allowedBorrowers)
+        : [];
 
     setUserSaving(true);
     try {
@@ -1405,8 +1286,6 @@ export function SettingsView({
                   setUserForm((f) => ({
                     ...f,
                     role: nextRole,
-                    allowedClients: nextRole === 'Administrator' ? [] : f.allowedClients,
-                    allowedBorrowers: nextRole === 'Administrator' ? [] : f.allowedBorrowers,
                   }));
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white disabled:bg-slate-100 disabled:text-slate-500"
@@ -1436,204 +1315,8 @@ export function SettingsView({
           </div>
 
           {userForm.role === 'Operator' ? (
-            <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50/80 p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800">
-                    Client Name Access (Multi-Select)
-                  </label>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Select one or more clients to restrict this Operator to only those projects and all associated data. Leave empty for all clients.
-                  </p>
-                </div>
-                {clientOptions.length > 0 && (
-                  <div className="flex items-center gap-2 text-[11px] shrink-0">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setUserForm((f) => ({
-                          ...f,
-                          allowedClients: clientOptions
-                            .slice(0, BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedClients)
-                            .map((c) => c.name),
-                        }))
-                      }
-                      className="font-medium text-blue-700 hover:underline cursor-pointer"
-                    >
-                      Select All
-                    </button>
-                    <span className="text-slate-300">|</span>
-                    <button
-                      type="button"
-                      onClick={() => setUserForm((f) => ({ ...f, allowedClients: [] }))}
-                      className="font-medium text-slate-600 hover:underline cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {clientOptions.length > 5 && (
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={clientSearch}
-                    onChange={(e) => setClientSearch(e.target.value)}
-                    placeholder="Filter client names..."
-                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-                  />
-                </div>
-              )}
-
-              {clientOptions.length === 0 ? (
-                <div className="text-xs text-slate-500 py-2">
-                  No clients found yet. Create a Work Order first to assign specific clients to an Operator.
-                </div>
-              ) : filteredClientOptions.length === 0 ? (
-                <div className="text-xs text-slate-500 py-2">
-                  No client names match &ldquo;{clientSearch}&rdquo;.
-                </div>
-              ) : (
-                <div className="max-h-40 overflow-y-auto bg-white border border-slate-200 rounded-md divide-y divide-slate-100">
-                  {filteredClientOptions.map((opt) => {
-                    const checked = userForm.allowedClients.some(
-                      (c) => c.toLowerCase() === opt.name.toLowerCase(),
-                    );
-                    return (
-                      <label
-                        key={opt.name.toLowerCase()}
-                        className={`flex items-center justify-between gap-3 px-3 py-2 text-xs cursor-pointer hover:bg-slate-50 ${
-                          checked ? 'bg-blue-50/70' : ''
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleAllowedClient(opt.name)}
-                            className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                          />
-                          <span className="font-medium text-slate-800 truncate">{opt.name}</span>
-                        </span>
-                        <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">
-                          {opt.projectCount === 0
-                            ? 'Unlinked'
-                            : `${opt.projectCount} ${opt.projectCount === 1 ? 'project' : 'projects'}`}
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="text-[11px] font-medium text-slate-600">
-                {userForm.allowedClients.length === 0
-                  ? 'Access scope: All clients and projects'
-                  : `Selected (${userForm.allowedClients.length}/${BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedClients}): ${userForm.allowedClients.join(', ')}`}
-              </div>
-
-              <div className="pt-3 mt-3 border-t border-slate-200 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-800">
-                      Name of Borrower Access (Multi-Select)
-                    </label>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Select one or more borrowers whose loans and loan expenses this Operator can view. Leave empty to follow the client scope above (or all borrowers if no clients are selected).
-                    </p>
-                  </div>
-                  {borrowerOptions.length > 0 && (
-                    <div className="flex items-center gap-2 text-[11px] shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setUserForm((f) => ({
-                            ...f,
-                            allowedBorrowers: borrowerOptions
-                              .slice(0, BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedBorrowers)
-                              .map((b) => b.name),
-                          }))
-                        }
-                        className="font-medium text-blue-700 hover:underline cursor-pointer"
-                      >
-                        Select All
-                      </button>
-                      <span className="text-slate-300">|</span>
-                      <button
-                        type="button"
-                        onClick={() => setUserForm((f) => ({ ...f, allowedBorrowers: [] }))}
-                        className="font-medium text-slate-600 hover:underline cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {borrowerOptions.length > 5 && (
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={borrowerSearch}
-                      onChange={(e) => setBorrowerSearch(e.target.value)}
-                      placeholder="Filter borrower names..."
-                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-                    />
-                  </div>
-                )}
-
-                {borrowerOptions.length === 0 ? (
-                  <div className="text-xs text-slate-500 py-2">
-                    No borrowers found yet. Add a loan entry first to assign specific borrowers to an Operator.
-                  </div>
-                ) : filteredBorrowerOptions.length === 0 ? (
-                  <div className="text-xs text-slate-500 py-2">
-                    No borrower names match &ldquo;{borrowerSearch}&rdquo;.
-                  </div>
-                ) : (
-                  <div className="max-h-40 overflow-y-auto bg-white border border-slate-200 rounded-md divide-y divide-slate-100">
-                    {filteredBorrowerOptions.map((opt) => {
-                      const checked = userForm.allowedBorrowers.some(
-                        (b) => b.toLowerCase() === opt.name.toLowerCase(),
-                      );
-                      return (
-                        <label
-                          key={opt.name.toLowerCase()}
-                          className={`flex items-center justify-between gap-3 px-3 py-2 text-xs cursor-pointer hover:bg-slate-50 ${
-                            checked ? 'bg-emerald-50/70' : ''
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5 min-w-0">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleAllowedBorrower(opt.name)}
-                              className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
-                            />
-                            <span className="font-medium text-slate-800 truncate">{opt.name}</span>
-                          </span>
-                          <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">
-                            {opt.loanCount === 0
-                              ? 'Expenses only'
-                              : `${opt.loanCount} ${opt.loanCount === 1 ? 'loan' : 'loans'}`}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="text-[11px] font-medium text-slate-600">
-                  {userForm.allowedBorrowers.length === 0
-                    ? userForm.allowedClients.length > 0
-                      ? 'Borrower scope: Linked to selected clients only'
-                      : 'Borrower scope: All borrowers'
-                    : `Selected (${userForm.allowedBorrowers.length}/${BLUEPRINT_LIMITS.WorkspaceMember.maxAllowedBorrowers}): ${userForm.allowedBorrowers.join(', ')}`}
-                </div>
-              </div>
+            <div className="rounded-md border border-slate-200 bg-slate-50/80 px-3 py-2 text-[11px] text-slate-600">
+              Assign specific records to this Operator from each module using Assign Operators (Optional).
             </div>
           ) : (
             <div className="rounded-md border border-indigo-100 bg-indigo-50/50 px-3 py-2 text-[11px] text-indigo-900">

@@ -63,9 +63,17 @@ import type {
   Vendor,
   VendorTransaction,
   WorkOrder,
+  WorkspaceMember,
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
+import {
+  AssignOperatorsModal,
+  OperatorBadges,
+  OperatorMultiSelect,
+  resolveOperatorSelection,
+  type AssignOperatorsTarget,
+} from './OperatorMultiSelect';
 
 interface LoansViewProps {
   uid: string;
@@ -77,6 +85,8 @@ interface LoansViewProps {
   vendors?: Vendor[];
   vendorTransactions?: VendorTransaction[];
   bankAccounts: BankAccount[];
+  operators?: WorkspaceMember[];
+  operatorsLoading?: boolean;
   readOnly?: boolean;
 }
 
@@ -152,6 +162,8 @@ export function LoansView({
   vendors = [],
   vendorTransactions = [],
   bankAccounts,
+  operators = [],
+  operatorsLoading = false,
   readOnly = false,
 }: LoansViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -168,6 +180,7 @@ export function LoansView({
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingLoan, setEditingLoan] = useState<Loan | null>(null);
+  const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
   const [loanPaymentKind, setLoanPaymentKind] = useState<LoanPaymentKind>('none');
   const [form, setForm] = useState({
     borrowerName: '',
@@ -177,6 +190,8 @@ export function LoansView({
     bankAccountId: '',
     repayments: [] as RepaymentDraft[],
     paymentDetails: '',
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
   });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -293,6 +308,7 @@ export function LoansView({
           l.borrowerName.toLowerCase().includes(q) ||
           paymentTypeLabel.includes(q) ||
           l.paymentDetails.toLowerCase().includes(q) ||
+          (l.operatorNames ?? []).some((n) => n.toLowerCase().includes(q)) ||
           l.repayments.some(
             (r) =>
               r.paymentMode.toLowerCase().includes(q) || r.paidDate.includes(q),
@@ -563,6 +579,8 @@ export function LoansView({
       bankAccountId: activeBankAccounts[0]?.id ?? '',
       repayments: [],
       paymentDetails: '',
+      operatorIds: [],
+      operatorNames: [],
     });
     setFormError(null);
     setModalOpen(true);
@@ -590,6 +608,8 @@ export function LoansView({
         bankAccountId: r.bankAccountId || '',
       })),
       paymentDetails: loan.paymentDetails,
+      operatorIds: loan.operatorIds ?? [],
+      operatorNames: loan.operatorNames ?? [],
     });
     setFormError(null);
     setModalOpen(true);
@@ -762,6 +782,12 @@ export function LoansView({
     const loanBankAccountId = selectedBank ? selectedBank.id : '';
     const loanBankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
 
+    const resolvedOperators = resolveOperatorSelection(
+      operators,
+      form.operatorIds,
+      form.operatorNames,
+    );
+
     const payload = {
       borrowerName: form.borrowerName,
       loanAmount,
@@ -776,6 +802,8 @@ export function LoansView({
       repayments: parsedRepayments,
       paymentDetails: form.paymentDetails,
       status: derivedStatus,
+      operatorIds: resolvedOperators.operatorIds,
+      operatorNames: resolvedOperators.operatorNames,
     };
 
     const oldLoanReceiptDelta =
@@ -2046,6 +2074,21 @@ export function LoansView({
                             {loan.paymentMode || 'Bank Transfer'}
                             {loan.bankAccountName ? ` · ${loan.bankAccountName}` : ''}
                           </div>
+                          <div className="mt-1">
+                            <OperatorBadges
+                              names={loan.operatorNames}
+                              canEdit={!readOnly}
+                              onClick={() =>
+                                setAssignTarget({
+                                  collection: 'loans',
+                                  id: loan.id,
+                                  label: `${loan.borrowerName} (${loan.loanDate})`,
+                                  operatorIds: loan.operatorIds,
+                                  operatorNames: loan.operatorNames,
+                                })
+                              }
+                            />
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-xs whitespace-nowrap">
                           <span
@@ -2847,6 +2890,21 @@ export function LoansView({
             />
           </div>
 
+          <OperatorMultiSelect
+            operators={operators}
+            selectedIds={form.operatorIds}
+            onChange={(ids, names) =>
+              setForm((prev) => ({
+                ...prev,
+                operatorIds: ids,
+                operatorNames: names,
+              }))
+            }
+            loading={operatorsLoading}
+            disabled={saving}
+            helperText="Selected operators can view this loan and its expenses. Leave empty for default access."
+          />
+
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
               type="button"
@@ -3539,6 +3597,13 @@ export function LoansView({
           </div>
         </form>
       </Modal>
+
+      <AssignOperatorsModal
+        target={assignTarget}
+        operators={operators}
+        loading={operatorsLoading}
+        onClose={() => setAssignTarget(null)}
+      />
     </div>
   );
 }

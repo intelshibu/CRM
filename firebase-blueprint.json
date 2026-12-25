@@ -1227,6 +1227,14 @@
           "type": "string",
           "enum": ["Pending", "Partially Paid", "Paid"]
         },
+        "operatorIds": {
+          "type": "array",
+          "description": "Optional list of operator member IDs assigned to view this loan."
+        },
+        "operatorNames": {
+          "type": "array",
+          "description": "Optional list of operator display names assigned to view this loan."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

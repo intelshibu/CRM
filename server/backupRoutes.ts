@@ -289,6 +289,7 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
       'gst_payments',
       'project_expenses',
       'invoices',
+      'loans',
     ].flatMap((tbl): [string, string, string][] => [
       [tbl, 'operator_ids', `ALTER TABLE ${tbl} ADD COLUMN operator_ids LONGTEXT NULL`],
       [tbl, 'operator_names', `ALTER TABLE ${tbl} ADD COLUMN operator_names LONGTEXT NULL`],
@@ -654,6 +655,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           repayments,
           paymentDetails: String(d.payment_details ?? ''),
           status: (d.status as LoanStatus) ?? 'Pending',
+          operatorIds: parseJsonArray<string>(d.operator_ids),
+          operatorNames: parseJsonArray<string>(d.operator_names),
         };
       });
 
@@ -1590,9 +1593,15 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           const loanBankName = loanBankId
             ? clampString(String(d.bankAccountName ?? ''), 160)
             : '';
+          const loanOpIds = Array.isArray(d.operatorIds)
+            ? d.operatorIds.map((v) => String(v ?? '').trim()).filter(Boolean)
+            : [];
+          const loanOpNames = Array.isArray(d.operatorNames)
+            ? d.operatorNames.map((v) => String(v ?? '').trim()).filter(Boolean)
+            : [];
           await conn.query(
-            `INSERT INTO loans (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, bank_account_id, bank_account_name, repayments, payment_details, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO loans (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, bank_account_id, bank_account_name, repayments, payment_details, status, operator_ids, operator_names)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                borrower_name = VALUES(borrower_name),
                loan_amount = VALUES(loan_amount),
@@ -1606,7 +1615,9 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                bank_account_name = VALUES(bank_account_name),
                repayments = VALUES(repayments),
                payment_details = VALUES(payment_details),
-               status = VALUES(status)`,
+               status = VALUES(status),
+               operator_ids = VALUES(operator_ids),
+               operator_names = VALUES(operator_names)`,
             [
               sanitizeId(d.id, 'ln', i),
               uid,
@@ -1623,6 +1634,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               JSON.stringify(repayments),
               clampString(String(d.paymentDetails ?? ''), BLUEPRINT_LIMITS.Loan.paymentDetails.maxLength),
               status,
+              JSON.stringify(loanOpIds),
+              JSON.stringify(loanOpNames),
             ],
           );
         }

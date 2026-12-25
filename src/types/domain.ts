@@ -307,6 +307,8 @@ export interface Loan {
   repayments: LoanRepaymentEntry[];
   paymentDetails: string;
   status: LoanStatus;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export type LoanExpenseType =

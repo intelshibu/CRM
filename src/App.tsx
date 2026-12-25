@@ -645,6 +645,8 @@ function DashboardShell() {
               vendors={ops.vendors}
               vendorTransactions={ops.vendorTransactions}
               bankAccounts={ops.bankAccounts}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
               readOnly={!isAdmin}
             />
           )}
