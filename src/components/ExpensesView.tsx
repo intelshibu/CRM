@@ -364,11 +364,28 @@ export function ExpensesView({
     }
 
     const selectedLoan = form.loanId ? loans.find((l) => l.id === form.loanId) : undefined;
+    if (!selectedLoan) {
+      setFormError('Please select a loan to deduct this expense from.');
+      return;
+    }
+
+    const nextBankId = form.bankAccountId.trim();
+    if (!nextBankId) {
+      setFormError('Please select a payment bank account.');
+      return;
+    }
+    const selectedBank = bankAccounts.find((b) => b.id === nextBankId);
+    if (!selectedBank) {
+      setFormError('Selected bank account was not found.');
+      return;
+    }
+    const bankAccountName = buildBankAccountLabel(selectedBank);
+
     const existingLinkedLoanExpense = editingEntry
       ? loanExpenses.find((le) => le.projectExpenseId === editingEntry.id)
       : undefined;
 
-    if (selectedLoan) {
+    {
       const otherSpent = round2(
         loanExpenses
           .filter((le) => le.loanId === selectedLoan.id && le.id !== existingLinkedLoanExpense?.id)
@@ -382,10 +399,6 @@ export function ExpensesView({
         return;
       }
     }
-
-    const nextBankId = form.bankAccountId.trim();
-    const selectedBank = nextBankId ? bankAccounts.find((b) => b.id === nextBankId) : undefined;
-    const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
 
     const pendingCustom = customOperatorInput
       .trim()
@@ -995,14 +1008,15 @@ export function ExpensesView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Payment Bank Account (Optional)
+                Payment Bank Account *
               </label>
               <select
+                required
                 value={form.bankAccountId}
                 onChange={(e) => setForm({ ...form, bankAccountId: e.target.value })}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                <option value="">Cash (No bank deduction)</option>
+                <option value="">Select bank account...</option>
                 {activeBankAccounts.map((b) => (
                   <option key={b.id} value={b.id}>
                     {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
@@ -1010,20 +1024,21 @@ export function ExpensesView({
                 ))}
               </select>
               <p className="text-[11px] text-slate-500 mt-1">
-                Selecting a bank deducts this expense from its balance.
+                This expense will be deducted from the selected bank balance.
               </p>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Deduct from Loan (Optional)
+                Deduct from Loan *
               </label>
               <select
+                required
                 value={form.loanId}
                 onChange={(e) => setForm({ ...form, loanId: e.target.value })}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                <option value="">None</option>
+                <option value="">Select loan...</option>
                 {sortedLoans.map((loan) => {
                   const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
                   return (
