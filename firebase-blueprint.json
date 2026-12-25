@@ -31,6 +31,16 @@
           "maxLength": 55000,
           "description": "Optional resized JPEG/PNG/WebP data URL for the primary workspace owner profile picture."
         },
+        "customLoanClientNames": {
+          "type": "array",
+          "description": "Optional list of manually created custom client names for Record Loan Expense.",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
         "seeded": {
           "type": "boolean"
         },
@@ -139,6 +149,16 @@
         "chunkCount": {
           "type": "number"
         },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -209,6 +229,16 @@
         "status": {
           "type": "string",
           "enum": ["Issued", "In Progress", "Fulfilled", "Cancelled"]
+        },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
         },
         "createdAt": {
           "type": "string",
@@ -308,6 +338,16 @@
         "chunkCount": {
           "type": "integer"
         },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -382,6 +422,16 @@
           "minLength": 10,
           "maxLength": 10,
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
         },
         "createdAt": {
           "type": "string",
@@ -504,6 +554,16 @@
           "minLength": 0,
           "maxLength": 64
         },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -575,6 +635,16 @@
         },
         "openingBalance": {
           "type": "number"
+        },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
         },
         "createdAt": {
           "type": "string",
@@ -674,6 +744,16 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 300
+        },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
         },
         "createdAt": {
           "type": "string",
@@ -783,6 +863,16 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 300
+        },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
         },
         "createdAt": {
           "type": "string",
@@ -924,6 +1014,16 @@
           "minLength": 0,
           "maxLength": 300
         },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -1012,6 +1112,17 @@
           "pattern": "^([a-zA-Z0-9_\\-]+)?$"
         },
         "borrowerName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "operatorId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "operatorName": {
           "type": "string",
           "minLength": 0,
           "maxLength": 120
@@ -1820,6 +1931,16 @@
           "minLength": 0,
           "maxLength": 160
         },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -1927,6 +2048,16 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 300
+        },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
         },
         "createdAt": {
           "type": "string",

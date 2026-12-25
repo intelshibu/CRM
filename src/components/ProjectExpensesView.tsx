@@ -24,6 +24,7 @@ import {
   suggestNextProjectExpenseVoucherNo,
 } from '../lib/validation';
 import { computeVendorSettlement } from '../lib/vendorSettlement';
+import type { WorkspaceMember } from '../types/domain';
 import type {
   BankAccount,
   CurrencyCode,
@@ -41,6 +42,12 @@ import type {
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
+import {
+  AssignOperatorsModal,
+  OperatorBadges,
+  OperatorMultiSelect,
+  type AssignOperatorsTarget,
+} from './OperatorMultiSelect';
 
 interface ProjectExpensesViewProps {
   uid: string;
@@ -52,6 +59,8 @@ interface ProjectExpensesViewProps {
   vendors: Vendor[];
   vendorTransactions: VendorTransaction[];
   bankAccounts: BankAccount[];
+  operators?: WorkspaceMember[];
+  operatorsLoading?: boolean;
   readOnly?: boolean;
 }
 
@@ -107,6 +116,8 @@ export function ProjectExpensesView({
   vendors,
   vendorTransactions,
   bankAccounts,
+  operators = [],
+  operatorsLoading = false,
   readOnly = false,
 }: ProjectExpensesViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -115,6 +126,7 @@ export function ProjectExpensesView({
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | ProjectExpenseStatus>('ALL');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<ProjectExpense | null>(null);
@@ -132,6 +144,8 @@ export function ProjectExpensesView({
     status: '' as '' | ProjectExpenseStatus,
     voucherNo: '',
     remarks: '',
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
   });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -249,7 +263,8 @@ export function ProjectExpensesView({
           linkedVendorNames.includes(q) ||
           e.category.toLowerCase().includes(q) ||
           e.voucherNo.toLowerCase().includes(q) ||
-          entryStatus.toLowerCase().includes(q)
+          entryStatus.toLowerCase().includes(q) ||
+          (e.operatorNames ?? []).some((n) => n.toLowerCase().includes(q))
         );
       })
       .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
@@ -297,6 +312,8 @@ export function ProjectExpensesView({
       status: '',
       voucherNo: suggestNextProjectExpenseVoucherNo(projectExpenses),
       remarks: '',
+      operatorIds: [],
+      operatorNames: [],
     });
     setFormError(null);
     setModalOpen(true);
@@ -329,6 +346,8 @@ export function ProjectExpensesView({
       status: entry.status === 'Unpaid' ? 'Unpaid' : 'Paid',
       voucherNo,
       remarks: entry.remarks,
+      operatorIds: Array.isArray(entry.operatorIds) ? entry.operatorIds : [],
+      operatorNames: Array.isArray(entry.operatorNames) ? entry.operatorNames : [],
     });
     setFormError(null);
     setModalOpen(true);
@@ -431,6 +450,8 @@ export function ProjectExpensesView({
       status: form.status,
       voucherNo: form.voucherNo.trim(),
       remarks: form.remarks.trim(),
+      operatorIds: form.operatorIds,
+      operatorNames: form.operatorNames,
     };
 
     const oldPaid = editingEntry ? getPaidEffect(editingEntry) : 0;
@@ -556,6 +577,8 @@ export function ProjectExpensesView({
             bankAccountName: '',
             projectExpenseId: savedProjectExpenseId,
             description: purchaseDescription,
+            operatorIds: form.operatorIds,
+            operatorNames: form.operatorNames,
           });
         } else {
           await createVendorTransaction(uid, {
@@ -573,6 +596,8 @@ export function ProjectExpensesView({
             bankAccountName: '',
             projectExpenseId: savedProjectExpenseId,
             description: purchaseDescription,
+            operatorIds: form.operatorIds,
+            operatorNames: form.operatorNames,
           });
         }
 
@@ -598,6 +623,8 @@ export function ProjectExpensesView({
               bankAccountName: '',
               projectExpenseId: savedProjectExpenseId,
               description: paymentDescription,
+              operatorIds: form.operatorIds,
+              operatorNames: form.operatorNames,
             });
           } else {
             await createVendorTransaction(uid, {
@@ -615,6 +642,8 @@ export function ProjectExpensesView({
               bankAccountName: '',
               projectExpenseId: savedProjectExpenseId,
               description: paymentDescription,
+              operatorIds: form.operatorIds,
+              operatorNames: form.operatorNames,
             });
           }
         }
@@ -860,6 +889,21 @@ export function ProjectExpensesView({
                           ))}
                         </div>
                       )}
+                      <div className="mt-1">
+                        <OperatorBadges
+                          names={entry.operatorNames}
+                          canEdit={!readOnly}
+                          onClick={() =>
+                            setAssignTarget({
+                              collection: 'project-expenses',
+                              id: entry.id,
+                              label: entry.title || entry.voucherNo || 'Project Expense',
+                              operatorIds: entry.operatorIds,
+                              operatorNames: entry.operatorNames,
+                            })
+                          }
+                        />
+                      </div>
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
                       {entry.category}
@@ -1216,6 +1260,16 @@ export function ProjectExpensesView({
             </div>
           </div>
 
+          <OperatorMultiSelect
+            operators={operators}
+            selectedIds={form.operatorIds}
+            onChange={(operatorIds, operatorNames) =>
+              setForm((prev) => ({ ...prev, operatorIds, operatorNames }))
+            }
+            loading={operatorsLoading}
+            disabled={saving}
+          />
+
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
               type="button"
@@ -1234,6 +1288,13 @@ export function ProjectExpensesView({
           </div>
         </form>
       </Modal>
+
+      <AssignOperatorsModal
+        target={assignTarget}
+        operators={operators}
+        loading={operatorsLoading}
+        onClose={() => setAssignTarget(null)}
+      />
     </div>
   );
 }

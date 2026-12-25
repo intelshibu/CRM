@@ -22,11 +22,13 @@ import {
   deleteVendorTransaction,
   recordLoanPayment,
   updateBankAccount,
+  updateCustomLoanClientNames,
   updateLoan,
   updateLoanExpense,
   updateProjectExpense,
   updateVendorTransaction,
 } from '../lib/firestoreService';
+import { normalizeCustomLoanClientNames } from '../lib/clientAccess';
 import { applyBankBalanceAdjustments, buildBankAccountLabel, type BankBalanceDelta } from '../lib/bankBalance';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import {
@@ -206,6 +208,15 @@ export function LoansView({
     remarks: '',
   });
   const [expenseError, setExpenseError] = useState<string | null>(null);
+  const [manageCustomClients, setManageCustomClients] = useState(false);
+  const [newCustomClientName, setNewCustomClientName] = useState('');
+  const [customClientSaving, setCustomClientSaving] = useState(false);
+  const [customClientError, setCustomClientError] = useState<string | null>(null);
+
+  const customLoanClientNames = useMemo(
+    () => normalizeCustomLoanClientNames(workspace?.customLoanClientNames),
+    [workspace?.customLoanClientNames],
+  );
 
   const activeBankAccounts = useMemo(
     () => bankAccounts.filter((b) => b.status === 'Active'),
@@ -1026,6 +1037,70 @@ export function LoansView({
 
   const NO_CLIENT_VALUE = '__NONE__';
   const PERSONAL_CLIENT_VALUE = '__PERSONAL__';
+  const CUSTOM_CLIENT_PREFIX = '__CUSTOM__:';
+
+  const handleAddCustomClientName = async () => {
+    setCustomClientError(null);
+    const trimmed = newCustomClientName
+      .trim()
+      .slice(0, BLUEPRINT_LIMITS.WorkspaceProfile.customLoanClientNameMaxLength);
+    if (!trimmed) {
+      setCustomClientError('Enter a client name first.');
+      return;
+    }
+    const lower = trimmed.toLowerCase();
+    if (lower === 'none' || lower === 'personal') {
+      setCustomClientError('"None" and "Personal" are already built-in options.');
+      return;
+    }
+    if (customLoanClientNames.some((n) => n.toLowerCase() === lower)) {
+      const existing = customLoanClientNames.find((n) => n.toLowerCase() === lower)!;
+      setExpenseForm((prev) => ({
+        ...prev,
+        workOrderId: `${CUSTOM_CLIENT_PREFIX}${existing}`,
+      }));
+      setNewCustomClientName('');
+      return;
+    }
+    if (customLoanClientNames.length >= BLUEPRINT_LIMITS.WorkspaceProfile.maxCustomLoanClientNames) {
+      setCustomClientError(
+        `Maximum of ${BLUEPRINT_LIMITS.WorkspaceProfile.maxCustomLoanClientNames} custom names allowed.`,
+      );
+      return;
+    }
+    const nextNames = normalizeCustomLoanClientNames([...customLoanClientNames, trimmed]);
+    setCustomClientSaving(true);
+    try {
+      await updateCustomLoanClientNames(uid, Boolean(workspace), nextNames);
+      setExpenseForm((prev) => ({
+        ...prev,
+        workOrderId: `${CUSTOM_CLIENT_PREFIX}${trimmed}`,
+      }));
+      setNewCustomClientName('');
+    } catch (err) {
+      setCustomClientError(err instanceof Error ? err.message : 'Unable to save client name.');
+    } finally {
+      setCustomClientSaving(false);
+    }
+  };
+
+  const handleDeleteCustomClientName = async (nameToDelete: string) => {
+    setCustomClientError(null);
+    const nextNames = customLoanClientNames.filter(
+      (n) => n.toLowerCase() !== nameToDelete.toLowerCase(),
+    );
+    setCustomClientSaving(true);
+    try {
+      await updateCustomLoanClientNames(uid, Boolean(workspace), nextNames);
+      if (expenseForm.workOrderId === `${CUSTOM_CLIENT_PREFIX}${nameToDelete}`) {
+        setExpenseForm((prev) => ({ ...prev, workOrderId: '' }));
+      }
+    } catch (err) {
+      setCustomClientError(err instanceof Error ? err.message : 'Unable to delete client name.');
+    } finally {
+      setCustomClientSaving(false);
+    }
+  };
 
   const openCreateExpenseModal = (presetLoanId?: string) => {
     setEditingExpense(null);
@@ -1060,7 +1135,12 @@ export function LoansView({
       (normalizedClientName === 'none' ||
         normalizedClientName === 'petty cash' ||
         normalizedClientName === 'daily expenses');
-    const skipProjectExpense = isNoClient || isPersonalClient;
+    const isCustomClient =
+      !exp.workOrderId &&
+      !isPersonalClient &&
+      !isNoClient &&
+      Boolean(exp.clientName.trim());
+    const skipProjectExpense = isNoClient || isPersonalClient || isCustomClient;
     const matchedWo = skipProjectExpense
       ? undefined
       : workOrders.find((w) => w.id === exp.workOrderId) ||
@@ -1085,7 +1165,9 @@ export function LoansView({
         ? PERSONAL_CLIENT_VALUE
         : isNoClient
           ? NO_CLIENT_VALUE
-          : (matchedWo?.id ?? exp.workOrderId),
+          : isCustomClient
+            ? `${CUSTOM_CLIENT_PREFIX}${exp.clientName.trim()}`
+            : (matchedWo?.id ?? exp.workOrderId),
       expenseDate: exp.expenseDate,
       expenseType: exp.expenseType,
       title: exp.title || exp.expenseType,
@@ -1117,7 +1199,11 @@ export function LoansView({
     }
     const isNoClient = expenseForm.workOrderId === NO_CLIENT_VALUE;
     const isPersonalClient = expenseForm.workOrderId === PERSONAL_CLIENT_VALUE;
-    const skipProjectExpense = isNoClient || isPersonalClient;
+    const isCustomClient = expenseForm.workOrderId.startsWith(CUSTOM_CLIENT_PREFIX);
+    const customClientLabel = isCustomClient
+      ? expenseForm.workOrderId.slice(CUSTOM_CLIENT_PREFIX.length).trim()
+      : '';
+    const skipProjectExpense = isNoClient || isPersonalClient || isCustomClient;
     const wo = skipProjectExpense
       ? undefined
       : workOrders.find((w) => w.id === expenseForm.workOrderId);
@@ -1261,7 +1347,13 @@ export function LoansView({
         borrowerName: loan.borrowerName,
         workOrderId: skipProjectExpense ? '' : wo!.id,
         workOrderNo: skipProjectExpense ? '' : wo!.workOrderNo,
-        clientName: isPersonalClient ? 'Personal' : isNoClient ? 'None' : (wo!.clientName || wo!.title),
+        clientName: isPersonalClient
+          ? 'Personal'
+          : isNoClient
+            ? 'None'
+            : isCustomClient
+              ? customClientLabel
+              : (wo!.clientName || wo!.title),
         expenseDate: expenseForm.expenseDate,
         expenseType: expenseForm.expenseType,
         title,
@@ -3011,9 +3103,23 @@ export function LoansView({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Client Name *
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  Client Name *
+                </label>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManageCustomClients((prev) => !prev);
+                      setCustomClientError(null);
+                    }}
+                    className="text-[11px] font-medium text-blue-700 hover:text-blue-800 cursor-pointer"
+                  >
+                    {manageCustomClients ? 'Done' : '+ Add / Delete Custom'}
+                  </button>
+                )}
+              </div>
               <select
                 required
                 value={expenseForm.workOrderId}
@@ -3023,12 +3129,90 @@ export function LoansView({
                 <option value="">Select Client Name</option>
                 <option value={NO_CLIENT_VALUE}>None</option>
                 <option value={PERSONAL_CLIENT_VALUE}>Personal</option>
-                {workOrders.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.clientName || w.title}
-                  </option>
-                ))}
+                {customLoanClientNames.length > 0 && (
+                  <optgroup label="Custom Names">
+                    {customLoanClientNames.map((name) => (
+                      <option key={`custom-${name}`} value={`${CUSTOM_CLIENT_PREFIX}${name}`}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {expenseForm.workOrderId.startsWith(CUSTOM_CLIENT_PREFIX) &&
+                  !customLoanClientNames.includes(
+                    expenseForm.workOrderId.slice(CUSTOM_CLIENT_PREFIX.length),
+                  ) && (
+                    <option value={expenseForm.workOrderId}>
+                      {expenseForm.workOrderId.slice(CUSTOM_CLIENT_PREFIX.length)}
+                    </option>
+                  )}
+                {workOrders.length > 0 && (
+                  <optgroup label="Work Orders / Projects">
+                    {workOrders.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.clientName || w.title}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
+
+              {manageCustomClients && !readOnly && (
+                <div className="mt-2 p-2.5 bg-slate-50 border border-slate-200 rounded-md space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={BLUEPRINT_LIMITS.WorkspaceProfile.customLoanClientNameMaxLength}
+                      value={newCustomClientName}
+                      onChange={(e) => setNewCustomClientName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleAddCustomClientName();
+                        }
+                      }}
+                      placeholder="New client name..."
+                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                    />
+                    <button
+                      type="button"
+                      disabled={customClientSaving}
+                      onClick={() => void handleAddCustomClientName()}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md cursor-pointer shrink-0"
+                    >
+                      Add
+                    </button>
+                  </div>
+                  {customClientError && (
+                    <p className="text-[11px] text-red-600">{customClientError}</p>
+                  )}
+                  {customLoanClientNames.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                      {customLoanClientNames.map((name) => (
+                        <span
+                          key={name}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-slate-300 text-[11px] text-slate-700"
+                        >
+                          <span>{name}</span>
+                          <button
+                            type="button"
+                            disabled={customClientSaving}
+                            onClick={() => void handleDeleteCustomClientName(name)}
+                            className="text-slate-400 hover:text-red-600 cursor-pointer"
+                            title={`Delete "${name}"`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">
+                      No custom client names added yet.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -3275,9 +3459,14 @@ export function LoansView({
               ) : null}
               {expenseForm.workOrderId &&
               expenseForm.workOrderId !== NO_CLIENT_VALUE &&
-              expenseForm.workOrderId !== PERSONAL_CLIENT_VALUE ? (
+              expenseForm.workOrderId !== PERSONAL_CLIENT_VALUE &&
+              !expenseForm.workOrderId.startsWith(CUSTOM_CLIENT_PREFIX) ? (
                 <p className="mt-1 text-[11px] text-emerald-700">
                   Will also reflect in Project Expenses as {expenseForm.vendorId ? expenseForm.status : 'Paid'}.
+                </p>
+              ) : expenseForm.workOrderId.startsWith(CUSTOM_CLIENT_PREFIX) ? (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Not added to Project Expenses for custom client names.
                 </p>
               ) : expenseForm.workOrderId === PERSONAL_CLIENT_VALUE ? (
                 <p className="mt-1 text-[11px] text-slate-500">

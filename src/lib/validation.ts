@@ -1,4 +1,9 @@
 // Validation boundaries and patterns synced verbatim with firebase-blueprint.json
+export const OPERATOR_ASSIGNMENT_LIMITS = {
+  maxOperators: 50,
+  operatorNameMaxLength: 120,
+} as const;
+
 export const BLUEPRINT_LIMITS = {
   id: { minLength: 1, maxLength: 128, pattern: /^[a-zA-Z0-9_-]+$/ },
   date: { minLength: 10, maxLength: 10, pattern: /^\d{4}-\d{2}-\d{2}$/ },
@@ -8,6 +13,8 @@ export const BLUEPRINT_LIMITS = {
     companyAddress: { minLength: 0, maxLength: 240 },
     currencyCodes: ['INR', 'USD', 'EUR', 'GBP'] as const,
     ownerPhotoDataUrlMaxLength: 55000,
+    maxCustomLoanClientNames: 100,
+    customLoanClientNameMaxLength: 120,
   },
   WorkspaceMember: {
     name: { minLength: 1, maxLength: 120 },
@@ -133,6 +140,8 @@ export const BLUEPRINT_LIMITS = {
     partyName: { minLength: 0, maxLength: 120 },
     loanId: { minLength: 0, maxLength: 128 },
     borrowerName: { minLength: 0, maxLength: 120 },
+    operatorId: { minLength: 0, maxLength: 128 },
+    operatorName: { minLength: 0, maxLength: 120 },
     voucherNo: { minLength: 0, maxLength: 64 },
     remarks: { minLength: 0, maxLength: 300 },
   },

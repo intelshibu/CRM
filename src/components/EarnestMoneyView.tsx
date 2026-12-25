@@ -24,6 +24,7 @@ import { exportEarnestMoneyExcel } from '../lib/excelExport';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportEarnestMoneyPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
+import type { WorkspaceMember } from '../types/domain';
 import type {
   CurrencyCode,
   EarnestMoney,
@@ -32,12 +33,20 @@ import type {
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
+import {
+  AssignOperatorsModal,
+  OperatorBadges,
+  OperatorMultiSelect,
+  type AssignOperatorsTarget,
+} from './OperatorMultiSelect';
 
 interface EarnestMoneyViewProps {
   uid: string;
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
   earnestMoney: EarnestMoney[];
+  operators?: WorkspaceMember[];
+  operatorsLoading?: boolean;
   readOnly?: boolean;
 }
 
@@ -61,11 +70,14 @@ export function EarnestMoneyView({
   workspace,
   workOrders,
   earnestMoney,
+  operators = [],
+  operatorsLoading = false,
   readOnly = false,
 }: EarnestMoneyViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState({
@@ -77,6 +89,8 @@ export function EarnestMoneyView({
     withdrawnAmount: '0',
     withdrawalDate: '',
     remarks: '',
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
   });
   const [selectedPdf, setSelectedPdf] = useState<File | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -118,7 +132,8 @@ export function EarnestMoneyView({
           e.workOrderNo.toLowerCase().includes(q) ||
           e.instrumentNo.toLowerCase().includes(q) ||
           e.remarks.toLowerCase().includes(q) ||
-          (e.fileName ?? '').toLowerCase().includes(q)
+          (e.fileName ?? '').toLowerCase().includes(q) ||
+          (e.operatorNames ?? []).some((n) => n.toLowerCase().includes(q))
         );
       })
       .sort((a, b) => b.depositDate.localeCompare(a.depositDate));
@@ -140,6 +155,8 @@ export function EarnestMoneyView({
       withdrawnAmount: '0',
       withdrawalDate: '',
       remarks: '',
+      operatorIds: [],
+      operatorNames: [],
     });
     setSelectedPdf(null);
     if (pdfInputRef.current) {
@@ -228,6 +245,8 @@ export function EarnestMoneyView({
           withdrawalDate: createForm.withdrawalDate,
           status: derivedStatus,
           remarks: createForm.remarks,
+          operatorIds: createForm.operatorIds,
+          operatorNames: createForm.operatorNames,
         },
         selectedPdf,
       );
@@ -532,6 +551,21 @@ export function EarnestMoneyView({
                         {entry.remarks && (
                           <div className="text-xs text-slate-500 max-w-xs truncate">{entry.remarks}</div>
                         )}
+                        <div className="mt-1">
+                          <OperatorBadges
+                            names={entry.operatorNames}
+                            canEdit={!readOnly}
+                            onClick={() =>
+                              setAssignTarget({
+                                collection: 'earnest-money',
+                                id: entry.id,
+                                label: entry.instrumentNo || entry.workOrderNo,
+                                operatorIds: entry.operatorIds,
+                                operatorNames: entry.operatorNames,
+                              })
+                            }
+                          />
+                        </div>
                       </td>
                       <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
                         {entry.depositDate}
@@ -803,6 +837,16 @@ export function EarnestMoneyView({
             </div>
           </div>
 
+          <OperatorMultiSelect
+            operators={operators}
+            selectedIds={createForm.operatorIds}
+            onChange={(operatorIds, operatorNames) =>
+              setCreateForm((prev) => ({ ...prev, operatorIds, operatorNames }))
+            }
+            loading={operatorsLoading}
+            disabled={saving}
+          />
+
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Remarks</label>
             <textarea
@@ -974,6 +1018,13 @@ export function EarnestMoneyView({
           </div>
         </form>
       </Modal>
+
+      <AssignOperatorsModal
+        target={assignTarget}
+        operators={operators}
+        loading={operatorsLoading}
+        onClose={() => setAssignTarget(null)}
+      />
     </div>
   );
 }

@@ -10,14 +10,23 @@ import { exportInventoryExcel } from '../lib/excelExport';
 import { formatCurrency, formatNumber, todayIsoDate } from '../lib/format';
 import { exportInventoryPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
+import type { WorkspaceMember } from '../types/domain';
 import type { CurrencyCode, InventoryItem, WorkOrder, WorkspaceProfile } from '../types/domain';
 import { Modal } from './Modal';
+import {
+  AssignOperatorsModal,
+  OperatorBadges,
+  OperatorMultiSelect,
+  type AssignOperatorsTarget,
+} from './OperatorMultiSelect';
 
 interface InventoryViewProps {
   uid: string;
   workspace: WorkspaceProfile | null;
   inventoryItems: InventoryItem[];
   workOrders: WorkOrder[];
+  operators?: WorkspaceMember[];
+  operatorsLoading?: boolean;
   readOnly?: boolean;
 }
 
@@ -26,11 +35,14 @@ export function InventoryView({
   workspace,
   inventoryItems,
   workOrders,
+  operators = [],
+  operatorsLoading = false,
   readOnly = false,
 }: InventoryViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
   const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW'>('ALL');
+  const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<InventoryItem | null>(null);
@@ -44,6 +56,8 @@ export function InventoryView({
     unitCost: '',
     workOrderNo: '',
     lastUpdatedDate: todayIsoDate(),
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,7 +76,8 @@ export function InventoryView({
           item.sku.toLowerCase().includes(q) ||
           item.name.toLowerCase().includes(q) ||
           item.category.toLowerCase().includes(q) ||
-          item.workOrderNo.toLowerCase().includes(q)
+          item.workOrderNo.toLowerCase().includes(q) ||
+          (item.operatorNames ?? []).some((n) => n.toLowerCase().includes(q))
         );
       })
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -87,6 +102,8 @@ export function InventoryView({
       unitCost: '0',
       workOrderNo: '',
       lastUpdatedDate: todayIsoDate(),
+      operatorIds: [],
+      operatorNames: [],
     });
     setError(null);
     setModalOpen(true);
@@ -104,6 +121,8 @@ export function InventoryView({
       unitCost: String(item.unitCost),
       workOrderNo: item.workOrderNo || 'General Stock',
       lastUpdatedDate: item.lastUpdatedDate,
+      operatorIds: Array.isArray(item.operatorIds) ? item.operatorIds : [],
+      operatorNames: Array.isArray(item.operatorNames) ? item.operatorNames : [],
     });
     setError(null);
     setModalOpen(true);
@@ -132,6 +151,8 @@ export function InventoryView({
         unitCost: Number(form.unitCost || 0),
         workOrderNo: form.workOrderNo === 'General Stock' ? '' : form.workOrderNo,
         lastUpdatedDate: form.lastUpdatedDate,
+        operatorIds: form.operatorIds,
+        operatorNames: form.operatorNames,
       };
       if (editing) {
         await updateInventoryItem(editing.id, payload);
@@ -297,6 +318,21 @@ export function InventoryView({
                         <div className="font-medium text-slate-900">{item.name}</div>
                         <div className="text-xs text-slate-500">
                           {item.category} · Updated {item.lastUpdatedDate}
+                        </div>
+                        <div className="mt-1">
+                          <OperatorBadges
+                            names={item.operatorNames}
+                            canEdit={!readOnly}
+                            onClick={() =>
+                              setAssignTarget({
+                                collection: 'inventory',
+                                id: item.id,
+                                label: item.sku || item.name,
+                                operatorIds: item.operatorIds,
+                                operatorNames: item.operatorNames,
+                              })
+                            }
+                          />
                         </div>
                       </td>
                       <td className="py-3 px-4 font-mono text-xs text-blue-700 whitespace-nowrap">
@@ -518,6 +554,16 @@ export function InventoryView({
             </div>
           </div>
 
+          <OperatorMultiSelect
+            operators={operators}
+            selectedIds={form.operatorIds}
+            onChange={(operatorIds, operatorNames) =>
+              setForm((prev) => ({ ...prev, operatorIds, operatorNames }))
+            }
+            loading={operatorsLoading}
+            disabled={saving}
+          />
+
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
               type="button"
@@ -601,6 +647,13 @@ export function InventoryView({
           </div>
         </form>
       </Modal>
+
+      <AssignOperatorsModal
+        target={assignTarget}
+        operators={operators}
+        loading={operatorsLoading}
+        onClose={() => setAssignTarget(null)}
+      />
     </div>
   );
 }

@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
   company_address VARCHAR(240) NOT NULL DEFAULT '',
   currency_code VARCHAR(8) NOT NULL DEFAULT 'INR',
   seeded TINYINT(1) NOT NULL DEFAULT 0,
+  custom_loan_client_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_workspaces_owner (owner_id)
@@ -51,6 +52,8 @@ CREATE TABLE IF NOT EXISTS work_orders (
   target_date VARCHAR(10) NOT NULL DEFAULT '',
   status VARCHAR(32) NOT NULL DEFAULT 'Active',
   notes VARCHAR(500) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_work_orders_owner (owner_id)
@@ -66,6 +69,8 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
   po_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
   description VARCHAR(300) NOT NULL DEFAULT '',
   status VARCHAR(32) NOT NULL DEFAULT 'Issued',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_purchase_orders_owner (owner_id)
@@ -83,6 +88,8 @@ CREATE TABLE IF NOT EXISTS earnest_money (
   withdrawal_date VARCHAR(10) NOT NULL DEFAULT '',
   status VARCHAR(32) NOT NULL DEFAULT 'Held',
   remarks VARCHAR(300) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_earnest_money_owner (owner_id)
@@ -106,6 +113,8 @@ CREATE TABLE IF NOT EXISTS security_deposits (
   security_amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
   status VARCHAR(32) NOT NULL DEFAULT 'Held',
   remarks VARCHAR(300) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_security_deposits_owner (owner_id)
@@ -123,6 +132,8 @@ CREATE TABLE IF NOT EXISTS inventory_items (
   unit_cost DECIMAL(14,2) NOT NULL DEFAULT 0.00,
   work_order_no VARCHAR(64) NOT NULL DEFAULT '',
   last_updated_date VARCHAR(10) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_inventory_items_owner (owner_id)
@@ -151,6 +162,8 @@ CREATE TABLE IF NOT EXISTS labour_payments (
   bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
   bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
   voucher_no VARCHAR(64) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_labour_payments_owner (owner_id)
@@ -165,6 +178,8 @@ CREATE TABLE IF NOT EXISTS vendors (
   category VARCHAR(64) NOT NULL,
   gst_or_tax_id VARCHAR(48) NOT NULL DEFAULT '',
   opening_balance DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_vendors_owner (owner_id)
@@ -187,6 +202,8 @@ CREATE TABLE IF NOT EXISTS vendor_transactions (
   bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
   project_expense_id VARCHAR(128) NOT NULL DEFAULT '',
   description VARCHAR(300) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_vendor_tx_owner (owner_id),
@@ -212,6 +229,8 @@ CREATE TABLE IF NOT EXISTS project_expenses (
   status VARCHAR(16) NOT NULL DEFAULT 'Paid',
   voucher_no VARCHAR(64) NOT NULL DEFAULT '',
   remarks VARCHAR(300) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_project_expenses_owner (owner_id)
@@ -231,6 +250,8 @@ CREATE TABLE IF NOT EXISTS petty_cash_entries (
   bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
   loan_id VARCHAR(128) NOT NULL DEFAULT '',
   borrower_name VARCHAR(120) NOT NULL DEFAULT '',
+  operator_id VARCHAR(128) NOT NULL DEFAULT '',
+  operator_name VARCHAR(120) NOT NULL DEFAULT '',
   remarks VARCHAR(300) NOT NULL DEFAULT '',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -249,6 +270,8 @@ CREATE TABLE IF NOT EXISTS gst_payments (
   bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
   challan_no VARCHAR(64) NOT NULL,
   remarks VARCHAR(300) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_gst_payments_owner (owner_id)
@@ -415,6 +438,8 @@ CREATE TABLE IF NOT EXISTS invoices (
   gst_released_date VARCHAR(10) NOT NULL DEFAULT '',
   gst_released_bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
   gst_released_bank_name VARCHAR(160) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_invoices_owner (owner_id)

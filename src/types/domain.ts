@@ -35,6 +35,7 @@ export interface WorkspaceProfile {
   companyAddress: string;
   currencyCode: CurrencyCode;
   ownerPhotoDataUrl?: string;
+  customLoanClientNames?: string[];
   seeded: boolean;
 }
 
@@ -57,6 +58,8 @@ export interface WorkOrder {
   fileSize?: number;
   hasCloudFile?: boolean;
   chunkCount?: number;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export interface PurchaseOrder {
@@ -69,6 +72,8 @@ export interface PurchaseOrder {
   poAmount: number;
   description: string;
   status: PurchaseOrderStatus;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export interface EarnestMoney {
@@ -89,6 +94,8 @@ export interface EarnestMoney {
   fileSize?: number;
   hasCloudFile?: boolean;
   chunkCount?: number;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export interface SecurityDeposit {
@@ -109,6 +116,8 @@ export interface SecurityDeposit {
   securityAmount: number;
   status: SecurityDepositStatus;
   remarks: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export interface InventoryItem {
@@ -123,6 +132,8 @@ export interface InventoryItem {
   unitCost: number;
   workOrderNo: string;
   lastUpdatedDate: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export interface BalancePaymentEntry {
@@ -157,6 +168,8 @@ export interface LabourPayment {
   bankAccountId?: string;
   bankAccountName?: string;
   voucherNo: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export interface Vendor {
@@ -168,6 +181,8 @@ export interface Vendor {
   category: string;
   gstOrTaxId: string;
   openingBalance: number;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export interface VendorTransaction {
@@ -187,6 +202,8 @@ export interface VendorTransaction {
   bankAccountName?: string;
   projectExpenseId?: string;
   description: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export interface VendorBalanceSummary {
@@ -212,6 +229,8 @@ export interface GstPayment {
   bankAccountName?: string;
   challanNo: string;
   remarks: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export interface ProjectExpenseVendorAllocation {
@@ -239,6 +258,8 @@ export interface ProjectExpense {
   status: ProjectExpenseStatus;
   voucherNo: string;
   remarks: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export type PettyCashEntryType = 'Cash In' | 'Cash Out';
@@ -257,6 +278,8 @@ export interface PettyCashEntry {
   bankAccountName?: string;
   loanId?: string;
   borrowerName?: string;
+  operatorId?: string;
+  operatorName?: string;
   remarks: string;
 }
 
@@ -442,6 +465,8 @@ export interface Invoice {
   gstReleasedDate?: string;
   gstReleasedBankAccountId?: string;
   gstReleasedBankName?: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 export interface ProjectBillItem {

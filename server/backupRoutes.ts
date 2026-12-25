@@ -274,6 +274,25 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
     ['invoices', 'gst_released_bank_name', "ALTER TABLE invoices ADD COLUMN gst_released_bank_name VARCHAR(160) NOT NULL DEFAULT '' AFTER gst_released_bank_account_id"],
     ['bank_transactions', 'operator_ids', 'ALTER TABLE bank_transactions ADD COLUMN operator_ids LONGTEXT NULL AFTER balance_after'],
     ['bank_transactions', 'operator_names', 'ALTER TABLE bank_transactions ADD COLUMN operator_names LONGTEXT NULL AFTER operator_ids'],
+    ['workspaces', 'custom_loan_client_names', 'ALTER TABLE workspaces ADD COLUMN custom_loan_client_names LONGTEXT NULL'],
+    ['petty_cash_entries', 'operator_id', "ALTER TABLE petty_cash_entries ADD COLUMN operator_id VARCHAR(128) NOT NULL DEFAULT ''"],
+    ['petty_cash_entries', 'operator_name', "ALTER TABLE petty_cash_entries ADD COLUMN operator_name VARCHAR(120) NOT NULL DEFAULT ''"],
+    ...[
+      'work_orders',
+      'purchase_orders',
+      'earnest_money',
+      'security_deposits',
+      'inventory_items',
+      'labour_payments',
+      'vendors',
+      'vendor_transactions',
+      'gst_payments',
+      'project_expenses',
+      'invoices',
+    ].flatMap((tbl): [string, string, string][] => [
+      [tbl, 'operator_ids', `ALTER TABLE ${tbl} ADD COLUMN operator_ids LONGTEXT NULL`],
+      [tbl, 'operator_names', `ALTER TABLE ${tbl} ADD COLUMN operator_names LONGTEXT NULL`],
+    ]),
   ];
   for (const [tbl, col, ddl] of extraCols) {
     const [rows] = await pool.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${tbl} LIKE ?`, [col]);

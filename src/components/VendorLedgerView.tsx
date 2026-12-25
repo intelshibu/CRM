@@ -15,6 +15,7 @@ import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportVendorLedgerPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS, computeVendorPurchaseFromTotal, round2 } from '../lib/validation';
 import { computeVendorSettlement } from '../lib/vendorSettlement';
+import type { WorkspaceMember } from '../types/domain';
 import type {
   BankAccount,
   CurrencyCode,
@@ -26,6 +27,12 @@ import type {
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
+import {
+  AssignOperatorsModal,
+  OperatorBadges,
+  OperatorMultiSelect,
+  type AssignOperatorsTarget,
+} from './OperatorMultiSelect';
 
 interface VendorLedgerViewProps {
   uid: string;
@@ -35,6 +42,8 @@ interface VendorLedgerViewProps {
   vendorTransactions: VendorTransaction[];
   workOrders: WorkOrder[];
   bankAccounts: BankAccount[];
+  operators?: WorkspaceMember[];
+  operatorsLoading?: boolean;
   readOnly?: boolean;
 }
 
@@ -46,6 +55,8 @@ export function VendorLedgerView({
   vendorTransactions,
   workOrders,
   bankAccounts,
+  operators = [],
+  operatorsLoading = false,
   readOnly = false,
 }: VendorLedgerViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -53,6 +64,7 @@ export function VendorLedgerView({
   const [txTypeFilter, setTxTypeFilter] = useState<'ALL' | VendorTxType>('ALL');
   const [search, setSearch] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
 
   // Vendor Modal
   const [vendorModalOpen, setVendorModalOpen] = useState(false);
@@ -64,6 +76,8 @@ export function VendorLedgerView({
     category: 'Materials & Supply',
     gstOrTaxId: '',
     openingBalance: '0',
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,6 +96,8 @@ export function VendorLedgerView({
     bankAccountId: '',
     workOrderNo: '',
     description: '',
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
   });
 
   const activeBankAccounts = useMemo(
@@ -101,7 +117,8 @@ export function VendorLedgerView({
       return (
         s.vendor.vendorName.toLowerCase().includes(q) ||
         s.vendor.category.toLowerCase().includes(q) ||
-        s.vendor.contactPerson.toLowerCase().includes(q)
+        s.vendor.contactPerson.toLowerCase().includes(q) ||
+        (s.vendor.operatorNames ?? []).some((n) => n.toLowerCase().includes(q))
       );
     });
   }, [vendorSummaries, search]);
@@ -127,7 +144,8 @@ export function VendorLedgerView({
           t.referenceNo.toLowerCase().includes(q) ||
           t.description.toLowerCase().includes(q) ||
           t.workOrderNo.toLowerCase().includes(q) ||
-          clientName.toLowerCase().includes(q)
+          clientName.toLowerCase().includes(q) ||
+          (t.operatorNames ?? []).some((n) => n.toLowerCase().includes(q))
         );
       })
       .sort((a, b) => b.txDate.localeCompare(a.txDate));
@@ -202,6 +220,8 @@ export function VendorLedgerView({
       category: 'Materials & Supply',
       gstOrTaxId: '',
       openingBalance: '0',
+      operatorIds: [],
+      operatorNames: [],
     });
     setError(null);
     setVendorModalOpen(true);
@@ -216,6 +236,8 @@ export function VendorLedgerView({
       category: v.category,
       gstOrTaxId: v.gstOrTaxId,
       openingBalance: String(v.openingBalance),
+      operatorIds: Array.isArray(v.operatorIds) ? v.operatorIds : [],
+      operatorNames: Array.isArray(v.operatorNames) ? v.operatorNames : [],
     });
     setError(null);
     setVendorModalOpen(true);
@@ -237,6 +259,8 @@ export function VendorLedgerView({
         category: vendorForm.category,
         gstOrTaxId: vendorForm.gstOrTaxId,
         openingBalance: Number(vendorForm.openingBalance || 0),
+        operatorIds: vendorForm.operatorIds,
+        operatorNames: vendorForm.operatorNames,
       };
       if (editingVendor) {
         await updateVendor(editingVendor.id, payload);
@@ -275,6 +299,8 @@ export function VendorLedgerView({
       bankAccountId: txType === 'Payment' ? (activeBankAccounts[0]?.id ?? '') : '',
       workOrderNo: workOrders[0]?.workOrderNo ?? '',
       description: '',
+      operatorIds: [],
+      operatorNames: [],
     });
     setError(null);
     setTxModalOpen(true);
@@ -296,6 +322,8 @@ export function VendorLedgerView({
       bankAccountId: tx.txType === 'Payment' ? (tx.bankAccountId || '') : '',
       workOrderNo: tx.workOrderNo,
       description: tx.description,
+      operatorIds: Array.isArray(tx.operatorIds) ? tx.operatorIds : [],
+      operatorNames: Array.isArray(tx.operatorNames) ? tx.operatorNames : [],
     });
     setError(null);
     setTxModalOpen(true);
@@ -381,6 +409,8 @@ export function VendorLedgerView({
             ? { projectExpenseId: editingTx.projectExpenseId }
             : {}),
           description: resolvedDescription,
+          operatorIds: txForm.operatorIds,
+          operatorNames: txForm.operatorNames,
         });
       } else if (vendor) {
         await createVendorTransaction(uid, {
@@ -397,6 +427,8 @@ export function VendorLedgerView({
           bankAccountId,
           bankAccountName,
           description: resolvedDescription,
+          operatorIds: txForm.operatorIds,
+          operatorNames: txForm.operatorNames,
         });
       }
       setTxModalOpen(false);
@@ -620,6 +652,21 @@ export function VendorLedgerView({
                         {s.vendor.category}
                         {s.vendor.contactPerson ? ` · ${s.vendor.contactPerson}` : ''}
                         {s.vendor.gstOrTaxId ? ` · Tax ID: ${s.vendor.gstOrTaxId}` : ''}
+                      </div>
+                      <div className="mt-1">
+                        <OperatorBadges
+                          names={s.vendor.operatorNames}
+                          canEdit={!readOnly}
+                          onClick={() =>
+                            setAssignTarget({
+                              collection: 'vendors',
+                              id: s.vendor.id,
+                              label: s.vendor.vendorName,
+                              operatorIds: s.vendor.operatorIds,
+                              operatorNames: s.vendor.operatorNames,
+                            })
+                          }
+                        />
                       </div>
                     </td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
@@ -851,6 +898,21 @@ export function VendorLedgerView({
                           <span className="text-blue-700"> · {tx.workOrderNo}</span>
                         ) : null}
                       </div>
+                      <div className="mt-1">
+                        <OperatorBadges
+                          names={tx.operatorNames}
+                          canEdit={!readOnly}
+                          onClick={() =>
+                            setAssignTarget({
+                              collection: 'vendor-transactions',
+                              id: tx.id,
+                              label: tx.referenceNo || tx.vendorName,
+                              operatorIds: tx.operatorIds,
+                              operatorNames: tx.operatorNames,
+                            })
+                          }
+                        />
+                      </div>
                     </td>
                     <td className="py-2.5 px-3 align-top max-w-[220px]">
                       <div className="text-slate-700 line-clamp-2">{tx.description || '—'}</div>
@@ -1000,6 +1062,16 @@ export function VendorLedgerView({
               />
             </div>
           </div>
+
+          <OperatorMultiSelect
+            operators={operators}
+            selectedIds={vendorForm.operatorIds}
+            onChange={(operatorIds, operatorNames) =>
+              setVendorForm((prev) => ({ ...prev, operatorIds, operatorNames }))
+            }
+            loading={operatorsLoading}
+            disabled={saving}
+          />
 
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
@@ -1386,6 +1458,16 @@ export function VendorLedgerView({
             />
           </div>
 
+          <OperatorMultiSelect
+            operators={operators}
+            selectedIds={txForm.operatorIds}
+            onChange={(operatorIds, operatorNames) =>
+              setTxForm((prev) => ({ ...prev, operatorIds, operatorNames }))
+            }
+            loading={operatorsLoading}
+            disabled={saving}
+          />
+
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
               type="button"
@@ -1404,6 +1486,13 @@ export function VendorLedgerView({
           </div>
         </form>
       </Modal>
+
+      <AssignOperatorsModal
+        target={assignTarget}
+        operators={operators}
+        loading={operatorsLoading}
+        onClose={() => setAssignTarget(null)}
+      />
     </div>
   );
 }

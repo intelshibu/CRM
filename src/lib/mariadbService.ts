@@ -208,6 +208,38 @@ export async function upsertWorkspaceProfileMaria(input: {
   notifyOperationsRefresh();
 }
 
+export async function updateCustomLoanClientNamesMaria(names: string[]): Promise<void> {
+  await apiRequest('/api/workspace/custom-loan-clients', {
+    method: 'PATCH',
+    body: JSON.stringify({ customLoanClientNames: names }),
+  });
+  notifyOperationsRefresh();
+}
+
+export async function updateRecordOperatorsMaria(
+  collection:
+    | 'work-orders'
+    | 'purchase-orders'
+    | 'earnest-money'
+    | 'security-deposits'
+    | 'inventory'
+    | 'labour-payments'
+    | 'vendors'
+    | 'vendor-transactions'
+    | 'gst-payments'
+    | 'project-expenses'
+    | 'invoices',
+  id: string,
+  operatorIds: string[],
+  operatorNames: string[],
+): Promise<void> {
+  await apiRequest(`/api/${collection}/${encodeURIComponent(id)}/operators`, {
+    method: 'PATCH',
+    body: JSON.stringify({ operatorIds, operatorNames }),
+  });
+  notifyOperationsRefresh();
+}
+
 export async function createWorkOrderMaria(
   input: Omit<WorkOrder, 'id' | 'ownerId'>,
   file?: File | null,

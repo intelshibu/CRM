@@ -1,4 +1,4 @@
-import { BLUEPRINT_LIMITS, clampString, round2 } from './validation.ts';
+import { BLUEPRINT_LIMITS, OPERATOR_ASSIGNMENT_LIMITS, clampString, round2 } from './validation.ts';
 import type {
   BankAccount,
   BankTransaction,
@@ -46,7 +46,12 @@ export interface OperatorIdentity {
   fullName?: string;
 }
 
-export function normalizeBankTxOperatorIds(raw: unknown): string[] {
+export interface OperatorAssignable {
+  operatorIds?: string[];
+  operatorNames?: string[];
+}
+
+export function normalizeOperatorIds(raw: unknown): string[] {
   let list: unknown[] = [];
   if (Array.isArray(raw)) {
     list = raw;
@@ -72,27 +77,37 @@ export function normalizeBankTxOperatorIds(raw: unknown): string[] {
     if (seen.has(cleaned)) continue;
     seen.add(cleaned);
     out.push(cleaned);
-    if (out.length >= BLUEPRINT_LIMITS.BankTransaction.maxOperators) break;
+    if (out.length >= OPERATOR_ASSIGNMENT_LIMITS.maxOperators) break;
   }
   return out;
 }
 
-export function normalizeBankTxOperatorNames(raw: unknown): string[] {
+export function normalizeOperatorNames(raw: unknown): string[] {
   return normalizeNameList(
     raw,
-    BLUEPRINT_LIMITS.BankTransaction.maxOperators,
-    BLUEPRINT_LIMITS.BankTransaction.operatorNameMaxLength,
+    OPERATOR_ASSIGNMENT_LIMITS.maxOperators,
+    OPERATOR_ASSIGNMENT_LIMITS.operatorNameMaxLength,
   );
 }
 
-export function matchesOperatorBankTransaction(
-  tx: Pick<BankTransaction, 'operatorIds' | 'operatorNames'>,
+export function hasAssignedOperators(record: OperatorAssignable): boolean {
+  const ids = Array.isArray(record.operatorIds)
+    ? record.operatorIds.filter((v) => String(v ?? '').trim().length > 0)
+    : [];
+  const names = Array.isArray(record.operatorNames)
+    ? record.operatorNames.filter((v) => String(v ?? '').trim().length > 0)
+    : [];
+  return ids.length > 0 || names.length > 0;
+}
+
+export function matchesOperatorAssignment(
+  record: OperatorAssignable,
   operator?: OperatorIdentity | null,
 ): boolean {
   if (!operator) return false;
   const uid = String(operator.uid ?? '').trim();
-  const ids = Array.isArray(tx.operatorIds)
-    ? tx.operatorIds.map((v) => String(v ?? '').trim()).filter(Boolean)
+  const ids = Array.isArray(record.operatorIds)
+    ? record.operatorIds.map((v) => String(v ?? '').trim()).filter(Boolean)
     : [];
   if (uid && ids.includes(uid)) {
     return true;
@@ -102,13 +117,55 @@ export function matchesOperatorBankTransaction(
     .replace(/\s+/g, ' ')
     .toLowerCase();
   if (!fullNameNorm) return false;
-  const names = Array.isArray(tx.operatorNames) ? tx.operatorNames : [];
+  const names = Array.isArray(record.operatorNames) ? record.operatorNames : [];
   return names.some(
     (name) =>
       String(name ?? '')
         .trim()
         .replace(/\s+/g, ' ')
         .toLowerCase() === fullNameNorm,
+  );
+}
+
+export function matchesSingleOperatorField(
+  record: { operatorId?: string; operatorName?: string },
+  operator?: OperatorIdentity | null,
+): boolean {
+  if (!operator) return false;
+  const uid = String(operator.uid ?? '').trim();
+  const recId = String(record.operatorId ?? '').trim();
+  if (uid && recId && uid === recId) return true;
+  const fullNameNorm = String(operator.fullName ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  const recNameNorm = String(record.operatorName ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  return Boolean(fullNameNorm && recNameNorm && fullNameNorm === recNameNorm);
+}
+
+export function normalizeBankTxOperatorIds(raw: unknown): string[] {
+  return normalizeOperatorIds(raw);
+}
+
+export function normalizeBankTxOperatorNames(raw: unknown): string[] {
+  return normalizeOperatorNames(raw);
+}
+
+export function matchesOperatorBankTransaction(
+  tx: Pick<BankTransaction, 'operatorIds' | 'operatorNames'>,
+  operator?: OperatorIdentity | null,
+): boolean {
+  return matchesOperatorAssignment(tx, operator);
+}
+
+export function normalizeCustomLoanClientNames(raw: unknown): string[] {
+  return normalizeNameList(
+    raw,
+    BLUEPRINT_LIMITS.WorkspaceProfile.maxCustomLoanClientNames,
+    BLUEPRINT_LIMITS.WorkspaceProfile.customLoanClientNameMaxLength,
   );
 }
 
@@ -415,9 +472,17 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     return Boolean(po && allowedPoNos.has(po));
   };
 
+  const allowByAssignment = (record: OperatorAssignable, baseAllowed: boolean): boolean => {
+    if (!operatorIdentity) return baseAllowed;
+    if (hasAssignedOperators(record)) {
+      return matchesOperatorAssignment(record, operatorIdentity);
+    }
+    return baseAllowed;
+  };
+
   if (hasClientScope) {
     workOrders = data.workOrders.filter((wo) =>
-      allowedClientSet.has(normalizeKey(wo.clientName)),
+      allowByAssignment(wo, allowedClientSet.has(normalizeKey(wo.clientName))),
     );
 
     for (const wo of workOrders) {
@@ -428,7 +493,7 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     }
 
     purchaseOrders = data.purchaseOrders.filter((po) =>
-      matchesWorkOrder(po.workOrderId, po.workOrderNo),
+      allowByAssignment(po, matchesWorkOrder(po.workOrderId, po.workOrderNo)),
     );
     const allowedPoIds = new Set<string>();
     for (const po of purchaseOrders) {
@@ -438,11 +503,11 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     }
 
     invoices = data.invoices.filter((inv) => {
-      if (matchesWorkOrder(inv.workOrderId, inv.workOrderNo)) return true;
-      if (matchesPoNo(inv.poNo)) return true;
-      const billedTo = normalizeKey(inv.billedToName);
-      if (billedTo && allowedClientSet.has(billedTo)) return true;
-      return false;
+      const baseMatch =
+        matchesWorkOrder(inv.workOrderId, inv.workOrderNo) ||
+        matchesPoNo(inv.poNo) ||
+        Boolean(normalizeKey(inv.billedToName) && allowedClientSet.has(normalizeKey(inv.billedToName)));
+      return allowByAssignment(inv, baseMatch);
     });
     const allowedInvoiceNos = new Set<string>();
     for (const inv of invoices) {
@@ -453,38 +518,41 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     }
 
     earnestMoney = data.earnestMoney.filter((emd) =>
-      matchesWorkOrder(emd.workOrderId, emd.workOrderNo),
+      allowByAssignment(emd, matchesWorkOrder(emd.workOrderId, emd.workOrderNo)),
     );
 
     securityDeposits = data.securityDeposits.filter((sd) => {
-      if (matchesWorkOrder(sd.workOrderId, sd.workOrderNo)) return true;
-      if (sd.poId && allowedPoIds.has(sd.poId)) return true;
-      if (matchesPoNo(sd.poNumber)) return true;
-      return false;
+      const baseMatch =
+        matchesWorkOrder(sd.workOrderId, sd.workOrderNo) ||
+        Boolean(sd.poId && allowedPoIds.has(sd.poId)) ||
+        matchesPoNo(sd.poNumber);
+      return allowByAssignment(sd, baseMatch);
     });
 
     inventoryItems = data.inventoryItems.filter((item) =>
-      matchesWorkOrder(undefined, item.workOrderNo),
+      allowByAssignment(item, matchesWorkOrder(undefined, item.workOrderNo)),
     );
 
     labourPayments = data.labourPayments.filter((lp) =>
-      matchesWorkOrder(lp.workOrderId, lp.workOrderNo),
+      allowByAssignment(lp, matchesWorkOrder(lp.workOrderId, lp.workOrderNo)),
     );
 
     vendorTransactions = data.vendorTransactions.filter((tx) =>
-      matchesWorkOrder(undefined, tx.workOrderNo),
+      allowByAssignment(tx, matchesWorkOrder(undefined, tx.workOrderNo)),
     );
     const allowedVendorIds = new Set(
       vendorTransactions.map((tx) => tx.vendorId).filter(Boolean),
     );
-    vendors = data.vendors.filter((v) => allowedVendorIds.has(v.id));
+    vendors = data.vendors.filter((v) =>
+      allowByAssignment(v, allowedVendorIds.has(v.id)),
+    );
 
     gstPayments = data.gstPayments.filter((gp) =>
-      matchesWorkOrder(gp.workOrderId, gp.workOrderNo),
+      allowByAssignment(gp, matchesWorkOrder(gp.workOrderId, gp.workOrderNo)),
     );
 
     projectExpenses = data.projectExpenses.filter((pe) =>
-      matchesWorkOrder(pe.workOrderId, pe.workOrderNo),
+      allowByAssignment(pe, matchesWorkOrder(pe.workOrderId, pe.workOrderNo)),
     );
 
     projectBills = data.projectBills.filter((bill) => {
@@ -494,6 +562,18 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
       if (billNo && allowedInvoiceNos.has(billNo)) return true;
       return false;
     });
+  } else if (operatorIdentity) {
+    workOrders = data.workOrders.filter((wo) => allowByAssignment(wo, true));
+    purchaseOrders = data.purchaseOrders.filter((po) => allowByAssignment(po, true));
+    earnestMoney = data.earnestMoney.filter((emd) => allowByAssignment(emd, true));
+    securityDeposits = data.securityDeposits.filter((sd) => allowByAssignment(sd, true));
+    inventoryItems = data.inventoryItems.filter((item) => allowByAssignment(item, true));
+    labourPayments = data.labourPayments.filter((lp) => allowByAssignment(lp, true));
+    vendorTransactions = data.vendorTransactions.filter((tx) => allowByAssignment(tx, true));
+    vendors = data.vendors.filter((v) => allowByAssignment(v, true));
+    gstPayments = data.gstPayments.filter((gp) => allowByAssignment(gp, true));
+    projectExpenses = data.projectExpenses.filter((pe) => allowByAssignment(pe, true));
+    invoices = data.invoices.filter((inv) => allowByAssignment(inv, true));
   }
 
   let loans = data.loans;
@@ -514,6 +594,7 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
       return false;
     });
     pettyCashEntries = data.pettyCashEntries.filter((pc) => {
+      if (operatorIdentity && matchesSingleOperatorField(pc, operatorIdentity)) return true;
       const borrower = normalizeKey(pc.borrowerName);
       if (borrower && allowedBorrowerSet.has(borrower)) return true;
       if (pc.loanId && allowedLoanIds.has(pc.loanId)) return true;
@@ -529,9 +610,10 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
       loanExpenses.map((le) => le.loanId).filter(Boolean),
     );
     loans = data.loans.filter((loan) => allowedLoanIds.has(loan.id));
-    pettyCashEntries = data.pettyCashEntries.filter(
-      (pc) => Boolean(pc.loanId && allowedLoanIds.has(pc.loanId)),
-    );
+    pettyCashEntries = data.pettyCashEntries.filter((pc) => {
+      if (operatorIdentity && matchesSingleOperatorField(pc, operatorIdentity)) return true;
+      return Boolean(pc.loanId && allowedLoanIds.has(pc.loanId));
+    });
   }
 
   // Manual bank credit/debit entries are visible only to explicitly assigned operators
@@ -582,5 +664,47 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     firmDocuments,
     invoices,
     projectBills,
+  };
+}
+
+export function filterOperationsByOperatorAssignments<T extends ScopableOperationsData>(
+  data: T,
+  operatorIdentity: OperatorIdentity,
+): T {
+  const allow = (record: OperatorAssignable): boolean => {
+    if (hasAssignedOperators(record)) {
+      return matchesOperatorAssignment(record, operatorIdentity);
+    }
+    return true;
+  };
+  const allowPettyCash = (pc: PettyCashEntry): boolean => {
+    const hasOp = Boolean(String(pc.operatorId ?? '').trim() || String(pc.operatorName ?? '').trim());
+    if (hasOp) {
+      return matchesSingleOperatorField(pc, operatorIdentity);
+    }
+    return true;
+  };
+
+  return {
+    ...data,
+    workOrders: data.workOrders.filter(allow),
+    purchaseOrders: data.purchaseOrders.filter(allow),
+    earnestMoney: data.earnestMoney.filter(allow),
+    securityDeposits: data.securityDeposits.filter(allow),
+    inventoryItems: data.inventoryItems.filter(allow),
+    labourPayments: data.labourPayments.filter(allow),
+    vendors: data.vendors.filter(allow),
+    vendorTransactions: data.vendorTransactions.filter(allow),
+    gstPayments: data.gstPayments.filter(allow),
+    projectExpenses: data.projectExpenses.filter(allow),
+    pettyCashEntries: data.pettyCashEntries.filter(allowPettyCash),
+    invoices: data.invoices.filter(allow),
+    ...(Array.isArray(data.bankTransactions)
+      ? {
+          bankTransactions: data.bankTransactions.filter((tx) =>
+            matchesOperatorBankTransaction(tx, operatorIdentity),
+          ),
+        }
+      : {}),
   };
 }

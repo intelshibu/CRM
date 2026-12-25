@@ -67,6 +67,7 @@ import {
   seedSampleOperationsDataMaria,
   syncLocalDocumentToMaria,
   updateBankAccountMaria,
+  updateCustomLoanClientNamesMaria,
   updateFirmDocumentMaria,
   updateGstPaymentMaria,
   updateInventoryItemMaria,
@@ -80,6 +81,7 @@ import {
   updateProjectExpenseMaria,
   updatePurchaseOrderMaria,
   updatePurchaseOrderStatusMaria,
+  updateRecordOperatorsMaria,
   updateSecurityDepositMaria,
   updateSecurityDepositStatusMaria,
   updateVendorMaria,
@@ -121,7 +123,17 @@ import { coerceCircleName } from './sdReminder';
 import {
   normalizeBankTxOperatorIds,
   normalizeBankTxOperatorNames,
+  normalizeCustomLoanClientNames,
+  normalizeOperatorIds,
+  normalizeOperatorNames,
 } from './clientAccess';
+
+function buildOperatorFields(input: { operatorIds?: string[]; operatorNames?: string[] }) {
+  const operatorIds = normalizeOperatorIds(input.operatorIds);
+  const operatorNames =
+    operatorIds.length > 0 ? normalizeOperatorNames(input.operatorNames) : [];
+  return { operatorIds, operatorNames };
+}
 import type {
   BalancePaymentEntry,
   BankAccount,
@@ -322,6 +334,7 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
             companyAddress: String(d.companyAddress ?? ''),
             currencyCode: (d.currencyCode as CurrencyCode) ?? 'INR',
             ownerPhotoDataUrl: isValidPhotoDataUrl(rawOwnerPhoto) ? rawOwnerPhoto : '',
+            customLoanClientNames: normalizeCustomLoanClientNames(d.customLoanClientNames),
             seeded: Boolean(d.seeded),
           });
         } else {
@@ -377,6 +390,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       fileSize: Number(d.fileSize ?? 0),
       hasCloudFile: Boolean(d.hasCloudFile),
       chunkCount: Number(d.chunkCount ?? 0),
+      operatorIds: normalizeOperatorIds(d.operatorIds),
+      operatorNames: normalizeOperatorNames(d.operatorNames),
     }));
 
     subscribeList<PurchaseOrder>('purchaseOrders', setPurchaseOrders, (id, d) => ({
@@ -389,6 +404,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       poAmount: Number(d.poAmount ?? 0),
       description: String(d.description ?? ''),
       status: (d.status as PurchaseOrderStatus) ?? 'Issued',
+      operatorIds: normalizeOperatorIds(d.operatorIds),
+      operatorNames: normalizeOperatorNames(d.operatorNames),
     }));
 
     subscribeList<EarnestMoney>('earnestMoney', setEarnestMoney, (id, d) => ({
@@ -409,6 +426,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       fileSize: Number(d.fileSize ?? 0),
       hasCloudFile: Boolean(d.hasCloudFile),
       chunkCount: Number(d.chunkCount ?? 0),
+      operatorIds: normalizeOperatorIds(d.operatorIds),
+      operatorNames: normalizeOperatorNames(d.operatorNames),
     }));
 
     subscribeList<SecurityDeposit>('securityDeposits', setSecurityDeposits, (id, d) => {
@@ -442,6 +461,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         securityAmount,
         status,
         remarks: String(d.remarks ?? ''),
+        operatorIds: normalizeOperatorIds(d.operatorIds),
+        operatorNames: normalizeOperatorNames(d.operatorNames),
       };
     });
 
@@ -457,6 +478,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       unitCost: Number(d.unitCost ?? 0),
       workOrderNo: String(d.workOrderNo ?? ''),
       lastUpdatedDate: String(d.lastUpdatedDate ?? ''),
+      operatorIds: normalizeOperatorIds(d.operatorIds),
+      operatorNames: normalizeOperatorNames(d.operatorNames),
     }));
 
     subscribeList<LabourPayment>('labourPayments', setLabourPayments, (id, d) => {
@@ -521,6 +544,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         bankAccountId: String(d.bankAccountId ?? ''),
         bankAccountName: String(d.bankAccountName ?? ''),
         voucherNo: String(d.voucherNo ?? ''),
+        operatorIds: normalizeOperatorIds(d.operatorIds),
+        operatorNames: normalizeOperatorNames(d.operatorNames),
       };
     });
 
@@ -533,6 +558,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       category: String(d.category ?? ''),
       gstOrTaxId: String(d.gstOrTaxId ?? ''),
       openingBalance: Number(d.openingBalance ?? 0),
+      operatorIds: normalizeOperatorIds(d.operatorIds),
+      operatorNames: normalizeOperatorNames(d.operatorNames),
     }));
 
     subscribeList<VendorTransaction>('vendorTransactions', setVendorTransactions, (id, d) => {
@@ -561,6 +588,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         bankAccountName: String(d.bankAccountName ?? ''),
         projectExpenseId: String(d.projectExpenseId ?? ''),
         description: String(d.description ?? ''),
+        operatorIds: normalizeOperatorIds(d.operatorIds),
+        operatorNames: normalizeOperatorNames(d.operatorNames),
       };
     });
 
@@ -583,6 +612,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       status: (d.status === 'Unpaid' ? 'Unpaid' : 'Paid') as ProjectExpenseStatus,
       voucherNo: String(d.voucherNo ?? ''),
       remarks: String(d.remarks ?? ''),
+      operatorIds: normalizeOperatorIds(d.operatorIds),
+      operatorNames: normalizeOperatorNames(d.operatorNames),
     }));
 
     subscribeList<PettyCashEntry>('pettyCashEntries', setPettyCashEntries, (id, d) => ({
@@ -599,6 +630,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       bankAccountName: String(d.bankAccountName ?? ''),
       loanId: String(d.loanId ?? ''),
       borrowerName: String(d.borrowerName ?? ''),
+      operatorId: String(d.operatorId ?? ''),
+      operatorName: String(d.operatorName ?? ''),
       remarks: String(d.remarks ?? ''),
     }));
 
@@ -614,6 +647,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       bankAccountName: String(d.bankAccountName ?? ''),
       challanNo: String(d.challanNo ?? ''),
       remarks: String(d.remarks ?? ''),
+      operatorIds: normalizeOperatorIds(d.operatorIds),
+      operatorNames: normalizeOperatorNames(d.operatorNames),
     }));
 
     subscribeList<Loan>('loans', setLoans, (id, d) => {
@@ -825,6 +860,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
         gstReleasedDate: String(d.gstReleasedDate ?? ''),
         gstReleasedBankAccountId: String(d.gstReleasedBankAccountId ?? ''),
         gstReleasedBankName: String(d.gstReleasedBankName ?? ''),
+        operatorIds: normalizeOperatorIds(d.operatorIds),
+        operatorNames: normalizeOperatorNames(d.operatorNames),
       };
     });
 
@@ -1023,6 +1060,93 @@ export async function updateWorkspaceOwnerPhoto(
   }
 }
 
+export async function updateCustomLoanClientNames(
+  uid: string,
+  exists: boolean,
+  names: string[],
+): Promise<void> {
+  assertAdminAccess();
+  const cleanNames = normalizeCustomLoanClientNames(names);
+  if (IS_MARIADB_MODE) {
+    return updateCustomLoanClientNamesMaria(cleanNames);
+  }
+  const path = `workspaces/${uid}`;
+  try {
+    if (!exists) {
+      await setDoc(doc(db, 'workspaces', uid), {
+        ownerId: uid,
+        companyName: 'Shiv Enterprise ERP',
+        companyAddress: '',
+        currencyCode: 'INR',
+        customLoanClientNames: cleanNames,
+        seeded: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'workspaces', uid), {
+        customLoanClientNames: cleanNames,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    notifyFirebaseRefresh('workspace');
+  } catch (error) {
+    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export type OperatorCollectionApiKey =
+  | 'work-orders'
+  | 'purchase-orders'
+  | 'earnest-money'
+  | 'security-deposits'
+  | 'inventory'
+  | 'labour-payments'
+  | 'vendors'
+  | 'vendor-transactions'
+  | 'gst-payments'
+  | 'project-expenses'
+  | 'invoices';
+
+const FIRESTORE_COL_BY_API_KEY: Record<OperatorCollectionApiKey, FirebaseCollectionKey> = {
+  'work-orders': 'workOrders',
+  'purchase-orders': 'purchaseOrders',
+  'earnest-money': 'earnestMoney',
+  'security-deposits': 'securityDeposits',
+  inventory: 'inventoryItems',
+  'labour-payments': 'labourPayments',
+  vendors: 'vendors',
+  'vendor-transactions': 'vendorTransactions',
+  'gst-payments': 'gstPayments',
+  'project-expenses': 'projectExpenses',
+  invoices: 'invoices',
+};
+
+export async function updateRecordOperators(
+  apiKey: OperatorCollectionApiKey,
+  id: string,
+  operatorIds: string[],
+  operatorNames: string[],
+): Promise<void> {
+  assertAdminAccess();
+  const clean = buildOperatorFields({ operatorIds, operatorNames });
+  if (IS_MARIADB_MODE) {
+    return updateRecordOperatorsMaria(apiKey, id, clean.operatorIds, clean.operatorNames);
+  }
+  const colName = FIRESTORE_COL_BY_API_KEY[apiKey];
+  const path = `${colName}/${id}`;
+  try {
+    await updateDoc(doc(db, colName, id), {
+      operatorIds: clean.operatorIds,
+      operatorNames: clean.operatorNames,
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh(colName);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 // -----------------------------------------------------------------------------
 // Work Order Operations
 // -----------------------------------------------------------------------------
@@ -1075,6 +1199,7 @@ export async function createWorkOrder(
       fileSize: toNonNegNumber(file ? file.size : input.fileSize ?? 0),
       hasCloudFile: false,
       chunkCount: 0,
+      ...buildOperatorFields(input),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1119,6 +1244,8 @@ export async function updateWorkOrder(
     | 'targetDate'
     | 'status'
     | 'notes'
+    | 'operatorIds'
+    | 'operatorNames'
   >,
   file?: File | null,
   uid?: string,
@@ -1169,6 +1296,9 @@ export async function updateWorkOrder(
             hasCloudFile: true,
             chunkCount,
           }
+        : {}),
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
         : {}),
       updatedAt: serverTimestamp(),
     });
@@ -1306,6 +1436,7 @@ export async function createPurchaseOrder(
       poAmount: toNonNegNumber(input.poAmount),
       description: clampString(input.description, BLUEPRINT_LIMITS.PurchaseOrder.description.maxLength),
       status: input.status,
+      ...buildOperatorFields(input),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1318,7 +1449,7 @@ export async function createPurchaseOrder(
 
 export async function updatePurchaseOrder(
   id: string,
-  input: Pick<PurchaseOrder, 'poNumber' | 'poDate' | 'poAmount' | 'description' | 'status'>,
+  input: Pick<PurchaseOrder, 'poNumber' | 'poDate' | 'poAmount' | 'description' | 'status' | 'operatorIds' | 'operatorNames'>,
 ): Promise<void> {
   assertAdminAccess();
   if (IS_MARIADB_MODE) {
@@ -1332,6 +1463,9 @@ export async function updatePurchaseOrder(
       poAmount: toNonNegNumber(input.poAmount),
       description: clampString(input.description, BLUEPRINT_LIMITS.PurchaseOrder.description.maxLength),
       status: input.status,
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
       updatedAt: serverTimestamp(),
     });
     notifyFirebaseRefresh('purchaseOrders');
@@ -1422,6 +1556,7 @@ export async function createEarnestMoney(
       fileSize: toNonNegNumber(file ? file.size : input.fileSize ?? 0),
       hasCloudFile: false,
       chunkCount: 0,
+      ...buildOperatorFields(input),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1608,6 +1743,7 @@ export async function createSecurityDeposit(
       securityAmount,
       status: input.status,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+      ...buildOperatorFields(input),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1678,6 +1814,9 @@ export async function updateSecurityDeposit(
       securityAmount,
       status: input.status,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
       instrumentNo: deleteField(),
       depositType: deleteField(),
       depositedAmount: deleteField(),
@@ -1732,6 +1871,7 @@ export async function createInventoryItem(
       unitCost: toNonNegNumber(input.unitCost),
       workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.InventoryItem.workOrderNo.maxLength),
       lastUpdatedDate: input.lastUpdatedDate,
+      ...buildOperatorFields(input),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1762,6 +1902,9 @@ export async function updateInventoryItem(
       unitCost: toNonNegNumber(input.unitCost),
       workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.InventoryItem.workOrderNo.maxLength),
       lastUpdatedDate: input.lastUpdatedDate,
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
       updatedAt: serverTimestamp(),
     });
     notifyFirebaseRefresh('inventoryItems');
@@ -1929,6 +2072,7 @@ export async function createLabourPayment(
       bankAccountId,
       bankAccountName,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
+      ...buildOperatorFields(input),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1989,6 +2133,9 @@ export async function updateLabourPayment(
       bankAccountId,
       bankAccountName,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
       updatedAt: serverTimestamp(),
     });
     notifyFirebaseRefresh('labourPayments');
@@ -2033,6 +2180,7 @@ export async function createVendor(
       category: clampString(input.category, BLUEPRINT_LIMITS.Vendor.category.maxLength),
       gstOrTaxId: clampString(input.gstOrTaxId, BLUEPRINT_LIMITS.Vendor.gstOrTaxId.maxLength),
       openingBalance: toNonNegNumber(input.openingBalance),
+      ...buildOperatorFields(input),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -2060,6 +2208,9 @@ export async function updateVendor(
       category: clampString(input.category, BLUEPRINT_LIMITS.Vendor.category.maxLength),
       gstOrTaxId: clampString(input.gstOrTaxId, BLUEPRINT_LIMITS.Vendor.gstOrTaxId.maxLength),
       openingBalance: toNonNegNumber(input.openingBalance),
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
       updatedAt: serverTimestamp(),
     });
     notifyFirebaseRefresh('vendors');
@@ -2128,6 +2279,7 @@ export async function createVendorTransaction(
       bankAccountName,
       ...(projectExpenseId ? { projectExpenseId } : {}),
       description: clampString(input.description, BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
+      ...buildOperatorFields(input),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -2153,6 +2305,8 @@ export async function updateVendorTransaction(
     | 'bankAccountId'
     | 'bankAccountName'
     | 'description'
+    | 'operatorIds'
+    | 'operatorNames'
   > & { projectExpenseId?: string },
 ): Promise<void> {
   assertAdminAccess();
@@ -2196,6 +2350,9 @@ export async function updateVendorTransaction(
       bankAccountName,
       ...(hasProjectExpenseId ? { projectExpenseId } : {}),
       description: clampString(input.description, BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
       updatedAt: serverTimestamp(),
     });
     notifyFirebaseRefresh('vendorTransactions');
@@ -2270,6 +2427,7 @@ export async function createProjectExpense(
       status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
+      ...buildOperatorFields(input),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -2327,6 +2485,9 @@ export async function updateProjectExpense(
       status: input.status,
       voucherNo: clampString(input.voucherNo, BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
       updatedAt: serverTimestamp(),
     });
     notifyFirebaseRefresh('projectExpenses');
@@ -2369,20 +2530,28 @@ export async function createPettyCashEntry(
     throw new Error('Entry type must be Cash In or Cash Out.');
   }
   const amount = Math.max(0.01, toNonNegNumber(input.amount));
-  const bankAccountId =
-    input.entryType === 'Cash In'
-      ? clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength)
-      : '';
+  const bankAccountId = clampString(
+    String(input.bankAccountId ?? ''),
+    BLUEPRINT_LIMITS.id.maxLength,
+  );
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
     : '';
-  const loanId =
-    input.entryType === 'Cash In'
-      ? clampString(String(input.loanId ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength)
-      : '';
+  const loanId = clampString(
+    String(input.loanId ?? ''),
+    BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength,
+  );
   const borrowerName = loanId
     ? clampString(String(input.borrowerName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength)
     : '';
+  const operatorId = clampString(
+    String(input.operatorId ?? ''),
+    BLUEPRINT_LIMITS.PettyCashEntry.operatorId.maxLength,
+  );
+  const operatorName = clampString(
+    String(input.operatorName ?? ''),
+    BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength,
+  );
   try {
     await setDoc(doc(db, 'pettyCashEntries', id), {
       ownerId: uid,
@@ -2397,6 +2566,8 @@ export async function createPettyCashEntry(
       bankAccountName,
       loanId,
       borrowerName,
+      operatorId,
+      operatorName,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -2424,20 +2595,28 @@ export async function updatePettyCashEntry(
     throw new Error('Entry type must be Cash In or Cash Out.');
   }
   const amount = Math.max(0.01, toNonNegNumber(input.amount));
-  const bankAccountId =
-    input.entryType === 'Cash In'
-      ? clampString(String(input.bankAccountId ?? ''), BLUEPRINT_LIMITS.id.maxLength)
-      : '';
+  const bankAccountId = clampString(
+    String(input.bankAccountId ?? ''),
+    BLUEPRINT_LIMITS.id.maxLength,
+  );
   const bankAccountName = bankAccountId
     ? clampString(String(input.bankAccountName ?? ''), 160)
     : '';
-  const loanId =
-    input.entryType === 'Cash In'
-      ? clampString(String(input.loanId ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength)
-      : '';
+  const loanId = clampString(
+    String(input.loanId ?? ''),
+    BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength,
+  );
   const borrowerName = loanId
     ? clampString(String(input.borrowerName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength)
     : '';
+  const operatorId = clampString(
+    String(input.operatorId ?? ''),
+    BLUEPRINT_LIMITS.PettyCashEntry.operatorId.maxLength,
+  );
+  const operatorName = clampString(
+    String(input.operatorName ?? ''),
+    BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength,
+  );
   try {
     await updateDoc(doc(db, 'pettyCashEntries', id), {
       entryDate: input.entryDate,
@@ -2451,6 +2630,8 @@ export async function updatePettyCashEntry(
       bankAccountName,
       loanId,
       borrowerName,
+      operatorId,
+      operatorName,
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
       updatedAt: serverTimestamp(),
     });
@@ -2507,6 +2688,7 @@ export async function createGstPayment(
       bankAccountName,
       challanNo: clampString(input.challanNo, BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
+      ...buildOperatorFields(input),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -2545,6 +2727,9 @@ export async function updateGstPayment(
       bankAccountName,
       challanNo: clampString(input.challanNo, BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
       updatedAt: serverTimestamp(),
     });
     notifyFirebaseRefresh('gstPayments');
@@ -3510,6 +3695,8 @@ export interface InvoiceInput {
   gstReleasedDate?: string;
   gstReleasedBankAccountId?: string;
   gstReleasedBankName?: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
 }
 
 function buildSanitizedInvoiceFields(input: InvoiceInput) {
@@ -3629,6 +3816,7 @@ function buildSanitizedInvoiceFields(input: InvoiceInput) {
     gstReleasedDate,
     gstReleasedBankAccountId,
     gstReleasedBankName,
+    ...buildOperatorFields(input),
   };
 }
 
@@ -3788,6 +3976,8 @@ const ALLOWED_INVOICE_DOC_KEYS = new Set<string>([
   'gstReleasedDate',
   'gstReleasedBankAccountId',
   'gstReleasedBankName',
+  'operatorIds',
+  'operatorNames',
   'createdAt',
   'updatedAt',
 ]);

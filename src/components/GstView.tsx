@@ -18,6 +18,7 @@ import {
 import { exportGstReportPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS, round2 } from '../lib/validation';
 import { computeVendorSettlement } from '../lib/vendorSettlement';
+import type { WorkspaceMember } from '../types/domain';
 import type {
   BankAccount,
   CurrencyCode,
@@ -30,6 +31,12 @@ import type {
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
+import {
+  AssignOperatorsModal,
+  OperatorBadges,
+  OperatorMultiSelect,
+  type AssignOperatorsTarget,
+} from './OperatorMultiSelect';
 
 interface GstViewProps {
   uid: string;
@@ -40,6 +47,8 @@ interface GstViewProps {
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
   bankAccounts: BankAccount[];
+  operators?: WorkspaceMember[];
+  operatorsLoading?: boolean;
   readOnly?: boolean;
 }
 
@@ -56,6 +65,8 @@ export function GstView({
   vendorTransactions,
   gstPayments,
   bankAccounts,
+  operators = [],
+  operatorsLoading = false,
   readOnly = false,
 }: GstViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -65,6 +76,7 @@ export function GstView({
   const [search, setSearch] = useState('');
   const [detailTab, setDetailTab] = useState<DetailTab>('ALL');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
 
   // Record / Edit GST Payment Modal
   const [payModalOpen, setPayModalOpen] = useState(false);
@@ -77,6 +89,8 @@ export function GstView({
     bankAccountId: '',
     challanNo: '',
     remarks: '',
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -352,6 +366,8 @@ export function GstView({
       bankAccountId: activeBankAccounts[0]?.id ?? '',
       challanNo: `GST-${String(gstPayments.length + 1001)}`,
       remarks: '',
+      operatorIds: [],
+      operatorNames: [],
     });
     setError(null);
     setPayModalOpen(true);
@@ -367,6 +383,8 @@ export function GstView({
       bankAccountId: p.bankAccountId || '',
       challanNo: p.challanNo,
       remarks: p.remarks,
+      operatorIds: Array.isArray(p.operatorIds) ? p.operatorIds : [],
+      operatorNames: Array.isArray(p.operatorNames) ? p.operatorNames : [],
     });
     setError(null);
     setPayModalOpen(true);
@@ -406,6 +424,8 @@ export function GstView({
         bankAccountName,
         challanNo: payForm.challanNo,
         remarks: payForm.remarks,
+        operatorIds: payForm.operatorIds,
+        operatorNames: payForm.operatorNames,
       };
       await applyBankBalanceAdjustments(
         bankAccounts,
@@ -1025,8 +1045,23 @@ export function GstView({
                           <div className="text-[11px] text-blue-700">{p.bankAccountName}</div>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-xs text-slate-600 max-w-xs truncate">
-                        {p.remarks || '—'}
+                      <td className="py-3 px-4 text-xs text-slate-600 max-w-xs">
+                        <div className="truncate">{p.remarks || '—'}</div>
+                        <div className="mt-1">
+                          <OperatorBadges
+                            names={p.operatorNames}
+                            canEdit={!readOnly}
+                            onClick={() =>
+                              setAssignTarget({
+                                collection: 'gst-payments',
+                                id: p.id,
+                                label: p.challanNo || p.workOrderNo || 'GST Payment',
+                                operatorIds: p.operatorIds,
+                                operatorNames: p.operatorNames,
+                              })
+                            }
+                          />
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-medium whitespace-nowrap">
                         {formatCurrency(p.amount, currency)}
@@ -1457,6 +1492,16 @@ export function GstView({
             />
           </div>
 
+          <OperatorMultiSelect
+            operators={operators}
+            selectedIds={payForm.operatorIds}
+            onChange={(operatorIds, operatorNames) =>
+              setPayForm((prev) => ({ ...prev, operatorIds, operatorNames }))
+            }
+            loading={operatorsLoading}
+            disabled={saving}
+          />
+
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
               type="button"
@@ -1475,6 +1520,13 @@ export function GstView({
           </div>
         </form>
       </Modal>
+
+      <AssignOperatorsModal
+        target={assignTarget}
+        operators={operators}
+        loading={operatorsLoading}
+        onClose={() => setAssignTarget(null)}
+      />
     </div>
   );
 }

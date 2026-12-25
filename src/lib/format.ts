@@ -24,6 +24,16 @@ export function formatCurrency(amount: number, currency: CurrencyCode = 'INR'): 
   }).format(safe);
 }
 
+export function formatRoundedCurrency(amount: number, currency: CurrencyCode = 'INR'): string {
+  const safe = Math.round(Number.isFinite(amount) ? amount : 0);
+  return new Intl.NumberFormat(CURRENCY_LOCALES[currency], {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(safe);
+}
+
 /**
  * Formats numbers cleanly for jsPDF (Helvetica standard font does not support ₹ glyph).
  */

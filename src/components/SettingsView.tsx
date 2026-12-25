@@ -908,19 +908,20 @@ export function SettingsView({
         )}
       </div>
 
-      {IS_MARIADB_MODE && (
-        <div className="max-w-2xl bg-white border border-slate-200 rounded-lg p-6 space-y-6">
-          <div className="flex items-start gap-3">
-            <div className="p-2 rounded-md bg-slate-100 text-slate-700 shrink-0">
-              <Lock className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">Account Security — Change Password</h2>
-              <p className="text-xs text-slate-500 mt-1">
-                Update your MariaDB VPS login password. Changing your password also invalidates any pending email reset links.
-              </p>
-            </div>
+      <div className="max-w-2xl bg-white border border-slate-200 rounded-lg p-6 space-y-6">
+        <div className="flex items-start gap-3">
+          <div className="p-2 rounded-md bg-slate-100 text-slate-700 shrink-0">
+            <Lock className="w-4 h-4" />
           </div>
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Account Security — Change Password</h2>
+            <p className="text-xs text-slate-500 mt-1">
+              {IS_MARIADB_MODE
+                ? 'Update your MariaDB VPS login password. Changing your password also invalidates any pending email reset links.'
+                : 'Update your account login password. Enter your current password to verify your identity.'}
+            </p>
+          </div>
+        </div>
 
           <form onSubmit={handleChangePassword} className="space-y-4">
             {passwordError && (
@@ -1003,8 +1004,7 @@ export function SettingsView({
               )}
             </div>
           </form>
-        </div>
-      )}
+      </div>
 
       {isAdmin && (
         <>

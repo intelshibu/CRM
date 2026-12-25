@@ -24,6 +24,7 @@ import { exportWorkOrdersAndPosExcel } from '../lib/excelExport';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportWorkOrdersAndPosPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS } from '../lib/validation';
+import type { WorkspaceMember } from '../types/domain';
 import type {
   CurrencyCode,
   WorkOrder,
@@ -31,11 +32,19 @@ import type {
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
+import {
+  AssignOperatorsModal,
+  OperatorBadges,
+  OperatorMultiSelect,
+  type AssignOperatorsTarget,
+} from './OperatorMultiSelect';
 
 interface WorkOrdersViewProps {
   uid: string;
   workspace: WorkspaceProfile | null;
   workOrders: WorkOrder[];
+  operators?: WorkspaceMember[];
+  operatorsLoading?: boolean;
   readOnly?: boolean;
 }
 
@@ -56,11 +65,14 @@ export function WorkOrdersView({
   uid,
   workspace,
   workOrders,
+  operators = [],
+  operatorsLoading = false,
   readOnly = false,
 }: WorkOrdersViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
 
   const [woModalOpen, setWoModalOpen] = useState(false);
   const [editingWo, setEditingWo] = useState<WorkOrder | null>(null);
@@ -76,6 +88,8 @@ export function WorkOrdersView({
     targetDate: todayIsoDate(),
     status: 'Active' as WorkOrderStatus,
     notes: '',
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
   });
   const [selectedPdf, setSelectedPdf] = useState<File | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -110,7 +124,8 @@ export function WorkOrdersView({
           w.poNumber.toLowerCase().includes(q) ||
           w.title.toLowerCase().includes(q) ||
           w.clientName.toLowerCase().includes(q) ||
-          (w.fileName ?? '').toLowerCase().includes(q)
+          (w.fileName ?? '').toLowerCase().includes(q) ||
+          (w.operatorNames ?? []).some((n) => n.toLowerCase().includes(q))
         );
       })
       .sort((a, b) => (b.workOrderDate || b.startDate).localeCompare(a.workOrderDate || a.startDate));
@@ -130,6 +145,8 @@ export function WorkOrdersView({
       targetDate: todayIsoDate(),
       status: 'Active',
       notes: '',
+      operatorIds: [],
+      operatorNames: [],
     });
     setSelectedPdf(null);
     if (pdfInputRef.current) {
@@ -153,6 +170,8 @@ export function WorkOrdersView({
       targetDate: wo.targetDate,
       status: wo.status,
       notes: wo.notes,
+      operatorIds: Array.isArray(wo.operatorIds) ? wo.operatorIds : [],
+      operatorNames: Array.isArray(wo.operatorNames) ? wo.operatorNames : [],
     });
     setSelectedPdf(null);
     if (pdfInputRef.current) {
@@ -214,6 +233,8 @@ export function WorkOrdersView({
             targetDate: editingWo.targetDate || woForm.workOrderDate,
             status: woForm.status,
             notes: woForm.notes,
+            operatorIds: woForm.operatorIds,
+            operatorNames: woForm.operatorNames,
           },
           selectedPdf,
           uid,
@@ -233,6 +254,8 @@ export function WorkOrdersView({
             targetDate: woForm.workOrderDate,
             status: woForm.status,
             notes: woForm.notes,
+            operatorIds: woForm.operatorIds,
+            operatorNames: woForm.operatorNames,
           },
           selectedPdf,
         );
@@ -474,6 +497,21 @@ export function WorkOrdersView({
                       <td className="py-3 px-4">
                         <div className="font-medium text-slate-900">{wo.title}</div>
                         <div className="text-xs text-slate-500">{wo.clientName}</div>
+                        <div className="mt-1">
+                          <OperatorBadges
+                            names={wo.operatorNames}
+                            canEdit={!readOnly}
+                            onClick={() =>
+                              setAssignTarget({
+                                collection: 'work-orders',
+                                id: wo.id,
+                                label: wo.workOrderNo,
+                                operatorIds: wo.operatorIds,
+                                operatorNames: wo.operatorNames,
+                              })
+                            }
+                          />
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-900 whitespace-nowrap">
                         {formatCurrency(wo.contractValue, currency)}
@@ -731,6 +769,16 @@ export function WorkOrdersView({
             </div>
           </div>
 
+          <OperatorMultiSelect
+            operators={operators}
+            selectedIds={woForm.operatorIds}
+            onChange={(operatorIds, operatorNames) =>
+              setWoForm((prev) => ({ ...prev, operatorIds, operatorNames }))
+            }
+            loading={operatorsLoading}
+            disabled={woSaving}
+          />
+
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Notes</label>
             <textarea
@@ -835,6 +883,13 @@ export function WorkOrdersView({
           </div>
         </div>
       </Modal>
+
+      <AssignOperatorsModal
+        target={assignTarget}
+        operators={operators}
+        loading={operatorsLoading}
+        onClose={() => setAssignTarget(null)}
+      />
     </div>
   );
 }

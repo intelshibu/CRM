@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, FileDown, MailCheck, Menu, X } from 'lucide-react';
 import {
+  listWorkspaceMembers,
   reloadCurrentUser,
   sendVerificationForCurrentUser,
   signOutAccount,
   subscribeAuthSession,
   type AppUser,
 } from './lib/authSession';
+import type { WorkspaceMember } from './types/domain';
 import { IS_MARIADB_MODE } from './lib/backendConfig';
 import {
   filterOperationsByAllowedClients,
+  filterOperationsByOperatorAssignments,
   isClientRestrictedOperator,
-  matchesOperatorBankTransaction,
 } from './lib/clientAccess';
 import { useOperationsData } from './lib/firestoreService';
 import { notifyOperationsRefresh } from './lib/mariadbClient';
@@ -172,6 +174,36 @@ function DashboardShell() {
     }
   }, [activeSection, authReady, workspaceUid]);
 
+  const [workspaceOperators, setWorkspaceOperators] = useState<WorkspaceMember[]>([]);
+  const [operatorsLoading, setOperatorsLoading] = useState(false);
+
+  useEffect(() => {
+    if (!authReady || !workspaceUid || !isAdmin || !user) {
+      setWorkspaceOperators([]);
+      setOperatorsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setOperatorsLoading(true);
+    listWorkspaceMembers(user)
+      .then((members) => {
+        if (!cancelled) {
+          setWorkspaceOperators(members.filter((m) => m.role === 'Operator'));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setWorkspaceOperators([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setOperatorsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, workspaceUid, isAdmin, user]);
+
   const rawOps = useOperationsData(authReady, workspaceUid);
   const ops = useMemo(() => {
     const operatorIdentity =
@@ -185,12 +217,7 @@ function DashboardShell() {
       );
     }
     if (!isAdmin && operatorIdentity) {
-      return {
-        ...rawOps,
-        bankTransactions: rawOps.bankTransactions.filter((tx) =>
-          matchesOperatorBankTransaction(tx, operatorIdentity),
-        ),
-      };
+      return filterOperationsByOperatorAssignments(rawOps, operatorIdentity);
     }
     return rawOps;
   }, [rawOps, isRestrictedOperator, isAdmin, user]);
@@ -475,6 +502,8 @@ function DashboardShell() {
               uid={workspaceUid || user.uid}
               workspace={ops.workspace}
               workOrders={ops.workOrders}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
               readOnly={!isAdmin}
             />
           )}
@@ -487,6 +516,8 @@ function DashboardShell() {
               invoices={ops.invoices}
               projectBills={ops.projectBills}
               bankAccounts={ops.bankAccounts}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
               readOnly={!isAdmin}
             />
           )}
@@ -497,6 +528,8 @@ function DashboardShell() {
               workspace={ops.workspace}
               workOrders={ops.workOrders}
               earnestMoney={ops.earnestMoney}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
               readOnly={!isAdmin}
             />
           )}
@@ -509,6 +542,8 @@ function DashboardShell() {
               purchaseOrders={ops.purchaseOrders}
               securityDeposits={ops.securityDeposits}
               invoices={ops.invoices}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
               readOnly={!isAdmin}
             />
           )}
@@ -519,6 +554,8 @@ function DashboardShell() {
               workspace={ops.workspace}
               inventoryItems={ops.inventoryItems}
               workOrders={ops.workOrders}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
               readOnly={!isAdmin}
             />
           )}
@@ -530,6 +567,8 @@ function DashboardShell() {
               workOrders={ops.workOrders}
               labourPayments={ops.labourPayments}
               bankAccounts={ops.bankAccounts}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
               readOnly={!isAdmin}
             />
           )}
@@ -543,6 +582,8 @@ function DashboardShell() {
               vendorTransactions={ops.vendorTransactions}
               workOrders={ops.workOrders}
               bankAccounts={ops.bankAccounts}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
               readOnly={!isAdmin}
             />
           )}
@@ -557,6 +598,8 @@ function DashboardShell() {
               vendorTransactions={ops.vendorTransactions}
               gstPayments={ops.gstPayments}
               bankAccounts={ops.bankAccounts}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
               readOnly={!isAdmin}
             />
           )}
@@ -572,6 +615,8 @@ function DashboardShell() {
               vendors={ops.vendors}
               vendorTransactions={ops.vendorTransactions}
               bankAccounts={ops.bankAccounts}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
               readOnly={!isAdmin}
             />
           )}
@@ -584,6 +629,7 @@ function DashboardShell() {
               bankAccounts={ops.bankAccounts}
               loans={ops.loans}
               loanExpenses={ops.loanExpenses}
+              operators={workspaceOperators}
               readOnly={!isAdmin}
             />
           )}

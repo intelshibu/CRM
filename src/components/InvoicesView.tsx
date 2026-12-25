@@ -30,6 +30,7 @@ import { buildBankAccountLabel, toBankAccountInput } from '../lib/bankBalance';
 import {
   formatCurrency,
   formatDisplayDate,
+  formatRoundedCurrency,
   numberToIndianRupeesWords,
   todayIsoDate,
 } from '../lib/format';
@@ -55,6 +56,13 @@ import type {
 } from '../types/domain';
 import { Modal } from './Modal';
 import { ProjectBillsSection } from './ProjectBillsSection';
+import type { WorkspaceMember } from '../types/domain';
+import {
+  AssignOperatorsModal,
+  OperatorBadges,
+  OperatorMultiSelect,
+  type AssignOperatorsTarget,
+} from './OperatorMultiSelect';
 
 interface InvoicesViewProps {
   uid: string;
@@ -63,6 +71,8 @@ interface InvoicesViewProps {
   invoices: Invoice[];
   projectBills: ProjectBill[];
   bankAccounts: BankAccount[];
+  operators?: WorkspaceMember[];
+  operatorsLoading?: boolean;
   readOnly?: boolean;
 }
 
@@ -152,6 +162,8 @@ interface InvoiceFormState {
   bankIfsc: string;
   jurisdictionNote: string;
   certificationNote: string;
+  operatorIds: string[];
+  operatorNames: string[];
 }
 
 function emptyItem(): LineItemDraft {
@@ -217,6 +229,8 @@ function buildInitialForm(existing: Invoice[]): InvoiceFormState {
     bankIfsc: DEFAULT_INVOICE_PROFILE.bankIfsc,
     jurisdictionNote: DEFAULT_INVOICE_PROFILE.jurisdictionNote,
     certificationNote: DEFAULT_INVOICE_PROFILE.certificationNote,
+    operatorIds: [],
+    operatorNames: [],
   };
 }
 
@@ -270,6 +284,8 @@ function formFromInvoice(inv: Invoice, asDuplicate = false, allInvoices: Invoice
     bankIfsc: DEFAULT_INVOICE_PROFILE.bankIfsc,
     jurisdictionNote: DEFAULT_INVOICE_PROFILE.jurisdictionNote,
     certificationNote: DEFAULT_INVOICE_PROFILE.certificationNote,
+    operatorIds: asDuplicate ? [] : Array.isArray(inv.operatorIds) ? inv.operatorIds : [],
+    operatorNames: asDuplicate ? [] : Array.isArray(inv.operatorNames) ? inv.operatorNames : [],
   };
 }
 
@@ -846,6 +862,8 @@ export function InvoicesView({
   invoices,
   projectBills,
   bankAccounts,
+  operators = [],
+  operatorsLoading = false,
   readOnly = false,
 }: InvoicesViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -854,6 +872,7 @@ export function InvoicesView({
   const [woFilter, setWoFilter] = useState<string>('ALL');
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [form, setForm] = useState<InvoiceFormState>(() => buildInitialForm(invoices));
   const [formCreditBankId, setFormCreditBankId] = useState<string>('');
@@ -1181,6 +1200,8 @@ export function InvoicesView({
           form.gstHoldOption === 'Released' && targetBank
             ? buildBankAccountLabel(targetBank)
             : '',
+        operatorIds: form.operatorIds,
+        operatorNames: form.operatorNames,
       };
       if (editingInvoice) {
         await updateInvoice(editingInvoice.id, payload);
@@ -1507,14 +1528,14 @@ export function InvoicesView({
               <div className="bg-white/95 border border-amber-200 rounded-lg p-4">
                 <div className="text-xs font-medium text-amber-800">GST on Hold</div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
-                  {formatCurrency(metrics.totalGstOnHold, currency)}
+                  {formatRoundedCurrency(metrics.totalGstOnHold, currency)}
                 </div>
                 <div className="mt-1 text-xs text-slate-500">
                   {metrics.heldPaidCount > 0
-                    ? `Paid Hold: ${formatCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
+                    ? `Paid Hold: ${formatRoundedCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
                     : 'No paid GST on Hold'}
                   {metrics.pendingGstHold > 0
-                    ? ` · Pending Hold: ${formatCurrency(metrics.pendingGstHold, currency)}`
+                    ? ` · Pending Hold: ${formatRoundedCurrency(metrics.pendingGstHold, currency)}`
                     : ''}
                 </div>
               </div>
@@ -1654,6 +1675,21 @@ export function InvoicesView({
                         <div className="text-slate-500 mt-0.5 font-mono">
                           {inv.billedToGstin ? `GSTIN: ${inv.billedToGstin}` : 'GSTIN: -'}
                         </div>
+                        <div className="mt-1">
+                          <OperatorBadges
+                            names={inv.operatorNames}
+                            canEdit={!readOnly}
+                            onClick={() =>
+                              setAssignTarget({
+                                collection: 'invoices',
+                                id: inv.id,
+                                label: inv.invoiceNo,
+                                operatorIds: inv.operatorIds,
+                                operatorNames: inv.operatorNames,
+                              })
+                            }
+                          />
+                        </div>
                       </td>
                       <td className="px-4 py-3 align-top text-right whitespace-nowrap">
                         <div className="font-mono tabular-nums text-slate-800">
@@ -1720,7 +1756,7 @@ export function InvoicesView({
                         ) : gstHold.holdState === 'Pending' ? (
                           <div>
                             <div className="font-semibold font-mono tabular-nums text-amber-700">
-                              {formatCurrency(gstHold.gstOnHold, currency)}
+                              {formatRoundedCurrency(gstHold.gstOnHold, currency)}
                             </div>
                             <div className="text-[11px] font-medium text-amber-700 mt-0.5">
                               GST on Hold
@@ -1729,7 +1765,7 @@ export function InvoicesView({
                         ) : gstHold.holdState === 'Held' ? (
                           <div className="flex flex-col items-end gap-1">
                             <div className="font-bold font-mono tabular-nums text-amber-700">
-                              {formatCurrency(gstHold.gstOnHold, currency)}
+                              {formatRoundedCurrency(gstHold.gstOnHold, currency)}
                             </div>
                             <div className="text-[11px] font-medium text-amber-700">GST on Hold</div>
                             {!readOnly && (
@@ -2012,7 +2048,7 @@ export function InvoicesView({
                     >
                       {isFormReleased
                         ? `GST Release: ${formatCurrency(formCalc.gstOnHoldAmount, currency)} (included)`
-                        : `GST on Hold: ${formatCurrency(formCalc.gstOnHoldAmount, currency)} (credited separately when GST is released)`}
+                        : `GST on Hold: ${formatRoundedCurrency(formCalc.gstOnHoldAmount, currency)} (credited separately when GST is released)`}
                     </span>
                   </div>
                   {orderedBankAccounts.length === 0 ? (
@@ -2298,7 +2334,9 @@ export function InvoicesView({
                             isReleasedPreview ? 'text-emerald-700' : 'text-amber-700'
                           }`}
                         >
-                          {formatCurrency(holdPreviewCalc.gstOnHoldAmount, currency)}
+                          {isReleasedPreview
+                            ? formatCurrency(holdPreviewCalc.gstOnHoldAmount, currency)
+                            : formatRoundedCurrency(holdPreviewCalc.gstOnHoldAmount, currency)}
                         </div>
                       </div>
                       <div
@@ -2812,6 +2850,17 @@ export function InvoicesView({
             </div>
           </div>
 
+          <div className="bg-slate-50 border border-slate-200 rounded-md p-4">
+            <OperatorMultiSelect
+              operators={operators}
+              selectedIds={form.operatorIds}
+              onChange={(operatorIds, operatorNames) =>
+                setForm((prev) => ({ ...prev, operatorIds, operatorNames }))
+              }
+              loading={operatorsLoading}
+            />
+          </div>
+
           <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2 sticky bottom-0 bg-white pb-1">
             <button
               type="button"
@@ -3311,7 +3360,9 @@ export function InvoicesView({
                     {isPayPreReleased ? 'GST Release' : 'GST on Hold'}
                   </div>
                   <div className={`font-mono font-semibold mt-0.5 ${isPayPreReleased ? 'text-emerald-700' : 'text-amber-700'}`}>
-                    {formatCurrency(payCalc.gstOnHoldAmount, currency)}
+                    {isPayPreReleased
+                      ? formatCurrency(payCalc.gstOnHoldAmount, currency)
+                      : formatRoundedCurrency(payCalc.gstOnHoldAmount, currency)}
                   </div>
                 </div>
                 <div>
@@ -3535,7 +3586,7 @@ export function InvoicesView({
                 <div>
                   <div className="text-amber-700 font-medium">GST on Hold To Release</div>
                   <div className="font-mono text-sm font-bold text-emerald-700 mt-0.5">
-                    {formatCurrency(gstHold.gstOnHold, currency)}
+                    {formatRoundedCurrency(gstHold.gstOnHold, currency)}
                   </div>
                 </div>
               </div>
@@ -3764,6 +3815,13 @@ export function InvoicesView({
           </div>
         )}
       </Modal>
+
+      <AssignOperatorsModal
+        target={assignTarget}
+        operators={operators}
+        loading={operatorsLoading}
+        onClose={() => setAssignTarget(null)}
+      />
     </div>
   );
 }

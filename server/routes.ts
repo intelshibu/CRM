@@ -47,12 +47,16 @@ import {
 import { coerceCircleName, computeSdWithdrawalReminder } from '../src/lib/sdReminder.ts';
 import {
   filterOperationsByAllowedClients,
+  filterOperationsByOperatorAssignments,
   isClientRestrictedOperator,
   matchesOperatorBankTransaction,
   normalizeAllowedBorrowers,
   normalizeAllowedClients,
   normalizeBankTxOperatorIds,
   normalizeBankTxOperatorNames,
+  normalizeCustomLoanClientNames,
+  normalizeOperatorIds,
+  normalizeOperatorNames,
 } from '../src/lib/clientAccess.ts';
 import { isValidPhotoDataUrl } from '../src/lib/avatarImage.ts';
 import type {
@@ -467,6 +471,8 @@ function buildSanitizedInvoiceFields(input: Record<string, unknown>) {
     gstReleasedDate,
     gstReleasedBankAccountId,
     gstReleasedBankName,
+    operatorIds: normalizeOperatorIds(input.operatorIds),
+    operatorNames: normalizeOperatorNames(input.operatorNames),
   };
 }
 
@@ -697,6 +703,8 @@ export async function ensurePettyCashTable(pool: Pool): Promise<void> {
   const extraCols: [string, string][] = [
     ['loan_id', "ALTER TABLE petty_cash_entries ADD COLUMN loan_id VARCHAR(128) NOT NULL DEFAULT '' AFTER bank_account_name"],
     ['borrower_name', "ALTER TABLE petty_cash_entries ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
+    ['operator_id', "ALTER TABLE petty_cash_entries ADD COLUMN operator_id VARCHAR(128) NOT NULL DEFAULT '' AFTER borrower_name"],
+    ['operator_name', "ALTER TABLE petty_cash_entries ADD COLUMN operator_name VARCHAR(120) NOT NULL DEFAULT '' AFTER operator_id"],
   ];
   for (const [col, ddl] of extraCols) {
     const [rows] = await pool.query<RowDataPacket[]>('SHOW COLUMNS FROM petty_cash_entries LIKE ?', [col]);
@@ -1085,6 +1093,37 @@ export function createApiRouter(): Router {
           'gst_released_bank_name',
           "ALTER TABLE invoices ADD COLUMN gst_released_bank_name VARCHAR(160) NOT NULL DEFAULT '' AFTER gst_released_bank_account_id",
         ],
+        [
+          'workspaces',
+          'custom_loan_client_names',
+          'ALTER TABLE workspaces ADD COLUMN custom_loan_client_names LONGTEXT NULL',
+        ],
+        [
+          'petty_cash_entries',
+          'operator_id',
+          "ALTER TABLE petty_cash_entries ADD COLUMN operator_id VARCHAR(128) NOT NULL DEFAULT ''",
+        ],
+        [
+          'petty_cash_entries',
+          'operator_name',
+          "ALTER TABLE petty_cash_entries ADD COLUMN operator_name VARCHAR(120) NOT NULL DEFAULT ''",
+        ],
+        ...[
+          'work_orders',
+          'purchase_orders',
+          'earnest_money',
+          'security_deposits',
+          'inventory_items',
+          'labour_payments',
+          'vendors',
+          'vendor_transactions',
+          'gst_payments',
+          'project_expenses',
+          'invoices',
+        ].flatMap((tbl): [string, string, string][] => [
+          [tbl, 'operator_ids', `ALTER TABLE ${tbl} ADD COLUMN operator_ids LONGTEXT NULL`],
+          [tbl, 'operator_names', `ALTER TABLE ${tbl} ADD COLUMN operator_names LONGTEXT NULL`],
+        ]),
       ];
       for (const [tbl, col, ddl] of bankLinkMigrations) {
         const [colRows] = await pool.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${tbl} LIKE ?`, [col]);
@@ -2174,6 +2213,9 @@ export function createApiRouter(): Router {
             companyAddress: String(wsRows[0].company_address ?? ''),
             currencyCode: (wsRows[0].currency_code as CurrencyCode) ?? 'INR',
             seeded: Boolean(wsRows[0].seeded),
+            customLoanClientNames: normalizeCustomLoanClientNames(
+              parseJsonArray<string>(wsRows[0].custom_loan_client_names),
+            ),
           }
         : null;
 
@@ -2196,6 +2238,8 @@ export function createApiRouter(): Router {
         fileSize: Number(d.file_size ?? 0),
         hasCloudFile: Boolean(d.has_cloud_file),
         chunkCount: Number(d.chunk_count ?? 0),
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
       }));
 
       const purchaseOrders: PurchaseOrder[] = poRows.map((d) => ({
@@ -2208,6 +2252,8 @@ export function createApiRouter(): Router {
         poAmount: Number(d.po_amount ?? 0),
         description: String(d.description ?? ''),
         status: (d.status as PurchaseOrderStatus) ?? 'Issued',
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
       }));
 
       const earnestMoney: EarnestMoney[] = emdRows.map((d) => ({
@@ -2228,6 +2274,8 @@ export function createApiRouter(): Router {
         fileSize: Number(d.file_size ?? 0),
         hasCloudFile: Boolean(d.has_cloud_file),
         chunkCount: Number(d.chunk_count ?? 0),
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
       }));
 
       const securityDeposits: SecurityDeposit[] = sdRows.map((d) => ({
@@ -2248,6 +2296,8 @@ export function createApiRouter(): Router {
         securityAmount: Number(d.security_amount ?? 0),
         status: (d.status as SecurityDepositStatus) ?? 'Held',
         remarks: String(d.remarks ?? ''),
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
       }));
 
       const inventoryItems: InventoryItem[] = invItemRows.map((d) => ({
@@ -2262,6 +2312,8 @@ export function createApiRouter(): Router {
         unitCost: Number(d.unit_cost ?? 0),
         workOrderNo: String(d.work_order_no ?? ''),
         lastUpdatedDate: String(d.last_updated_date ?? ''),
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
       }));
 
       const labourPayments: LabourPayment[] = labourRows.map((d) => {
@@ -2298,6 +2350,8 @@ export function createApiRouter(): Router {
           bankAccountId: String(d.bank_account_id ?? ''),
           bankAccountName: String(d.bank_account_name ?? ''),
           voucherNo: String(d.voucher_no ?? ''),
+          operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+          operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
         };
       });
 
@@ -2310,6 +2364,8 @@ export function createApiRouter(): Router {
         category: String(d.category ?? ''),
         gstOrTaxId: String(d.gst_or_tax_id ?? ''),
         openingBalance: Number(d.opening_balance ?? 0),
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
       }));
 
       const vendorTransactions: VendorTransaction[] = vtxRows.map((d) => {
@@ -2337,6 +2393,8 @@ export function createApiRouter(): Router {
           bankAccountName: String(d.bank_account_name ?? ''),
           projectExpenseId: String(d.project_expense_id ?? ''),
           description: String(d.description ?? ''),
+          operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+          operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
         };
       });
 
@@ -2359,6 +2417,8 @@ export function createApiRouter(): Router {
         status: coerceProjectExpenseStatus(d.status),
         voucherNo: String(d.voucher_no ?? ''),
         remarks: String(d.remarks ?? ''),
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
       }));
 
       const pettyCashEntries: PettyCashEntry[] = pettyCashRows.map((d) => ({
@@ -2375,6 +2435,8 @@ export function createApiRouter(): Router {
         bankAccountName: String(d.bank_account_name ?? ''),
         loanId: String(d.loan_id ?? ''),
         borrowerName: String(d.borrower_name ?? ''),
+        operatorId: String(d.operator_id ?? ''),
+        operatorName: String(d.operator_name ?? ''),
         remarks: String(d.remarks ?? ''),
       }));
 
@@ -2390,6 +2452,8 @@ export function createApiRouter(): Router {
         bankAccountName: String(d.bank_account_name ?? ''),
         challanNo: String(d.challan_no ?? ''),
         remarks: String(d.remarks ?? ''),
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
       }));
 
       const loans: Loan[] = loanRows.map((d) => {
@@ -2546,6 +2610,8 @@ export function createApiRouter(): Router {
           gstReleasedDate: String(d.gst_released_date ?? ''),
           gstReleasedBankAccountId: String(d.gst_released_bank_account_id ?? ''),
           gstReleasedBankName: String(d.gst_released_bank_name ?? ''),
+          operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+          operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
         };
       });
 
@@ -2649,7 +2715,9 @@ export function createApiRouter(): Router {
             req.authUser!.allowedBorrowers,
             operatorIdentity,
           )
-        : payload;
+        : operatorIdentity !== undefined
+          ? filterOperationsByOperatorAssignments(payload, operatorIdentity)
+          : payload;
       res.setHeader('Cache-Control', 'no-store');
       res.json(scopedPayload);
     }),
@@ -2691,6 +2759,59 @@ export function createApiRouter(): Router {
     }),
   );
 
+  router.patch(
+    '/workspace/custom-loan-clients',
+    asyncHandler(async (req, res) => {
+      const uid = req.authUser!.workspaceOwnerId;
+      const customLoanClientNames = normalizeCustomLoanClientNames(req.body?.customLoanClientNames);
+      await pool.query(
+        `INSERT INTO workspaces (id, owner_id, company_name, company_address, currency_code, seeded, custom_loan_client_names)
+         VALUES (?, ?, 'Shiv Enterprise ERP', '', 'INR', 0, ?)
+         ON DUPLICATE KEY UPDATE custom_loan_client_names = VALUES(custom_loan_client_names)`,
+        [uid, uid, JSON.stringify(customLoanClientNames)],
+      );
+      res.json({ ok: true, customLoanClientNames });
+    }),
+  );
+
+  const operatorCollectionTableMap: Record<string, string> = {
+    'work-orders': 'work_orders',
+    'purchase-orders': 'purchase_orders',
+    'earnest-money': 'earnest_money',
+    'security-deposits': 'security_deposits',
+    inventory: 'inventory_items',
+    'inventory-items': 'inventory_items',
+    'labour-payments': 'labour_payments',
+    vendors: 'vendors',
+    'vendor-transactions': 'vendor_transactions',
+    'gst-payments': 'gst_payments',
+    'project-expenses': 'project_expenses',
+    invoices: 'invoices',
+  };
+
+  router.patch(
+    '/:collection/:id/operators',
+    asyncHandler(async (req, res) => {
+      const table = operatorCollectionTableMap[String(req.params.collection ?? '')];
+      if (!table) {
+        res.status(404).json({ error: 'Unknown operator assignment collection.' });
+        return;
+      }
+      const uid = req.authUser!.workspaceOwnerId;
+      const operatorIds = normalizeOperatorIds(req.body?.operatorIds);
+      const operatorNames = normalizeOperatorNames(req.body?.operatorNames);
+      const [result] = await pool.query<ResultSetHeader>(
+        `UPDATE ${table} SET operator_ids = ?, operator_names = ? WHERE id = ? AND owner_id = ?`,
+        [JSON.stringify(operatorIds), JSON.stringify(operatorNames), req.params.id, uid],
+      );
+      if (result.affectedRows === 0) {
+        res.status(404).json({ error: 'Record not found.' });
+        return;
+      }
+      res.json({ ok: true, operatorIds, operatorNames });
+    }),
+  );
+
   // ---------------------------------------------------------------------------
   // Work Orders
   // ---------------------------------------------------------------------------
@@ -2710,8 +2831,8 @@ export function createApiRouter(): Router {
       const id = makeId('wo');
       await pool.query(
         `INSERT INTO work_orders
-         (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes, file_name, file_type, file_size, has_cloud_file, chunk_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes, file_name, file_type, file_size, has_cloud_file, chunk_count, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -2731,6 +2852,8 @@ export function createApiRouter(): Router {
           toNonNegNumber(b.fileSize ?? 0),
           0,
           0,
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
         ],
       );
       res.status(201).json({ id });
@@ -2821,10 +2944,12 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: 'P.O. Date must use YYYY-MM-DD format.' });
         return;
       }
+      const hasOps = Object.prototype.hasOwnProperty.call(b, 'operatorIds') || Object.prototype.hasOwnProperty.call(b, 'operatorNames');
       const [result] = await pool.query<ResultSetHeader>(
         `UPDATE work_orders SET
           work_order_date = ?, po_number = ?, po_date = ?, title = ?, client_name = ?,
-          contract_value = ?, start_date = ?, target_date = ?, status = ?, notes = ?
+          contract_value = ?, start_date = ?, target_date = ?, status = ?, notes = ?,
+          operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.workOrderDate),
@@ -2837,6 +2962,8 @@ export function createApiRouter(): Router {
           String(b.targetDate),
           String(b.status ?? 'Active'),
           clampString(String(b.notes ?? ''), BLUEPRINT_LIMITS.WorkOrder.notes.maxLength),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
           req.params.id,
           uid,
         ],
@@ -2892,8 +3019,8 @@ export function createApiRouter(): Router {
       const id = makeId('po');
       await pool.query(
         `INSERT INTO purchase_orders
-         (id, owner_id, work_order_id, work_order_no, po_number, po_date, po_amount, description, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, po_number, po_date, po_amount, description, status, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -2904,6 +3031,8 @@ export function createApiRouter(): Router {
           toNonNegNumber(b.poAmount),
           clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.PurchaseOrder.description.maxLength),
           String(b.status ?? 'Issued'),
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
         ],
       );
       res.status(201).json({ id });
@@ -2915,8 +3044,10 @@ export function createApiRouter(): Router {
     asyncHandler(async (req, res) => {
       const uid = req.authUser!.workspaceOwnerId;
       const b = req.body ?? {};
+      const hasOps = Object.prototype.hasOwnProperty.call(b, 'operatorIds') || Object.prototype.hasOwnProperty.call(b, 'operatorNames');
       const [result] = await pool.query<ResultSetHeader>(
-        `UPDATE purchase_orders SET po_number = ?, po_date = ?, po_amount = ?, description = ?, status = ?
+        `UPDATE purchase_orders SET po_number = ?, po_date = ?, po_amount = ?, description = ?, status = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           clampString(String(b.poNumber ?? ''), BLUEPRINT_LIMITS.PurchaseOrder.poNumber.maxLength),
@@ -2924,6 +3055,8 @@ export function createApiRouter(): Router {
           toNonNegNumber(b.poAmount),
           clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.PurchaseOrder.description.maxLength),
           String(b.status ?? 'Issued'),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
           req.params.id,
           uid,
         ],
@@ -2977,8 +3110,8 @@ export function createApiRouter(): Router {
       const id = makeId('emd');
       await pool.query(
         `INSERT INTO earnest_money
-         (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, interest_rate, deposit_date, withdrawn_amount, withdrawal_date, status, remarks, file_name, file_type, file_size, has_cloud_file, chunk_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, interest_rate, deposit_date, withdrawn_amount, withdrawal_date, status, remarks, file_name, file_type, file_size, has_cloud_file, chunk_count, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -2997,6 +3130,8 @@ export function createApiRouter(): Router {
           toNonNegNumber(b.fileSize ?? 0),
           0,
           0,
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
         ],
       );
       res.status(201).json({ id });
@@ -3078,14 +3213,18 @@ export function createApiRouter(): Router {
     '/earnest-money/:id',
     asyncHandler(async (req, res) => {
       const b = req.body ?? {};
+      const hasOps = Object.prototype.hasOwnProperty.call(b, 'operatorIds') || Object.prototype.hasOwnProperty.call(b, 'operatorNames');
       await pool.query(
-        `UPDATE earnest_money SET withdrawn_amount = ?, withdrawal_date = ?, status = ?, remarks = ?
+        `UPDATE earnest_money SET withdrawn_amount = ?, withdrawal_date = ?, status = ?, remarks = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           toNonNegNumber(b.withdrawnAmount),
           String(b.withdrawalDate ?? ''),
           String(b.status ?? 'Held'),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.EarnestMoney.remarks.maxLength),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
           req.params.id,
           req.authUser!.workspaceOwnerId,
         ],
@@ -3131,8 +3270,8 @@ export function createApiRouter(): Router {
       const id = makeId('sd');
       await pool.query(
         `INSERT INTO security_deposits
-         (id, owner_id, work_order_id, work_order_no, po_id, po_number, circle_name, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, po_id, po_number, circle_name, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3151,6 +3290,8 @@ export function createApiRouter(): Router {
           securityAmount,
           String(b.status ?? 'Held'),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
         ],
       );
       res.status(201).json({ id });
@@ -3187,11 +3328,13 @@ export function createApiRouter(): Router {
       }
       const totalBillValue = toNonNegNumber(b.totalBillValue);
       const securityAmount = calculateSecurityAmount(totalBillValue);
+      const hasOps = Object.prototype.hasOwnProperty.call(b, 'operatorIds') || Object.prototype.hasOwnProperty.call(b, 'operatorNames');
       await pool.query(
         `UPDATE security_deposits SET
            work_order_id = ?, work_order_no = ?, po_id = ?, po_number = ?, circle_name = ?, sub_division_name = ?,
            commencement_date = ?, completion_date = ?, cb_no = ?, cb_date = ?, mb_page_no = ?,
-           total_bill_value = ?, security_amount = ?, status = ?, remarks = ?
+           total_bill_value = ?, security_amount = ?, status = ?, remarks = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.workOrderId ?? ''),
@@ -3209,6 +3352,8 @@ export function createApiRouter(): Router {
           securityAmount,
           String(b.status ?? 'Held'),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.SecurityDeposit.remarks.maxLength),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
           req.params.id,
           req.authUser!.workspaceOwnerId,
         ],
@@ -3310,8 +3455,8 @@ export function createApiRouter(): Router {
       const id = makeId('inv');
       await pool.query(
         `INSERT INTO inventory_items
-         (id, owner_id, sku, name, category, unit, quantity, min_threshold, unit_cost, work_order_no, last_updated_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, sku, name, category, unit, quantity, min_threshold, unit_cost, work_order_no, last_updated_date, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3324,6 +3469,8 @@ export function createApiRouter(): Router {
           toNonNegNumber(b.unitCost),
           clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.InventoryItem.workOrderNo.maxLength),
           String(b.lastUpdatedDate ?? todayIsoDate()),
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
         ],
       );
       res.status(201).json({ id });
@@ -3334,9 +3481,11 @@ export function createApiRouter(): Router {
     '/inventory-items/:id',
     asyncHandler(async (req, res) => {
       const b = req.body ?? {};
+      const hasOps = Object.prototype.hasOwnProperty.call(b, 'operatorIds') || Object.prototype.hasOwnProperty.call(b, 'operatorNames');
       await pool.query(
         `UPDATE inventory_items SET
-           sku = ?, name = ?, category = ?, unit = ?, quantity = ?, min_threshold = ?, unit_cost = ?, work_order_no = ?, last_updated_date = ?
+           sku = ?, name = ?, category = ?, unit = ?, quantity = ?, min_threshold = ?, unit_cost = ?, work_order_no = ?, last_updated_date = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           clampString(String(b.sku ?? ''), BLUEPRINT_LIMITS.InventoryItem.sku.maxLength),
@@ -3348,6 +3497,8 @@ export function createApiRouter(): Router {
           toNonNegNumber(b.unitCost),
           clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.InventoryItem.workOrderNo.maxLength),
           String(b.lastUpdatedDate ?? todayIsoDate()),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
           req.params.id,
           req.authUser!.workspaceOwnerId,
         ],
@@ -3418,8 +3569,8 @@ export function createApiRouter(): Router {
 
       await pool.query(
         `INSERT INTO labour_payments
-         (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, bank_account_id, bank_account_name, voucher_no)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, bank_account_id, bank_account_name, voucher_no, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3443,6 +3594,8 @@ export function createApiRouter(): Router {
           bankAccountId,
           bankAccountName,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
         ],
       );
       res.status(201).json({ id });
@@ -3476,12 +3629,14 @@ export function createApiRouter(): Router {
         ? clampString(String(b.bankAccountName ?? ''), 160)
         : '';
 
+      const hasOps = Object.prototype.hasOwnProperty.call(b, 'operatorIds') || Object.prototype.hasOwnProperty.call(b, 'operatorNames');
       await pool.query(
         `UPDATE labour_payments SET
            worker_name = ?, trade = ?, payment_date = ?, days_worked = ?, daily_rate = ?, deductions = ?,
            total_amount = ?, initial_paid = ?, balance_paid_amount = ?, balance_payment_date = ?,
            balance_voucher_no = ?, balance_payments = ?, net_paid = ?, balance_amount = ?,
-           payment_mode = ?, bank_account_id = ?, bank_account_name = ?, voucher_no = ?
+           payment_mode = ?, bank_account_id = ?, bank_account_name = ?, voucher_no = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           clampString(String(b.workerName ?? ''), BLUEPRINT_LIMITS.LabourPayment.workerName.maxLength),
@@ -3502,6 +3657,8 @@ export function createApiRouter(): Router {
           bankAccountId,
           bankAccountName,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.LabourPayment.voucherNo.maxLength),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
           req.params.id,
           req.authUser!.workspaceOwnerId,
         ],
@@ -3532,8 +3689,8 @@ export function createApiRouter(): Router {
       const id = makeId('ven');
       await pool.query(
         `INSERT INTO vendors
-         (id, owner_id, vendor_name, contact_person, phone, category, gst_or_tax_id, opening_balance)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, vendor_name, contact_person, phone, category, gst_or_tax_id, opening_balance, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3543,6 +3700,8 @@ export function createApiRouter(): Router {
           clampString(String(b.category ?? ''), BLUEPRINT_LIMITS.Vendor.category.maxLength),
           clampString(String(b.gstOrTaxId ?? ''), BLUEPRINT_LIMITS.Vendor.gstOrTaxId.maxLength),
           toNonNegNumber(b.openingBalance),
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
         ],
       );
       res.status(201).json({ id });
@@ -3553,9 +3712,11 @@ export function createApiRouter(): Router {
     '/vendors/:id',
     asyncHandler(async (req, res) => {
       const b = req.body ?? {};
+      const hasOps = Object.prototype.hasOwnProperty.call(b, 'operatorIds') || Object.prototype.hasOwnProperty.call(b, 'operatorNames');
       await pool.query(
         `UPDATE vendors SET
-           vendor_name = ?, contact_person = ?, phone = ?, category = ?, gst_or_tax_id = ?, opening_balance = ?
+           vendor_name = ?, contact_person = ?, phone = ?, category = ?, gst_or_tax_id = ?, opening_balance = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           clampString(String(b.vendorName ?? ''), BLUEPRINT_LIMITS.Vendor.vendorName.maxLength),
@@ -3564,6 +3725,8 @@ export function createApiRouter(): Router {
           clampString(String(b.category ?? ''), BLUEPRINT_LIMITS.Vendor.category.maxLength),
           clampString(String(b.gstOrTaxId ?? ''), BLUEPRINT_LIMITS.Vendor.gstOrTaxId.maxLength),
           toNonNegNumber(b.openingBalance),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
           req.params.id,
           req.authUser!.workspaceOwnerId,
         ],
@@ -3611,8 +3774,8 @@ export function createApiRouter(): Router {
       const id = makeId('vtx');
       await pool.query(
         `INSERT INTO vendor_transactions
-         (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, project_expense_id, description)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, project_expense_id, description, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3630,6 +3793,8 @@ export function createApiRouter(): Router {
           bankAccountName,
           projectExpenseId,
           clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
         ],
       );
       res.status(201).json({ id });
@@ -3664,11 +3829,13 @@ export function createApiRouter(): Router {
           )
         : null;
 
+      const hasOps = Object.prototype.hasOwnProperty.call(b, 'operatorIds') || Object.prototype.hasOwnProperty.call(b, 'operatorNames');
       await pool.query(
         `UPDATE vendor_transactions SET
            work_order_no = ?, tx_type = ?, tx_date = ?, amount = ?, base_amount = ?, gst_amount = ?,
            reference_no = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?,
-           project_expense_id = COALESCE(?, project_expense_id), description = ?
+           project_expense_id = COALESCE(?, project_expense_id), description = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.VendorTransaction.workOrderNo.maxLength),
@@ -3683,6 +3850,8 @@ export function createApiRouter(): Router {
           bankAccountName,
           projectExpenseId,
           clampString(String(b.description ?? ''), BLUEPRINT_LIMITS.VendorTransaction.description.maxLength),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
           req.params.id,
           req.authUser!.workspaceOwnerId,
         ],
@@ -3731,8 +3900,8 @@ export function createApiRouter(): Router {
       const id = makeId('exp');
       await pool.query(
         `INSERT INTO project_expenses
-         (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, vendor_allocations, status, voucher_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, vendor_allocations, status, voucher_no, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3752,6 +3921,8 @@ export function createApiRouter(): Router {
           b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
         ],
       );
       res.status(201).json({ id });
@@ -3780,10 +3951,12 @@ export function createApiRouter(): Router {
         ? clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.ProjectExpense.borrowerName.maxLength)
         : '';
       const vendorAllocations = sanitizeProjectExpenseVendorAllocations(b.vendorAllocations);
+      const hasOps = Object.prototype.hasOwnProperty.call(b, 'operatorIds') || Object.prototype.hasOwnProperty.call(b, 'operatorNames');
       await pool.query(
         `UPDATE project_expenses SET
            work_order_id = ?, work_order_no = ?, expense_date = ?, category = ?, title = ?, paid_to = ?,
-           amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, loan_id = ?, borrower_name = ?, vendor_allocations = ?, status = ?, voucher_no = ?, remarks = ?
+           amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, loan_id = ?, borrower_name = ?, vendor_allocations = ?, status = ?, voucher_no = ?, remarks = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.workOrderId ?? ''),
@@ -3802,6 +3975,8 @@ export function createApiRouter(): Router {
           b.status,
           clampString(String(b.voucherNo ?? ''), BLUEPRINT_LIMITS.ProjectExpense.voucherNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.ProjectExpense.remarks.maxLength),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
           req.params.id,
           req.authUser!.workspaceOwnerId,
         ],
@@ -3838,23 +4013,33 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: 'Entry type must be Cash In or Cash Out.' });
         return;
       }
-      const bankAccountId =
-        b.entryType === 'Cash In' ? clampString(String(b.bankAccountId ?? ''), 128) : '';
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
       const bankAccountName = bankAccountId
         ? clampString(String(b.bankAccountName ?? ''), 160)
         : '';
-      const loanId =
-        b.entryType === 'Cash In'
-          ? clampString(String(b.loanId ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength)
-          : '';
+      const loanId = clampString(
+        String(b.loanId ?? ''),
+        BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength,
+      );
       const borrowerName = loanId
-        ? clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength)
+        ? clampString(
+            String(b.borrowerName ?? ''),
+            BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength,
+          )
         : '';
+      const operatorId = clampString(
+        String(b.operatorId ?? ''),
+        BLUEPRINT_LIMITS.PettyCashEntry.operatorId.maxLength,
+      );
+      const operatorName = clampString(
+        String(b.operatorName ?? ''),
+        BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength,
+      );
       const id = makeId('pc');
       await pool.query(
         `INSERT INTO petty_cash_entries
-         (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, loan_id, borrower_name, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, loan_id, borrower_name, operator_id, operator_name, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3869,6 +4054,8 @@ export function createApiRouter(): Router {
           bankAccountName,
           loanId,
           borrowerName,
+          operatorId,
+          operatorName,
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
         ],
       );
@@ -3889,22 +4076,32 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: 'Entry type must be Cash In or Cash Out.' });
         return;
       }
-      const bankAccountId =
-        b.entryType === 'Cash In' ? clampString(String(b.bankAccountId ?? ''), 128) : '';
+      const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
       const bankAccountName = bankAccountId
         ? clampString(String(b.bankAccountName ?? ''), 160)
         : '';
-      const loanId =
-        b.entryType === 'Cash In'
-          ? clampString(String(b.loanId ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength)
-          : '';
+      const loanId = clampString(
+        String(b.loanId ?? ''),
+        BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength,
+      );
       const borrowerName = loanId
-        ? clampString(String(b.borrowerName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength)
+        ? clampString(
+            String(b.borrowerName ?? ''),
+            BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength,
+          )
         : '';
+      const operatorId = clampString(
+        String(b.operatorId ?? ''),
+        BLUEPRINT_LIMITS.PettyCashEntry.operatorId.maxLength,
+      );
+      const operatorName = clampString(
+        String(b.operatorName ?? ''),
+        BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength,
+      );
       await pool.query(
         `UPDATE petty_cash_entries SET
            entry_date = ?, entry_type = ?, category = ?, title = ?, party_name = ?,
-           amount = ?, voucher_no = ?, bank_account_id = ?, bank_account_name = ?, loan_id = ?, borrower_name = ?, remarks = ?
+           amount = ?, voucher_no = ?, bank_account_id = ?, bank_account_name = ?, loan_id = ?, borrower_name = ?, operator_id = ?, operator_name = ?, remarks = ?
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.entryDate),
@@ -3918,6 +4115,8 @@ export function createApiRouter(): Router {
           bankAccountName,
           loanId,
           borrowerName,
+          operatorId,
+          operatorName,
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
           req.params.id,
           req.authUser!.workspaceOwnerId,
@@ -3958,8 +4157,8 @@ export function createApiRouter(): Router {
       const id = makeId('gstp');
       await pool.query(
         `INSERT INTO gst_payments
-         (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, bank_account_id, bank_account_name, challan_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, bank_account_id, bank_account_name, challan_no, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -3972,6 +4171,8 @@ export function createApiRouter(): Router {
           bankAccountName,
           clampString(String(b.challanNo ?? ''), BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
         ],
       );
       res.status(201).json({ id });
@@ -3990,10 +4191,12 @@ export function createApiRouter(): Router {
       const bankAccountName = bankAccountId
         ? clampString(String(b.bankAccountName ?? ''), 160)
         : '';
+      const hasOps = Object.prototype.hasOwnProperty.call(b, 'operatorIds') || Object.prototype.hasOwnProperty.call(b, 'operatorNames');
       await pool.query(
         `UPDATE gst_payments SET
            work_order_id = ?, work_order_no = ?, payment_date = ?, amount = ?, payment_mode = ?,
-           bank_account_id = ?, bank_account_name = ?, challan_no = ?, remarks = ?
+           bank_account_id = ?, bank_account_name = ?, challan_no = ?, remarks = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.workOrderId ?? ''),
@@ -4005,6 +4208,8 @@ export function createApiRouter(): Router {
           bankAccountName,
           clampString(String(b.challanNo ?? ''), BLUEPRINT_LIMITS.GstPayment.challanNo.maxLength),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.GstPayment.remarks.maxLength),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
           req.params.id,
           req.authUser!.workspaceOwnerId,
         ],
@@ -4749,8 +4954,8 @@ export function createApiRouter(): Router {
 
       await pool.query(
         `INSERT INTO invoices
-         (id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date, supplier_name, supplier_address, supplier_gstin, supplier_pan, supplier_state, supplier_state_code, supplier_contact, billed_to_name, billed_to_address, billed_to_gstin, billed_to_pan, buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date, date_of_completion, po_no, po_date, items, total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words, bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status, gst_hold_status, gst_hold_amount, gst_released_date, gst_released_bank_account_id, gst_released_bank_name)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date, supplier_name, supplier_address, supplier_gstin, supplier_pan, supplier_state, supplier_state_code, supplier_contact, billed_to_name, billed_to_address, billed_to_gstin, billed_to_pan, buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date, date_of_completion, po_no, po_date, items, total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words, bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status, gst_hold_status, gst_hold_amount, gst_released_date, gst_released_bank_account_id, gst_released_bank_name, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -4796,6 +5001,8 @@ export function createApiRouter(): Router {
           fields.gstReleasedDate,
           fields.gstReleasedBankAccountId,
           fields.gstReleasedBankName,
+          JSON.stringify(fields.operatorIds),
+          JSON.stringify(fields.operatorNames),
         ],
       );
       res.status(201).json({ id });
@@ -4820,7 +5027,9 @@ export function createApiRouter(): Router {
         return;
       }
 
-      const fields = buildSanitizedInvoiceFields((req.body ?? {}) as Record<string, unknown>);
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const fields = buildSanitizedInvoiceFields(body);
+      const hasOps = Object.prototype.hasOwnProperty.call(body, 'operatorIds') || Object.prototype.hasOwnProperty.call(body, 'operatorNames');
       await pool.query(
         `UPDATE invoices SET
            work_order_id = ?, work_order_no = ?, invoice_no = ?, invoice_date = ?, supplier_name = ?,
@@ -4833,7 +5042,8 @@ export function createApiRouter(): Router {
            amount_in_words = ?, bank_name = ?, bank_account_no = ?, bank_ifsc = ?,
            jurisdiction_note = ?, certification_note = ?, status = ?,
            gst_hold_status = ?, gst_hold_amount = ?, gst_released_date = ?,
-           gst_released_bank_account_id = ?, gst_released_bank_name = ?
+           gst_released_bank_account_id = ?, gst_released_bank_name = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
          WHERE id = ? AND owner_id = ?`,
         [
           fields.workOrderId,
@@ -4878,6 +5088,8 @@ export function createApiRouter(): Router {
           fields.gstReleasedDate,
           fields.gstReleasedBankAccountId,
           fields.gstReleasedBankName,
+          hasOps ? JSON.stringify(fields.operatorIds) : null,
+          hasOps ? JSON.stringify(fields.operatorNames) : null,
           req.params.id,
           uid,
         ],

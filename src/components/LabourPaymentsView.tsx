@@ -11,6 +11,7 @@ import { exportLabourPaymentsExcel } from '../lib/excelExport';
 import { formatCurrency, todayIsoDate } from '../lib/format';
 import { exportLabourPaymentsPdf } from '../lib/pdfExport';
 import { BLUEPRINT_LIMITS, round2 } from '../lib/validation';
+import type { WorkspaceMember } from '../types/domain';
 import type {
   BalancePaymentEntry,
   BankAccount,
@@ -21,6 +22,12 @@ import type {
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
+import {
+  AssignOperatorsModal,
+  OperatorBadges,
+  OperatorMultiSelect,
+  type AssignOperatorsTarget,
+} from './OperatorMultiSelect';
 
 interface LabourPaymentsViewProps {
   uid: string;
@@ -28,6 +35,8 @@ interface LabourPaymentsViewProps {
   workOrders: WorkOrder[];
   labourPayments: LabourPayment[];
   bankAccounts: BankAccount[];
+  operators?: WorkspaceMember[];
+  operatorsLoading?: boolean;
   readOnly?: boolean;
 }
 
@@ -45,6 +54,8 @@ export function LabourPaymentsView({
   workOrders,
   labourPayments,
   bankAccounts,
+  operators = [],
+  operatorsLoading = false,
   readOnly = false,
 }: LabourPaymentsViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -53,6 +64,7 @@ export function LabourPaymentsView({
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<LabourPayment | null>(null);
@@ -67,6 +79,8 @@ export function LabourPaymentsView({
     paymentMode: 'Bank Transfer' as PaymentMode,
     bankAccountId: '',
     voucherNo: '',
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -144,7 +158,8 @@ export function LabourPaymentsView({
           p.balanceVoucherNo.toLowerCase().includes(q) ||
           p.balancePayments.some(
             (bp) => bp.voucherNo.toLowerCase().includes(q) || bp.paymentDate.includes(q),
-          )
+          ) ||
+          (p.operatorNames ?? []).some((n) => n.toLowerCase().includes(q))
         );
       })
       .sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
@@ -171,6 +186,8 @@ export function LabourPaymentsView({
       paymentMode: 'Bank Transfer',
       bankAccountId: activeBankAccounts[0]?.id ?? '',
       voucherNo: `LAB-${String(labourPayments.length + 101)}`,
+      operatorIds: [],
+      operatorNames: [],
     });
     setError(null);
     setModalOpen(true);
@@ -195,6 +212,8 @@ export function LabourPaymentsView({
       paymentMode: p.paymentMode,
       bankAccountId: p.bankAccountId || '',
       voucherNo: p.voucherNo,
+      operatorIds: Array.isArray(p.operatorIds) ? p.operatorIds : [],
+      operatorNames: Array.isArray(p.operatorNames) ? p.operatorNames : [],
     });
     setError(null);
     setModalOpen(true);
@@ -437,6 +456,8 @@ export function LabourPaymentsView({
           bankAccountId: topBankId,
           bankAccountName: topBankName,
           voucherNo: form.voucherNo,
+          operatorIds: form.operatorIds,
+          operatorNames: form.operatorNames,
         });
       } else if (wo) {
         await createLabourPayment(uid, {
@@ -460,6 +481,8 @@ export function LabourPaymentsView({
           bankAccountId: topBankId,
           bankAccountName: topBankName,
           voucherNo: form.voucherNo,
+          operatorIds: form.operatorIds,
+          operatorNames: form.operatorNames,
         });
       }
       setModalOpen(false);
@@ -633,6 +656,21 @@ export function LabourPaymentsView({
                         {p.bankAccountName ? (
                           <span className="text-blue-700"> · {p.bankAccountName}</span>
                         ) : null}
+                      </div>
+                      <div className="mt-1">
+                        <OperatorBadges
+                          names={p.operatorNames}
+                          canEdit={!readOnly}
+                          onClick={() =>
+                            setAssignTarget({
+                              collection: 'labour-payments',
+                              id: p.id,
+                              label: p.workerName || p.workOrderNo,
+                              operatorIds: p.operatorIds,
+                              operatorNames: p.operatorNames,
+                            })
+                          }
+                        />
                       </div>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
@@ -1014,6 +1052,16 @@ export function LabourPaymentsView({
             )}
           </div>
 
+          <OperatorMultiSelect
+            operators={operators}
+            selectedIds={form.operatorIds}
+            onChange={(operatorIds, operatorNames) =>
+              setForm((prev) => ({ ...prev, operatorIds, operatorNames }))
+            }
+            loading={operatorsLoading}
+            disabled={saving}
+          />
+
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
               type="button"
@@ -1272,6 +1320,13 @@ export function LabourPaymentsView({
           </form>
         )}
       </Modal>
+
+      <AssignOperatorsModal
+        target={assignTarget}
+        operators={operators}
+        loading={operatorsLoading}
+        onClose={() => setAssignTarget(null)}
+      />
     </div>
   );
 }

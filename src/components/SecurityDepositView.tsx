@@ -31,6 +31,7 @@ import {
   type SdWithdrawalReminder,
 } from '../lib/sdReminder';
 import { BLUEPRINT_LIMITS, calculateSecurityAmount } from '../lib/validation';
+import type { WorkspaceMember } from '../types/domain';
 import type {
   CircleName,
   CurrencyCode,
@@ -42,6 +43,12 @@ import type {
   WorkspaceProfile,
 } from '../types/domain';
 import { Modal } from './Modal';
+import {
+  AssignOperatorsModal,
+  OperatorBadges,
+  OperatorMultiSelect,
+  type AssignOperatorsTarget,
+} from './OperatorMultiSelect';
 
 interface SecurityDepositViewProps {
   uid: string;
@@ -50,6 +57,8 @@ interface SecurityDepositViewProps {
   purchaseOrders: PurchaseOrder[];
   securityDeposits: SecurityDeposit[];
   invoices: Invoice[];
+  operators?: WorkspaceMember[];
+  operatorsLoading?: boolean;
   readOnly?: boolean;
 }
 
@@ -60,6 +69,8 @@ export function SecurityDepositView({
   purchaseOrders,
   securityDeposits,
   invoices,
+  operators = [],
+  operatorsLoading = false,
   readOnly = false,
 }: SecurityDepositViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -67,6 +78,7 @@ export function SecurityDepositView({
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [woFilter, setWoFilter] = useState<string>('ALL');
   const [circleFilter, setCircleFilter] = useState<string>('ALL');
+  const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<SecurityDeposit | null>(null);
@@ -83,6 +95,8 @@ export function SecurityDepositView({
     totalBillValue: '',
     status: 'Held' as SecurityDepositStatus | '',
     remarks: '',
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
   });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -227,7 +241,8 @@ export function SecurityDepositView({
           entry.subDivisionName.toLowerCase().includes(q) ||
           entry.cbNo.toLowerCase().includes(q) ||
           entry.mbPageNo.toLowerCase().includes(q) ||
-          entry.remarks.toLowerCase().includes(q)
+          entry.remarks.toLowerCase().includes(q) ||
+          (entry.operatorNames ?? []).some((n) => n.toLowerCase().includes(q))
         );
       })
       .sort((a, b) => {
@@ -280,6 +295,8 @@ export function SecurityDepositView({
       totalBillValue: '',
       status: 'Held',
       remarks: '',
+      operatorIds: [],
+      operatorNames: [],
     });
     setFormError(null);
     setModalOpen(true);
@@ -317,6 +334,8 @@ export function SecurityDepositView({
       totalBillValue: resolvedBillValue,
       status: entry.status,
       remarks: entry.remarks,
+      operatorIds: Array.isArray(entry.operatorIds) ? entry.operatorIds : [],
+      operatorNames: Array.isArray(entry.operatorNames) ? entry.operatorNames : [],
     });
     setFormError(null);
     setModalOpen(true);
@@ -418,6 +437,8 @@ export function SecurityDepositView({
         totalBillValue,
         status: form.status as SecurityDepositStatus,
         remarks: form.remarks,
+        operatorIds: form.operatorIds,
+        operatorNames: form.operatorNames,
       };
       if (editingEntry) {
         await updateSecurityDeposit(editingEntry.id, payload);
@@ -752,6 +773,21 @@ export function SecurityDepositView({
                         </div>
                         <div className="font-mono text-xs text-slate-600">
                           P.O.: {entry.poNumber || '—'}
+                        </div>
+                        <div className="mt-1">
+                          <OperatorBadges
+                            names={entry.operatorNames}
+                            canEdit={!readOnly}
+                            onClick={() =>
+                              setAssignTarget({
+                                collection: 'security-deposits',
+                                id: entry.id,
+                                label: entry.workOrderNo || entry.poNumber || 'SD Entry',
+                                operatorIds: entry.operatorIds,
+                                operatorNames: entry.operatorNames,
+                              })
+                            }
+                          />
                         </div>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
@@ -1158,6 +1194,16 @@ export function SecurityDepositView({
             </div>
           </div>
 
+          <OperatorMultiSelect
+            operators={operators}
+            selectedIds={form.operatorIds}
+            onChange={(operatorIds, operatorNames) =>
+              setForm((prev) => ({ ...prev, operatorIds, operatorNames }))
+            }
+            loading={operatorsLoading}
+            disabled={saving}
+          />
+
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
               type="button"
@@ -1176,6 +1222,13 @@ export function SecurityDepositView({
           </div>
         </form>
       </Modal>
+
+      <AssignOperatorsModal
+        target={assignTarget}
+        operators={operators}
+        loading={operatorsLoading}
+        onClose={() => setAssignTarget(null)}
+      />
     </div>
   );
 }
