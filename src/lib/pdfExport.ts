@@ -3088,7 +3088,7 @@ export async function exportBankStatementPdf(
 
   reportTable(doc, {
     startY: tableStartY,
-    head: [['Date', 'Bank Account', 'Source & Particulars', 'Mode / Ref', 'Debit (-)', 'Credit (+)']],
+    head: [['Date', 'Bank Account', 'Source & Particulars', 'Client Name', 'Mode / Ref', 'Debit (-)', 'Credit (+)']],
     body: [
       ...entries.map((r) => {
         const opsText =
@@ -3105,6 +3105,7 @@ export async function exportBankStatementPdf(
           r.date || '-',
           r.bankAccountName,
           details,
+          r.clientName || '-',
           modeRef,
           r.txType === 'Debit' ? formatPdfCurrency(r.amount, currency) : '-',
           r.txType === 'Credit' ? formatPdfCurrency(r.amount, currency) : '-',
@@ -3115,16 +3116,17 @@ export async function exportBankStatementPdf(
         `${entries.length} Tx`,
         `Net: ${netMovement >= 0 ? '+' : '-'}${formatPdfCurrency(Math.abs(netMovement), currency)}`,
         '',
+        '',
         formatPdfCurrency(totalDebit, currency),
         formatPdfCurrency(totalCredit, currency),
       ],
     ],
-    styles: { fontSize: 6.8, cellPadding: 3.8 },
-    headStyles: { fontSize: 6.8 },
+    styles: { fontSize: 6.7, cellPadding: 3.6 },
+    headStyles: { fontSize: 6.7 },
     columnStyles: {
-      0: { halign: 'center', cellWidth: 52 },
-      4: { halign: 'right' },
+      0: { halign: 'center', cellWidth: 50 },
       5: { halign: 'right' },
+      6: { halign: 'right' },
     },
   });
 

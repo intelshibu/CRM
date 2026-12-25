@@ -528,6 +528,7 @@ export interface BankStatementExportRow {
   bankAccountName: string;
   source: string;
   particulars: string;
+  clientName?: string;
   paymentMode: string;
   referenceNo: string;
   txType: BankTxType;

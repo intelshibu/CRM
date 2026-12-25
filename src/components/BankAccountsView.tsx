@@ -49,6 +49,7 @@ import type {
   PettyCashEntry,
   ProjectExpense,
   VendorTransaction,
+  WorkOrder,
   WorkspaceMember,
   WorkspaceProfile,
 } from '../types/domain';
@@ -58,6 +59,7 @@ interface BankAccountsViewProps {
   uid: string;
   currentUser?: AppUser | null;
   workspace: WorkspaceProfile | null;
+  workOrders?: WorkOrder[];
   bankAccounts: BankAccount[];
   bankTransactions?: BankTransaction[];
   invoices?: Invoice[];
@@ -81,6 +83,7 @@ interface StatementRow {
   amount: number;
   source: string;
   particulars: string;
+  clientName: string;
   paymentMode: string;
   referenceNo: string;
   manualTx?: BankTransaction;
@@ -117,6 +120,7 @@ export function BankAccountsView({
   uid,
   currentUser = null,
   workspace,
+  workOrders = [],
   bankAccounts,
   bankTransactions = [],
   invoices = [],
@@ -312,6 +316,28 @@ export function BankAccountsView({
     const loanExpenseProjectIds = new Set<string>(
       loanExpenses.map((le) => le.projectExpenseId || '').filter(Boolean),
     );
+    const workOrderById = new Map<string, WorkOrder>();
+    const workOrderByNo = new Map<string, WorkOrder>();
+    for (const wo of workOrders) {
+      workOrderById.set(wo.id, wo);
+      if (wo.workOrderNo) {
+        workOrderByNo.set(wo.workOrderNo.trim().toLowerCase(), wo);
+      }
+    }
+    const resolveClientName = (workOrderId?: string, workOrderNo?: string, fallback?: string): string => {
+      const byId = workOrderId ? workOrderById.get(workOrderId) : undefined;
+      if (byId) return (byId.clientName || byId.title || byId.workOrderNo || '').trim();
+      const trimmedNo = String(workOrderNo ?? '').trim();
+      if (trimmedNo) {
+        const byNo = workOrderByNo.get(trimmedNo.toLowerCase());
+        if (byNo) return (byNo.clientName || byNo.title || byNo.workOrderNo || '').trim();
+      }
+      return String(fallback ?? '').trim();
+    };
+    const projectExpById = new Map<string, ProjectExpense>();
+    for (const exp of projectExpenses) {
+      projectExpById.set(exp.id, exp);
+    }
 
     // 1. Manual Credit / Debit entries recorded directly in Bank Accounts
     // Admin sees all; Operators only see entries explicitly assigned to them
@@ -326,6 +352,7 @@ export function BankAccountsView({
         amount: round2(Number(tx.amount) || 0),
         source: tx.txType === 'Credit' ? 'Manual Credit' : 'Manual Debit',
         particulars: tx.description || (tx.txType === 'Credit' ? 'Manual bank credit' : 'Manual bank debit'),
+        clientName: '',
         paymentMode: tx.paymentMode || 'Bank Transfer',
         referenceNo: tx.referenceNo || '',
         manualTx: tx,
@@ -348,6 +375,7 @@ export function BankAccountsView({
             amount: amt,
             source: 'Invoice GST Release',
             particulars: `${inv.billedToName || 'Client'} · ${inv.invoiceNo}${inv.workOrderNo ? ` (${inv.workOrderNo})` : ''}`,
+            clientName: resolveClientName(inv.workOrderId, inv.workOrderNo, inv.billedToName),
             paymentMode: 'Bank Transfer',
             referenceNo: inv.invoiceNo || '',
           });
@@ -375,6 +403,7 @@ export function BankAccountsView({
         ) {
           continue;
         }
+        const linkedExp = vtx.projectExpenseId ? projectExpById.get(vtx.projectExpenseId) : undefined;
         rows.push({
           id: `vendor-${vtx.id}`,
           date: vtx.txDate || '',
@@ -384,6 +413,7 @@ export function BankAccountsView({
           amount: round2(Number(vtx.amount) || 0),
           source: 'Vendor Payment',
           particulars: `${vtx.vendorName || 'Vendor'}${vtx.description ? ` — ${vtx.description}` : ''}`,
+          clientName: resolveClientName(linkedExp?.workOrderId, linkedExp?.workOrderNo || vtx.workOrderNo),
           paymentMode: vtx.paymentMode || 'Bank Transfer',
           referenceNo: vtx.referenceNo || '',
         });
@@ -392,6 +422,7 @@ export function BankAccountsView({
 
     // 4. Labour Payments (initial paid + balance installments) paid from bank (Debit)
     for (const lp of labourPayments) {
+      const lpClientName = resolveClientName(lp.workOrderId, lp.workOrderNo);
       const initialAmt = round2(Number(lp.initialPaid) || 0);
       if (lp.bankAccountId && initialAmt > 0) {
         rows.push({
@@ -403,6 +434,7 @@ export function BankAccountsView({
           amount: initialAmt,
           source: 'Labour Payment',
           particulars: `${lp.workerName || 'Worker'}${lp.trade ? ` (${lp.trade})` : ''}${lp.workOrderNo ? ` · ${lp.workOrderNo}` : ''}`,
+          clientName: lpClientName,
           paymentMode: lp.paymentMode || 'Bank Transfer',
           referenceNo: lp.voucherNo || '',
         });
@@ -420,6 +452,7 @@ export function BankAccountsView({
             amount: bpAmt,
             source: 'Labour Balance Paid',
             particulars: `${lp.workerName || 'Worker'}${lp.workOrderNo ? ` · ${lp.workOrderNo}` : ''}`,
+            clientName: lpClientName,
             paymentMode: bp.paymentMode || lp.paymentMode || 'Bank Transfer',
             referenceNo: bp.voucherNo || '',
           });
@@ -440,15 +473,14 @@ export function BankAccountsView({
         amount: amt,
         source: 'GST Payment',
         particulars: `${gp.workOrderNo || 'GST Challan'}${gp.remarks ? ` — ${gp.remarks}` : ''}`,
+        clientName: resolveClientName(gp.workOrderId, gp.workOrderNo),
         paymentMode: gp.paymentMode || 'Bank Transfer',
         referenceNo: gp.challanNo || '',
       });
     }
 
     // 6. Project Expenses paid from bank (Debit)
-    const projectExpById = new Map<string, ProjectExpense>();
     for (const exp of projectExpenses) {
-      projectExpById.set(exp.id, exp);
       const amt = round2(Number(exp.amount) || 0);
       if (exp.status === 'Paid' && exp.bankAccountId && amt > 0) {
         rows.push({
@@ -460,6 +492,7 @@ export function BankAccountsView({
           amount: amt,
           source: 'Project Expense',
           particulars: `${exp.title || exp.category}${exp.paidTo ? ` · ${exp.paidTo}` : ''}${exp.workOrderNo ? ` (${exp.workOrderNo})` : ''}`,
+          clientName: resolveClientName(exp.workOrderId, exp.workOrderNo, exp.borrowerName),
           paymentMode: exp.paymentMode || 'Bank Transfer',
           referenceNo: exp.voucherNo || '',
         });
@@ -480,6 +513,7 @@ export function BankAccountsView({
           amount: amt,
           source: pc.entryType === 'Cash Out' ? 'Daily Expense' : 'Cash Funded',
           particulars: `${pc.title || pc.category}${pc.partyName ? ` · ${pc.partyName}` : ''}`,
+          clientName: (pc.borrowerName || '').trim(),
           paymentMode: pc.entryType === 'Cash Out' ? 'Bank Transfer' : 'Cash',
           referenceNo: pc.voucherNo || '',
         });
@@ -499,6 +533,7 @@ export function BankAccountsView({
           amount: loanAmt,
           source: 'Loan Received',
           particulars: `${loan.borrowerName || 'Borrower'}${loan.paymentDetails ? ` — ${loan.paymentDetails}` : ''}`,
+          clientName: (loan.borrowerName || '').trim(),
           paymentMode: loan.paymentMode || 'Bank Transfer',
           referenceNo: loan.customFieldValue || '',
         });
@@ -516,6 +551,7 @@ export function BankAccountsView({
             amount: repAmt,
             source: 'Loan Repayment',
             particulars: `${loan.borrowerName || 'Borrower'}`,
+            clientName: (loan.borrowerName || '').trim(),
             paymentMode: rep.paymentMode || 'Bank Transfer',
             referenceNo: loan.customFieldValue || '',
           });
@@ -542,6 +578,7 @@ export function BankAccountsView({
         amount: amt,
         source: 'Loan Expense',
         particulars: `${le.borrowerName || 'Borrower'} · ${le.title || le.expenseType}${le.paidTo ? ` (${le.paidTo})` : ''}`,
+        clientName: (le.clientName || '').trim() || resolveClientName(le.workOrderId, le.workOrderNo, le.borrowerName),
         paymentMode: le.paymentMode || 'Bank Transfer',
         referenceNo: le.workOrderNo || '',
       });
@@ -554,6 +591,7 @@ export function BankAccountsView({
     });
   }, [
     bankNameById,
+    workOrders,
     visibleBankTransactions,
     invoices,
     vendorTransactions,
@@ -578,6 +616,7 @@ export function BankAccountsView({
         row.bankAccountName.toLowerCase().includes(q) ||
         row.source.toLowerCase().includes(q) ||
         row.particulars.toLowerCase().includes(q) ||
+        row.clientName.toLowerCase().includes(q) ||
         row.paymentMode.toLowerCase().includes(q) ||
         row.referenceNo.toLowerCase().includes(q) ||
         row.date.includes(q)
@@ -824,6 +863,7 @@ export function BankAccountsView({
       bankAccountName: row.bankAccountName,
       source: row.source,
       particulars: row.particulars,
+      clientName: row.clientName,
       paymentMode: row.paymentMode,
       referenceNo: row.referenceNo,
       txType: row.txType,
@@ -1395,6 +1435,7 @@ export function BankAccountsView({
                 <th className="py-2.5 px-3.5 whitespace-nowrap">Date</th>
                 <th className="py-2.5 px-3.5 whitespace-nowrap">Bank Account</th>
                 <th className="py-2.5 px-3.5">Particulars &amp; Source</th>
+                <th className="py-2.5 px-3.5 whitespace-nowrap">Client Name</th>
                 <th className="py-2.5 px-3.5 whitespace-nowrap">Mode / Ref</th>
                 <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Debit (−)</th>
                 <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Credit (+)</th>
@@ -1405,7 +1446,7 @@ export function BankAccountsView({
               {filteredStatement.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={readOnly ? 6 : 7}
+                    colSpan={readOnly ? 7 : 8}
                     className="py-10 px-4 text-center text-sm text-slate-500"
                   >
                     No bank transactions found for the selected filters or date range.
@@ -1448,6 +1489,9 @@ export function BankAccountsView({
                         {row.particulars || '—'}
                       </div>
                     </td>
+                    <td className="py-2.5 px-3.5 text-slate-700 max-w-[200px]">
+                      {row.clientName || '—'}
+                    </td>
                     <td className="py-2.5 px-3.5 whitespace-nowrap">
                       <div className="text-slate-700">{row.paymentMode}</div>
                       {row.referenceNo && (
@@ -1486,7 +1530,7 @@ export function BankAccountsView({
             {filteredStatement.length > 0 && (
               <tfoot>
                 <tr className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
-                  <td colSpan={4} className="py-2.5 px-3.5">
+                  <td colSpan={5} className="py-2.5 px-3.5">
                     Statement Totals ({filteredStatement.length} Transactions)
                   </td>
                   <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-red-700 whitespace-nowrap">

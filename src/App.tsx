@@ -657,6 +657,7 @@ function DashboardShell() {
               uid={workspaceUid || user.uid}
               currentUser={user}
               workspace={ops.workspace}
+              workOrders={ops.workOrders}
               bankAccounts={ops.bankAccounts}
               bankTransactions={ops.bankTransactions}
               invoices={ops.invoices}

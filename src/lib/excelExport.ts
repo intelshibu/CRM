@@ -1449,6 +1449,7 @@ export function exportBankStatementExcel(
       'Bank Account',
       'Source',
       'Particulars',
+      'Client Name',
       'Payment Mode',
       'Reference No',
       'Operators',
@@ -1461,6 +1462,7 @@ export function exportBankStatementExcel(
       r.bankAccountName,
       r.source,
       r.particulars || '-',
+      r.clientName || '-',
       r.paymentMode || '-',
       r.referenceNo || '-',
       Array.isArray(r.operatorNames) && r.operatorNames.length > 0
@@ -1475,6 +1477,7 @@ export function exportBankStatementExcel(
       '',
       `${entries.length} Transactions`,
       `Net Movement: ${netMovement >= 0 ? '+' : '-'}${Math.abs(netMovement).toFixed(2)}`,
+      '',
       '',
       '',
       '',
