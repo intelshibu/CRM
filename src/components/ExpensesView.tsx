@@ -59,6 +59,8 @@ function getEntryOperatorNames(entry: PettyCashEntry): string[] {
   return single ? [single] : [];
 }
 
+const NO_LOAN_OPTION = '__NONE__';
+
 const DAILY_EXPENSE_CATEGORIES = [
   'Office & Tea',
   'Local Conveyance',
@@ -306,7 +308,7 @@ export function ExpensesView({
       amount: String(entry.amount),
       voucherNo: entry.voucherNo,
       bankAccountId: entry.bankAccountId || '',
-      loanId: entry.loanId || '',
+      loanId: entry.loanId || NO_LOAN_OPTION,
       operatorIds: existingIds,
       operatorNames: existingNames,
       remarks: entry.remarks,
@@ -363,9 +365,15 @@ export function ExpensesView({
       return;
     }
 
-    const selectedLoan = form.loanId ? loans.find((l) => l.id === form.loanId) : undefined;
-    if (!selectedLoan) {
-      setFormError('Please select a loan to deduct this expense from.');
+    const loanChoice = form.loanId.trim();
+    if (!loanChoice) {
+      setFormError('Please select a loan or choose None.');
+      return;
+    }
+    const isNoLoan = loanChoice === NO_LOAN_OPTION;
+    const selectedLoan = !isNoLoan ? loans.find((l) => l.id === loanChoice) : undefined;
+    if (!isNoLoan && !selectedLoan) {
+      setFormError('Selected loan was not found.');
       return;
     }
 
@@ -385,7 +393,7 @@ export function ExpensesView({
       ? loanExpenses.find((le) => le.projectExpenseId === editingEntry.id)
       : undefined;
 
-    {
+    if (selectedLoan) {
       const otherSpent = round2(
         loanExpenses
           .filter((le) => le.loanId === selectedLoan.id && le.id !== existingLinkedLoanExpense?.id)
@@ -1039,6 +1047,7 @@ export function ExpensesView({
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
                 <option value="">Select loan...</option>
+                <option value={NO_LOAN_OPTION}>None</option>
                 {sortedLoans.map((loan) => {
                   const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
                   return (
