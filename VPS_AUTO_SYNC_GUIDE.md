@@ -113,7 +113,7 @@ pm2 restart shiv-erp
 - Earnest Money & SD Money (including EMD PDFs, interest rate, & multi-operator assignments)
 - Inventory Monitor, Labour Payments, Vendors & Vendor Ledger, GST Details, Project Expenses, Loans & Loan Expenses, Bank Accounts & Bank Transactions, APDCL Tax Invoices, Project Bills, and Firm Documents (including binary files)
 - Daily Expenses (`petty_cash_entries`) including bank account link, loan deduction link, legacy single operator, and multi-operator assignments
-- Deleted records removed from MariaDB so counts and balances mirror Firebase exactly (pass `--keep-deleted` to retain VPS-only rows)
+- Deleted records removed from MariaDB so counts and balances mirror Firebase exactly (pass `--keep-deleted` to retain VPS-only rows; VPS Operator/user accounts, passwords, and 2FA are always preserved and never deleted)
 
 *(For newly synced operator accounts from Firebase, set their VPS login password from **Settings → Operator Accounts → Change Password** or via `npm run set-password:vps`.)*
 

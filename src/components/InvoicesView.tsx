@@ -30,7 +30,6 @@ import { buildBankAccountLabel, toBankAccountInput } from '../lib/bankBalance';
 import {
   formatCurrency,
   formatDisplayDate,
-  formatRoundedCurrency,
   numberToIndianRupeesWords,
   todayIsoDate,
 } from '../lib/format';
@@ -301,13 +300,6 @@ function fmtPlainInr(val: number): string {
   }).format(Number.isFinite(val) ? val : 0);
 }
 
-function fmtRoundedPlainInr(val: number): string {
-  return new Intl.NumberFormat('en-IN', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(Math.round(Number.isFinite(val) ? val : 0));
-}
-
 function ApdclBillCalculationTable({
   totalTaxableAmount,
   totalCgstAmount,
@@ -475,7 +467,7 @@ function ApdclBillCalculationTable({
                     isPaid ? 'text-emerald-800' : 'text-blue-800'
                   }`}
                 >
-                  {isPaid ? fmtPlainInr(calc.sayAmount) : fmtRoundedPlainInr(calc.sayAmount)}
+                  {fmtPlainInr(calc.sayAmount)}
                 </td>
               </tr>
             ) : (
@@ -503,7 +495,7 @@ function ApdclBillCalculationTable({
                       isPaid ? 'text-emerald-800' : 'text-blue-800'
                     }`}
                   >
-                    {isPaid ? fmtPlainInr(withoutGst) : fmtRoundedPlainInr(withoutGst)}
+                    {fmtPlainInr(withoutGst)}
                   </td>
                 </tr>
                 {wasReleasedAfterHold && (
@@ -1519,7 +1511,7 @@ export function InvoicesView({
                   Actual Amount To Be Received
                 </div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-indigo-700">
-                  {formatRoundedCurrency(metrics.pendingNetReceivable, currency)}
+                  {formatCurrency(metrics.pendingNetReceivable, currency)}
                 </div>
                 <div className="mt-1 text-xs text-slate-500">
                   {hasAnyGstOnHold
@@ -1535,14 +1527,14 @@ export function InvoicesView({
               <div className="bg-white/95 border border-amber-200 rounded-lg p-4">
                 <div className="text-xs font-medium text-amber-800">GST on Hold</div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
-                  {formatRoundedCurrency(metrics.totalGstOnHold, currency)}
+                  {formatCurrency(metrics.totalGstOnHold, currency)}
                 </div>
                 <div className="mt-1 text-xs text-slate-500">
                   {metrics.heldPaidCount > 0
-                    ? `Paid Hold: ${formatRoundedCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
+                    ? `Paid Hold: ${formatCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
                     : 'No paid GST on Hold'}
                   {metrics.pendingGstHold > 0
-                    ? ` · Pending Hold: ${formatRoundedCurrency(metrics.pendingGstHold, currency)}`
+                    ? ` · Pending Hold: ${formatCurrency(metrics.pendingGstHold, currency)}`
                     : ''}
                 </div>
               </div>
@@ -1729,9 +1721,12 @@ export function InvoicesView({
                                 inv.status === 'Paid' ? 'text-emerald-700' : 'text-indigo-700'
                               }`}
                             >
-                              {inv.status === 'Paid'
-                                ? formatCurrency(gstHold.amountReceived, currency)
-                                : formatRoundedCurrency(gstHold.amountToBeReceived, currency)}
+                              {formatCurrency(
+                                inv.status === 'Paid'
+                                  ? gstHold.amountReceived
+                                  : gstHold.amountToBeReceived,
+                                currency,
+                              )}
                             </div>
                             <div
                               className={`text-[11px] mt-0.5 font-medium ${
@@ -1762,7 +1757,7 @@ export function InvoicesView({
                         ) : gstHold.holdState === 'Pending' ? (
                           <div>
                             <div className="font-semibold font-mono tabular-nums text-amber-700">
-                              {formatRoundedCurrency(gstHold.gstOnHold, currency)}
+                              {formatCurrency(gstHold.gstOnHold, currency)}
                             </div>
                             <div className="text-[11px] font-medium text-amber-700 mt-0.5">
                               GST on Hold
@@ -1771,7 +1766,7 @@ export function InvoicesView({
                         ) : gstHold.holdState === 'Held' ? (
                           <div className="flex flex-col items-end gap-1">
                             <div className="font-bold font-mono tabular-nums text-amber-700">
-                              {formatRoundedCurrency(gstHold.gstOnHold, currency)}
+                              {formatCurrency(gstHold.gstOnHold, currency)}
                             </div>
                             <div className="text-[11px] font-medium text-amber-700">GST on Hold</div>
                             {!readOnly && (
@@ -2054,7 +2049,7 @@ export function InvoicesView({
                     >
                       {isFormReleased
                         ? `GST Release: ${formatCurrency(formCalc.gstOnHoldAmount, currency)} (included)`
-                        : `GST on Hold: ${formatRoundedCurrency(formCalc.gstOnHoldAmount, currency)} (credited separately when GST is released)`}
+                        : `GST on Hold: ${formatCurrency(formCalc.gstOnHoldAmount, currency)} (credited separately when GST is released)`}
                     </span>
                   </div>
                   {orderedBankAccounts.length === 0 ? (
@@ -2340,9 +2335,7 @@ export function InvoicesView({
                             isReleasedPreview ? 'text-emerald-700' : 'text-amber-700'
                           }`}
                         >
-                          {isReleasedPreview
-                            ? formatCurrency(holdPreviewCalc.gstOnHoldAmount, currency)
-                            : formatRoundedCurrency(holdPreviewCalc.gstOnHoldAmount, currency)}
+                          {formatCurrency(holdPreviewCalc.gstOnHoldAmount, currency)}
                         </div>
                       </div>
                       <div
@@ -2364,19 +2357,12 @@ export function InvoicesView({
                             isReleasedPreview ? 'text-emerald-700' : 'text-indigo-700'
                           }`}
                         >
-                          {form.status === 'Paid'
-                            ? formatCurrency(
-                                isReleasedPreview
-                                  ? holdPreviewCalc.sayAmount
-                                  : holdPreviewCalc.withoutGstAmount,
-                                currency,
-                              )
-                            : formatRoundedCurrency(
-                                isReleasedPreview
-                                  ? holdPreviewCalc.sayAmount
-                                  : holdPreviewCalc.withoutGstAmount,
-                                currency,
-                              )}
+                          {formatCurrency(
+                            isReleasedPreview
+                              ? holdPreviewCalc.sayAmount
+                              : holdPreviewCalc.withoutGstAmount,
+                            currency,
+                          )}
                         </div>
                       </div>
                       <div
@@ -3373,9 +3359,7 @@ export function InvoicesView({
                     {isPayPreReleased ? 'GST Release' : 'GST on Hold'}
                   </div>
                   <div className={`font-mono font-semibold mt-0.5 ${isPayPreReleased ? 'text-emerald-700' : 'text-amber-700'}`}>
-                    {isPayPreReleased
-                      ? formatCurrency(payCalc.gstOnHoldAmount, currency)
-                      : formatRoundedCurrency(payCalc.gstOnHoldAmount, currency)}
+                    {formatCurrency(payCalc.gstOnHoldAmount, currency)}
                   </div>
                 </div>
                 <div>
@@ -3599,7 +3583,7 @@ export function InvoicesView({
                 <div>
                   <div className="text-amber-700 font-medium">GST on Hold To Release</div>
                   <div className="font-mono text-sm font-bold text-emerald-700 mt-0.5">
-                    {formatRoundedCurrency(gstHold.gstOnHold, currency)}
+                    {formatCurrency(gstHold.gstOnHold, currency)}
                   </div>
                 </div>
               </div>

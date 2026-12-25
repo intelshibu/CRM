@@ -708,36 +708,66 @@ async function main() {
       const rawPhoto = typeof d.photoDataUrl === 'string' ? d.photoDataUrl.trim() : '';
       const photoDataUrl =
         rawPhoto.startsWith('data:image/') && rawPhoto.length <= 55000 ? rawPhoto : null;
-      const placeholderPass = hashPassword(crypto.randomBytes(24).toString('base64url'));
 
-      await conn.query(
-        `INSERT INTO users (id, workspace_owner_id, email, password_hash, full_name, address, phone, role, allowed_clients, allowed_borrowers, photo_data_url, email_verified)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-         ON DUPLICATE KEY UPDATE
-           workspace_owner_id = VALUES(workspace_owner_id),
-           email = VALUES(email),
-           full_name = VALUES(full_name),
-           address = VALUES(address),
-           phone = VALUES(phone),
-           role = VALUES(role),
-           allowed_clients = VALUES(allowed_clients),
-           allowed_borrowers = VALUES(allowed_borrowers),
-           photo_data_url = COALESCE(VALUES(photo_data_url), photo_data_url),
-           email_verified = 1`,
-        [
-          id,
-          uid,
-          memberEmail,
-          placeholderPass,
-          String(d.name ?? ''),
-          String(d.address ?? ''),
-          String(d.phone ?? ''),
-          memberRole,
-          JSON.stringify(allowedClients),
-          JSON.stringify(allowedBorrowers),
-          photoDataUrl,
-        ],
+      // Match by id OR existing email in this workspace so VPS-created operators keep their login & passwords
+      const [existingUserRows] = await conn.query<RowDataPacket[]>(
+        'SELECT id, workspace_owner_id FROM users WHERE id = ? OR LOWER(email) = ? LIMIT 1',
+        [id, memberEmail],
       );
+
+      if (existingUserRows.length > 0) {
+        const existingRow = existingUserRows[0];
+        const existingId = String(existingRow.id);
+        const existingOwner = String(existingRow.workspace_owner_id ?? '');
+        if (existingId === uid) continue;
+        if (existingOwner && existingOwner !== uid) continue;
+
+        await conn.query(
+          `UPDATE users
+           SET workspace_owner_id = ?,
+               email = ?,
+               full_name = ?,
+               address = ?,
+               phone = ?,
+               role = ?,
+               allowed_clients = ?,
+               allowed_borrowers = ?,
+               photo_data_url = COALESCE(?, photo_data_url),
+               email_verified = 1
+           WHERE id = ?`,
+          [
+            uid,
+            memberEmail,
+            String(d.name ?? ''),
+            String(d.address ?? ''),
+            String(d.phone ?? ''),
+            memberRole,
+            JSON.stringify(allowedClients),
+            JSON.stringify(allowedBorrowers),
+            photoDataUrl,
+            existingId,
+          ],
+        );
+      } else {
+        const placeholderPass = hashPassword(crypto.randomBytes(24).toString('base64url'));
+        await conn.query(
+          `INSERT INTO users (id, workspace_owner_id, email, password_hash, full_name, address, phone, role, allowed_clients, allowed_borrowers, photo_data_url, email_verified)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+          [
+            id,
+            uid,
+            memberEmail,
+            placeholderPass,
+            String(d.name ?? ''),
+            String(d.address ?? ''),
+            String(d.phone ?? ''),
+            memberRole,
+            JSON.stringify(allowedClients),
+            JSON.stringify(allowedBorrowers),
+            photoDataUrl,
+          ],
+        );
+      }
     }
 
     for (const { id, data: d } of workOrders) {
@@ -1602,22 +1632,8 @@ async function main() {
       if (!wsSnap.exists()) {
         await conn.query('DELETE FROM workspaces WHERE owner_id = ?', [uid]);
       }
-      const activeMemberIds = new Set(workspaceMembers.map((m) => m.id).filter((id) => id !== uid));
-      const [existingMembers] = await conn.query<RowDataPacket[]>(
-        'SELECT id FROM users WHERE workspace_owner_id = ? AND id != ?',
-        [uid, uid],
-      );
-      const staleMemberIds = existingMembers
-        .map((r) => String(r.id))
-        .filter((id) => !activeMemberIds.has(id));
-      if (staleMemberIds.length > 0) {
-        const placeholders = staleMemberIds.map(() => '?').join(', ');
-        await conn.query(
-          `DELETE FROM users WHERE workspace_owner_id = ? AND id IN (${placeholders})`,
-          [uid, ...staleMemberIds],
-        );
-        totalPruned += staleMemberIds.length;
-      }
+      // Never delete existing VPS users/operators during Firebase sync — VPS-created operator accounts
+      // and local passwords/2FA must stay intact even if they do not exist in Firebase workspaceMembers.
       totalPruned += await pruneStaleRows(conn, 'work_orders', 'id', uid, workOrders.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'purchase_orders', 'id', uid, purchaseOrders.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'earnest_money', 'id', uid, earnestMoney.map((r) => r.id));
