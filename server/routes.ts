@@ -4024,9 +4024,12 @@ export function createApiRouter(): Router {
         return;
       }
       const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
+      const rawBankName = String(b.bankAccountName ?? '').trim();
       const bankAccountName = bankAccountId
-        ? clampString(String(b.bankAccountName ?? ''), 160)
-        : '';
+        ? clampString(rawBankName, 160)
+        : rawBankName === 'Cash' || rawBankName === 'None'
+          ? rawBankName
+          : '';
       const loanId = clampString(
         String(b.loanId ?? ''),
         BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength,
@@ -4091,9 +4094,12 @@ export function createApiRouter(): Router {
         return;
       }
       const bankAccountId = clampString(String(b.bankAccountId ?? ''), 128);
+      const rawBankName = String(b.bankAccountName ?? '').trim();
       const bankAccountName = bankAccountId
-        ? clampString(String(b.bankAccountName ?? ''), 160)
-        : '';
+        ? clampString(rawBankName, 160)
+        : rawBankName === 'Cash' || rawBankName === 'None'
+          ? rawBankName
+          : '';
       const loanId = clampString(
         String(b.loanId ?? ''),
         BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength,

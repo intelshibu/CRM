@@ -2542,9 +2542,12 @@ export async function createPettyCashEntry(
     String(input.bankAccountId ?? ''),
     BLUEPRINT_LIMITS.id.maxLength,
   );
+  const rawBankName = String(input.bankAccountName ?? '').trim();
   const bankAccountName = bankAccountId
-    ? clampString(String(input.bankAccountName ?? ''), 160)
-    : '';
+    ? clampString(rawBankName, 160)
+    : rawBankName === 'Cash' || rawBankName === 'None'
+      ? rawBankName
+      : '';
   const loanId = clampString(
     String(input.loanId ?? ''),
     BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength,
@@ -2608,9 +2611,12 @@ export async function updatePettyCashEntry(
     String(input.bankAccountId ?? ''),
     BLUEPRINT_LIMITS.id.maxLength,
   );
+  const rawBankName = String(input.bankAccountName ?? '').trim();
   const bankAccountName = bankAccountId
-    ? clampString(String(input.bankAccountName ?? ''), 160)
-    : '';
+    ? clampString(rawBankName, 160)
+    : rawBankName === 'Cash' || rawBankName === 'None'
+      ? rawBankName
+      : '';
   const loanId = clampString(
     String(input.loanId ?? ''),
     BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength,

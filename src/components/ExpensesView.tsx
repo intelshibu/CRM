@@ -60,6 +60,8 @@ function getEntryOperatorNames(entry: PettyCashEntry): string[] {
 }
 
 const NO_LOAN_OPTION = '__NONE__';
+const BANK_CASH_OPTION = '__CASH__';
+const BANK_NONE_OPTION = '__NONE__';
 
 const DAILY_EXPENSE_CATEGORIES = [
   'Office & Tea',
@@ -307,7 +309,9 @@ export function ExpensesView({
       partyName: entry.partyName,
       amount: String(entry.amount),
       voucherNo: entry.voucherNo,
-      bankAccountId: entry.bankAccountId || '',
+      bankAccountId:
+        entry.bankAccountId ||
+        (entry.bankAccountName === 'None' ? BANK_NONE_OPTION : BANK_CASH_OPTION),
       loanId: entry.loanId || NO_LOAN_OPTION,
       operatorIds: existingIds,
       operatorNames: existingNames,
@@ -377,17 +381,25 @@ export function ExpensesView({
       return;
     }
 
-    const nextBankId = form.bankAccountId.trim();
-    if (!nextBankId) {
-      setFormError('Please select a payment bank account.');
+    const bankChoice = form.bankAccountId.trim();
+    if (!bankChoice) {
+      setFormError('Please select a payment bank account, Cash, or None.');
       return;
     }
-    const selectedBank = bankAccounts.find((b) => b.id === nextBankId);
-    if (!selectedBank) {
+    const isCashBank = bankChoice === BANK_CASH_OPTION;
+    const isNoneBank = bankChoice === BANK_NONE_OPTION;
+    const selectedBank =
+      !isCashBank && !isNoneBank ? bankAccounts.find((b) => b.id === bankChoice) : undefined;
+    if (!isCashBank && !isNoneBank && !selectedBank) {
       setFormError('Selected bank account was not found.');
       return;
     }
-    const bankAccountName = buildBankAccountLabel(selectedBank);
+    const nextBankId = selectedBank ? selectedBank.id : '';
+    const bankAccountName = selectedBank
+      ? buildBankAccountLabel(selectedBank)
+      : isNoneBank
+        ? 'None'
+        : 'Cash';
 
     const existingLinkedLoanExpense = editingEntry
       ? loanExpenses.find((le) => le.projectExpenseId === editingEntry.id)
@@ -797,7 +809,9 @@ export function ExpensesView({
                       <div className="font-mono text-xs text-slate-700">
                         {entry.voucherNo || '—'}
                       </div>
-                      {entry.bankAccountName ? (
+                      {entry.bankAccountName === 'None' ? (
+                        <div className="text-[11px] text-slate-400">None</div>
+                      ) : entry.bankAccountName && entry.bankAccountName !== 'Cash' ? (
                         <div className="text-[11px] text-blue-700">{entry.bankAccountName}</div>
                       ) : (
                         <div className="text-[11px] text-slate-400">Cash</div>
@@ -1025,6 +1039,8 @@ export function ExpensesView({
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
                 <option value="">Select bank account...</option>
+                <option value={BANK_CASH_OPTION}>Cash</option>
+                <option value={BANK_NONE_OPTION}>None</option>
                 {activeBankAccounts.map((b) => (
                   <option key={b.id} value={b.id}>
                     {buildBankAccountLabel(b)} — {formatCurrency(b.openingBalance, currency)}
@@ -1032,7 +1048,7 @@ export function ExpensesView({
                 ))}
               </select>
               <p className="text-[11px] text-slate-500 mt-1">
-                This expense will be deducted from the selected bank balance.
+                Selecting a bank deducts this expense from its balance. Choose Cash or None for no bank deduction.
               </p>
             </div>
 

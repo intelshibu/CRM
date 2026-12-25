@@ -1146,7 +1146,12 @@ async function main() {
     for (const { id, data: d } of pettyCashEntries) {
       const entryType = d.entryType === 'Cash In' ? 'Cash In' : 'Cash Out';
       const pcBankId = String(d.bankAccountId ?? '');
-      const pcBankName = pcBankId ? String(d.bankAccountName ?? '') : '';
+      const rawPcBankName = String(d.bankAccountName ?? '').trim();
+      const pcBankName = pcBankId
+        ? rawPcBankName
+        : rawPcBankName === 'Cash' || rawPcBankName === 'None'
+          ? rawPcBankName
+          : '';
       const pcLoanId = String(d.loanId ?? '');
       const pcBorrowerName = pcLoanId ? String(d.borrowerName ?? '') : '';
       const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
