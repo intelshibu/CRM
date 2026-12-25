@@ -34,6 +34,14 @@ export function formatRoundedCurrency(amount: number, currency: CurrencyCode = '
   }).format(safe);
 }
 
+export function formatRoundedCurrencyWithDecimals(
+  amount: number,
+  currency: CurrencyCode = 'INR',
+): string {
+  const safe = Math.round(Number.isFinite(amount) ? amount : 0);
+  return formatCurrency(safe, currency);
+}
+
 /**
  * Formats numbers cleanly for jsPDF (Helvetica standard font does not support ₹ glyph).
  */

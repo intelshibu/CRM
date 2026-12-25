@@ -30,6 +30,7 @@ import { buildBankAccountLabel, toBankAccountInput } from '../lib/bankBalance';
 import {
   formatCurrency,
   formatDisplayDate,
+  formatRoundedCurrencyWithDecimals,
   numberToIndianRupeesWords,
   todayIsoDate,
 } from '../lib/format';
@@ -1497,7 +1498,7 @@ export function InvoicesView({
               <div className="bg-white/95 border border-emerald-200 rounded-lg p-4">
                 <div className="text-xs font-medium text-emerald-700">Amount Received</div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
-                  {formatCurrency(metrics.paidNetReceived, currency)}
+                  {formatRoundedCurrencyWithDecimals(metrics.paidNetReceived, currency)}
                 </div>
                 <div className="mt-1 text-xs text-slate-500">
                   {metrics.heldPaidCount > 0
@@ -1511,14 +1512,14 @@ export function InvoicesView({
                   Actual Amount To Be Received
                 </div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-indigo-700">
-                  {formatCurrency(metrics.pendingNetReceivable, currency)}
+                  {formatRoundedCurrencyWithDecimals(metrics.pendingNetReceivable, currency)}
                 </div>
                 <div className="mt-1 text-xs text-slate-500">
                   {hasAnyGstOnHold
                     ? 'Excl. GST on Hold & deductions'
                     : 'After APDCL deductions'}
                   {metrics.paidCount > 0
-                    ? ` · Received: ${formatCurrency(metrics.paidNetReceived, currency)}`
+                    ? ` · Received: ${formatRoundedCurrencyWithDecimals(metrics.paidNetReceived, currency)}`
                     : ''}
                 </div>
               </div>
@@ -1527,14 +1528,14 @@ export function InvoicesView({
               <div className="bg-white/95 border border-amber-200 rounded-lg p-4">
                 <div className="text-xs font-medium text-amber-800">GST on Hold</div>
                 <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
-                  {formatCurrency(metrics.totalGstOnHold, currency)}
+                  {formatRoundedCurrencyWithDecimals(metrics.totalGstOnHold, currency)}
                 </div>
                 <div className="mt-1 text-xs text-slate-500">
                   {metrics.heldPaidCount > 0
-                    ? `Paid Hold: ${formatCurrency(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
+                    ? `Paid Hold: ${formatRoundedCurrencyWithDecimals(metrics.heldPaidGst, currency)} (${metrics.heldPaidCount})`
                     : 'No paid GST on Hold'}
                   {metrics.pendingGstHold > 0
-                    ? ` · Pending Hold: ${formatCurrency(metrics.pendingGstHold, currency)}`
+                    ? ` · Pending Hold: ${formatRoundedCurrencyWithDecimals(metrics.pendingGstHold, currency)}`
                     : ''}
                 </div>
               </div>
