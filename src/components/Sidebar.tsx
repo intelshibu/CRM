@@ -1,6 +1,7 @@
 import {
   Building2,
   ClipboardList,
+  Coins,
   CreditCard,
   Database,
   FileDown,
@@ -13,6 +14,7 @@ import {
   LogOut,
   Package,
   Percent,
+  Receipt,
   ReceiptIndianRupee,
   Settings,
   ShieldCheck,
@@ -34,6 +36,8 @@ export type NavSection =
   | 'labour'
   | 'vendors'
   | 'gst'
+  | 'income-tax'
+  | 'labour-cess'
   | 'expenses'
   | 'daily-expenses'
   | 'loans'
@@ -66,6 +70,8 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutDashboard }
   { id: 'labour', label: 'Labour Payments', icon: HardHat },
   { id: 'vendors', label: 'Vendor Ledger', icon: Users },
   { id: 'gst', label: 'GST Details', icon: Percent },
+  { id: 'income-tax', label: 'Income Tax', icon: Receipt },
+  { id: 'labour-cess', label: 'Labour Cess', icon: Coins },
   { id: 'expenses', label: 'Project Expenses', icon: ReceiptIndianRupee },
   { id: 'daily-expenses', label: 'Expenses', icon: Wallet },
   { id: 'loans', label: 'Loans & Repayments', icon: HandCoins },

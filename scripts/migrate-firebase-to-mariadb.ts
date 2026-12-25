@@ -256,6 +256,8 @@ async function main() {
     projectExpenses,
     pettyCashEntries,
     gstPayments,
+    incomeTaxRecords,
+    labourCessRecords,
     loans,
     loanExpenses,
     bankAccounts,
@@ -278,6 +280,8 @@ async function main() {
     readCollection('projectExpenses'),
     readCollection('pettyCashEntries'),
     readCollection('gstPayments'),
+    readCollection('incomeTaxRecords'),
+    readCollection('labourCessRecords'),
     readCollection('loans'),
     readCollection('loanExpenses'),
     readCollection('bankAccounts'),
@@ -1249,6 +1253,134 @@ async function main() {
       );
     }
 
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS income_tax_records (
+        id VARCHAR(128) NOT NULL PRIMARY KEY,
+        owner_id VARCHAR(128) NOT NULL,
+        work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+        work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+        record_date VARCHAR(10) NOT NULL DEFAULT '',
+        record_type VARCHAR(48) NOT NULL DEFAULT 'TDS Deducted (Invoice)',
+        financial_year VARCHAR(20) NOT NULL DEFAULT '',
+        challan_or_cert_no VARCHAR(64) NOT NULL,
+        pan_or_tan VARCHAR(32) NOT NULL DEFAULT '',
+        taxable_value DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+        bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+        bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+        remarks VARCHAR(300) NOT NULL DEFAULT '',
+        operator_ids LONGTEXT NULL,
+        operator_names LONGTEXT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_income_tax_owner (owner_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    for (const { id, data: d } of incomeTaxRecords) {
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
+      const rType = String(d.recordType ?? 'TDS Deducted (Invoice)');
+      const bankId = rType === 'TDS Deducted (Invoice)' ? '' : String(d.bankAccountId ?? '');
+      const bankName = bankId ? String(d.bankAccountName ?? '') : '';
+      await conn.query(
+        `INSERT INTO income_tax_records
+         (id, owner_id, work_order_id, work_order_no, record_date, record_type, financial_year, challan_or_cert_no, pan_or_tan, taxable_value, amount, payment_mode, bank_account_id, bank_account_name, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
+           record_date = VALUES(record_date), record_type = VALUES(record_type),
+           financial_year = VALUES(financial_year), challan_or_cert_no = VALUES(challan_or_cert_no),
+           pan_or_tan = VALUES(pan_or_tan), taxable_value = VALUES(taxable_value),
+           amount = VALUES(amount), payment_mode = VALUES(payment_mode),
+           bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
+           remarks = VALUES(remarks), operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
+        [
+          id,
+          uid,
+          String(d.workOrderId ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.recordDate ?? ''),
+          rType,
+          String(d.financialYear ?? ''),
+          String(d.challanOrCertNo ?? ''),
+          String(d.panOrTan ?? ''),
+          Number(d.taxableValue ?? 0),
+          Number(d.amount ?? 0),
+          coerceMode(d.paymentMode),
+          bankId,
+          bankName,
+          String(d.remarks ?? ''),
+          opIdsJson,
+          opNamesJson,
+        ],
+      );
+    }
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS labour_cess_records (
+        id VARCHAR(128) NOT NULL PRIMARY KEY,
+        owner_id VARCHAR(128) NOT NULL,
+        work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+        work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+        record_date VARCHAR(10) NOT NULL DEFAULT '',
+        record_type VARCHAR(48) NOT NULL DEFAULT 'Cess Deducted (Invoice)',
+        financial_year VARCHAR(20) NOT NULL DEFAULT '',
+        challan_or_ref_no VARCHAR(64) NOT NULL,
+        department_name VARCHAR(120) NOT NULL DEFAULT '',
+        gross_bill_value DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+        payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+        bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+        bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+        remarks VARCHAR(300) NOT NULL DEFAULT '',
+        operator_ids LONGTEXT NULL,
+        operator_names LONGTEXT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_labour_cess_owner (owner_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    for (const { id, data: d } of labourCessRecords) {
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
+      const rType = String(d.recordType ?? 'Cess Deducted (Invoice)');
+      const bankId = rType === 'Cess Deducted (Invoice)' ? '' : String(d.bankAccountId ?? '');
+      const bankName = bankId ? String(d.bankAccountName ?? '') : '';
+      await conn.query(
+        `INSERT INTO labour_cess_records
+         (id, owner_id, work_order_id, work_order_no, record_date, record_type, financial_year, challan_or_ref_no, department_name, gross_bill_value, amount, payment_mode, bank_account_id, bank_account_name, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
+           record_date = VALUES(record_date), record_type = VALUES(record_type),
+           financial_year = VALUES(financial_year), challan_or_ref_no = VALUES(challan_or_ref_no),
+           department_name = VALUES(department_name), gross_bill_value = VALUES(gross_bill_value),
+           amount = VALUES(amount), payment_mode = VALUES(payment_mode),
+           bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
+           remarks = VALUES(remarks), operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
+        [
+          id,
+          uid,
+          String(d.workOrderId ?? ''),
+          String(d.workOrderNo ?? ''),
+          String(d.recordDate ?? ''),
+          rType,
+          String(d.financialYear ?? ''),
+          String(d.challanOrRefNo ?? ''),
+          String(d.departmentName ?? ''),
+          Number(d.grossBillValue ?? 0),
+          Number(d.amount ?? 0),
+          coerceMode(d.paymentMode),
+          bankId,
+          bankName,
+          String(d.remarks ?? ''),
+          opIdsJson,
+          opNamesJson,
+        ],
+      );
+    }
+
     for (const { id, data: d } of loans) {
       const loanAmount = Number(d.loanAmount ?? 0);
       const legacyPaidAmount = Number(d.paidAmount ?? 0);
@@ -1645,6 +1777,8 @@ async function main() {
       totalPruned += await pruneStaleRows(conn, 'project_expenses', 'id', uid, projectExpenses.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'petty_cash_entries', 'id', uid, pettyCashEntries.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'gst_payments', 'id', uid, gstPayments.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'income_tax_records', 'id', uid, incomeTaxRecords.map((r) => r.id));
+      totalPruned += await pruneStaleRows(conn, 'labour_cess_records', 'id', uid, labourCessRecords.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'loans', 'id', uid, loans.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'loan_expenses', 'id', uid, loanExpenses.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'bank_accounts', 'id', uid, bankAccounts.map((r) => r.id));
@@ -1680,6 +1814,8 @@ async function main() {
     console.log(`  - Project Expenses  : ${projectExpenses.length}`);
     console.log(`  - Petty Cash        : ${pettyCashEntries.length}`);
     console.log(`  - GST Payments      : ${gstPayments.length}`);
+    console.log(`  - Income Tax        : ${incomeTaxRecords.length}`);
+    console.log(`  - Labour Cess       : ${labourCessRecords.length}`);
     console.log(`  - Loans             : ${loans.length}`);
     console.log(`  - Loan Expenses     : ${loanExpenses.length}`);
     console.log(`  - Bank Accounts     : ${bankAccounts.length}`);

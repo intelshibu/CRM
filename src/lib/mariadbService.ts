@@ -19,9 +19,11 @@ import type {
   EarnestMoneyStatus,
   FirmDocument,
   GstPayment,
+  IncomeTaxRecord,
   InventoryItem,
   Invoice,
   InvoiceStatus,
+  LabourCessRecord,
   LabourPayment,
   Loan,
   LoanExpense,
@@ -78,6 +80,8 @@ export function useMariaOperationsData(
     vendors: [],
     vendorTransactions: [],
     gstPayments: [],
+    incomeTaxRecords: [],
+    labourCessRecords: [],
     projectExpenses: [],
     pettyCashEntries: [],
     loans: [],
@@ -103,6 +107,8 @@ export function useMariaOperationsData(
         vendors: [],
         vendorTransactions: [],
         gstPayments: [],
+        incomeTaxRecords: [],
+        labourCessRecords: [],
         projectExpenses: [],
         pettyCashEntries: [],
         loans: [],
@@ -139,7 +145,15 @@ export function useMariaOperationsData(
       try {
         const snapshot = await apiRequest<OperationsSnapshot>('/api/operations');
         if (!cancelled) {
-          setData(snapshot);
+          setData({
+            ...snapshot,
+            incomeTaxRecords: Array.isArray(snapshot.incomeTaxRecords)
+              ? snapshot.incomeTaxRecords
+              : [],
+            labourCessRecords: Array.isArray(snapshot.labourCessRecords)
+              ? snapshot.labourCessRecords
+              : [],
+          });
         }
       } catch (err) {
         console.error('Failed to load MariaDB operations snapshot:', err);
@@ -227,6 +241,8 @@ export async function updateRecordOperatorsMaria(
     | 'vendors'
     | 'vendor-transactions'
     | 'gst-payments'
+    | 'income-tax-records'
+    | 'labour-cess-records'
     | 'project-expenses'
     | 'invoices'
     | 'loans'
@@ -691,6 +707,60 @@ export async function updateGstPaymentMaria(
 
 export async function deleteGstPaymentMaria(id: string): Promise<void> {
   await apiRequest(`/api/gst-payments/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  notifyOperationsRefresh();
+}
+
+export async function createIncomeTaxRecordMaria(
+  input: Omit<IncomeTaxRecord, 'id' | 'ownerId'>,
+): Promise<string> {
+  const res = await apiRequest<{ id: string }>('/api/income-tax-records', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+  return res.id;
+}
+
+export async function updateIncomeTaxRecordMaria(
+  id: string,
+  input: Omit<IncomeTaxRecord, 'id' | 'ownerId'>,
+): Promise<void> {
+  await apiRequest(`/api/income-tax-records/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+}
+
+export async function deleteIncomeTaxRecordMaria(id: string): Promise<void> {
+  await apiRequest(`/api/income-tax-records/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  notifyOperationsRefresh();
+}
+
+export async function createLabourCessRecordMaria(
+  input: Omit<LabourCessRecord, 'id' | 'ownerId'>,
+): Promise<string> {
+  const res = await apiRequest<{ id: string }>('/api/labour-cess-records', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+  return res.id;
+}
+
+export async function updateLabourCessRecordMaria(
+  id: string,
+  input: Omit<LabourCessRecord, 'id' | 'ownerId'>,
+): Promise<void> {
+  await apiRequest(`/api/labour-cess-records/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  notifyOperationsRefresh();
+}
+
+export async function deleteLabourCessRecordMaria(id: string): Promise<void> {
+  await apiRequest(`/api/labour-cess-records/${encodeURIComponent(id)}`, { method: 'DELETE' });
   notifyOperationsRefresh();
 }
 

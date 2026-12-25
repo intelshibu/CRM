@@ -27,8 +27,10 @@ import {
   createEarnestMoneyMaria,
   createFirmDocumentMaria,
   createGstPaymentMaria,
+  createIncomeTaxRecordMaria,
   createInventoryItemMaria,
   createInvoiceMaria,
+  createLabourCessRecordMaria,
   createLabourPaymentMaria,
   createLoanExpenseMaria,
   createLoanMaria,
@@ -45,8 +47,10 @@ import {
   deleteEarnestMoneyMaria,
   deleteFirmDocumentMaria,
   deleteGstPaymentMaria,
+  deleteIncomeTaxRecordMaria,
   deleteInventoryItemMaria,
   deleteInvoiceMaria,
+  deleteLabourCessRecordMaria,
   deleteLabourPaymentMaria,
   deleteLoanExpenseMaria,
   deleteLoanMaria,
@@ -70,9 +74,11 @@ import {
   updateCustomLoanClientNamesMaria,
   updateFirmDocumentMaria,
   updateGstPaymentMaria,
+  updateIncomeTaxRecordMaria,
   updateInventoryItemMaria,
   updateInvoiceMaria,
   updateInvoiceStatusMaria,
+  updateLabourCessRecordMaria,
   updateLabourPaymentMaria,
   updateLoanExpenseMaria,
   updateLoanMaria,
@@ -146,11 +152,15 @@ import type {
   EarnestMoneyStatus,
   FirmDocument,
   GstPayment,
+  IncomeTaxRecord,
+  IncomeTaxRecordType,
   InventoryItem,
   Invoice,
   InvoiceGstHoldStatus,
   InvoiceItem,
   InvoiceStatus,
+  LabourCessRecord,
+  LabourCessRecordType,
   LabourPayment,
   Loan,
   LoanExpense,
@@ -201,6 +211,8 @@ export interface OperationsState {
   vendors: Vendor[];
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
+  incomeTaxRecords: IncomeTaxRecord[];
+  labourCessRecords: LabourCessRecord[];
   projectExpenses: ProjectExpense[];
   pettyCashEntries: PettyCashEntry[];
   loans: Loan[];
@@ -223,6 +235,8 @@ type FirebaseCollectionKey =
   | 'vendors'
   | 'vendorTransactions'
   | 'gstPayments'
+  | 'incomeTaxRecords'
+  | 'labourCessRecords'
   | 'projectExpenses'
   | 'pettyCashEntries'
   | 'loans'
@@ -264,6 +278,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [vendorTransactions, setVendorTransactions] = useState<VendorTransaction[]>([]);
   const [gstPayments, setGstPayments] = useState<GstPayment[]>([]);
+  const [incomeTaxRecords, setIncomeTaxRecords] = useState<IncomeTaxRecord[]>([]);
+  const [labourCessRecords, setLabourCessRecords] = useState<LabourCessRecord[]>([]);
   const [projectExpenses, setProjectExpenses] = useState<ProjectExpense[]>([]);
   const [pettyCashEntries, setPettyCashEntries] = useState<PettyCashEntry[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
@@ -287,6 +303,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       setVendors([]);
       setVendorTransactions([]);
       setGstPayments([]);
+      setIncomeTaxRecords([]);
+      setLabourCessRecords([]);
       setProjectExpenses([]);
       setPettyCashEntries([]);
       setLoans([]);
@@ -653,6 +671,54 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       operatorNames: normalizeOperatorNames(d.operatorNames),
     }));
 
+    subscribeList<IncomeTaxRecord>('incomeTaxRecords', setIncomeTaxRecords, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      workOrderId: String(d.workOrderId ?? ''),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      recordDate: String(d.recordDate ?? ''),
+      recordType: (BLUEPRINT_LIMITS.IncomeTaxRecord.recordTypes as readonly string[]).includes(
+        String(d.recordType ?? ''),
+      )
+        ? (d.recordType as IncomeTaxRecordType)
+        : 'TDS Deducted (Invoice)',
+      financialYear: String(d.financialYear ?? ''),
+      challanOrCertNo: String(d.challanOrCertNo ?? ''),
+      panOrTan: String(d.panOrTan ?? ''),
+      taxableValue: Number(d.taxableValue ?? 0),
+      amount: Number(d.amount ?? 0),
+      paymentMode: (d.paymentMode as PaymentMode) ?? 'Bank Transfer',
+      bankAccountId: String(d.bankAccountId ?? ''),
+      bankAccountName: String(d.bankAccountName ?? ''),
+      remarks: String(d.remarks ?? ''),
+      operatorIds: normalizeOperatorIds(d.operatorIds),
+      operatorNames: normalizeOperatorNames(d.operatorNames),
+    }));
+
+    subscribeList<LabourCessRecord>('labourCessRecords', setLabourCessRecords, (id, d) => ({
+      id,
+      ownerId: String(d.ownerId ?? ''),
+      workOrderId: String(d.workOrderId ?? ''),
+      workOrderNo: String(d.workOrderNo ?? ''),
+      recordDate: String(d.recordDate ?? ''),
+      recordType: (BLUEPRINT_LIMITS.LabourCessRecord.recordTypes as readonly string[]).includes(
+        String(d.recordType ?? ''),
+      )
+        ? (d.recordType as LabourCessRecordType)
+        : 'Cess Deducted (Invoice)',
+      financialYear: String(d.financialYear ?? ''),
+      challanOrRefNo: String(d.challanOrRefNo ?? ''),
+      departmentName: String(d.departmentName ?? ''),
+      grossBillValue: Number(d.grossBillValue ?? 0),
+      amount: Number(d.amount ?? 0),
+      paymentMode: (d.paymentMode as PaymentMode) ?? 'Bank Transfer',
+      bankAccountId: String(d.bankAccountId ?? ''),
+      bankAccountName: String(d.bankAccountName ?? ''),
+      remarks: String(d.remarks ?? ''),
+      operatorIds: normalizeOperatorIds(d.operatorIds),
+      operatorNames: normalizeOperatorNames(d.operatorNames),
+    }));
+
     subscribeList<Loan>('loans', setLoans, (id, d) => {
       const loanAmount = Number(d.loanAmount ?? 0);
       const legacyPaidAmount = Number(d.paidAmount ?? 0);
@@ -948,6 +1014,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     'vendors',
     'vendorTransactions',
     'gstPayments',
+    'incomeTaxRecords',
+    'labourCessRecords',
     'projectExpenses',
     'pettyCashEntries',
     'loans',
@@ -972,6 +1040,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
     vendors,
     vendorTransactions,
     gstPayments,
+    incomeTaxRecords,
+    labourCessRecords,
     projectExpenses,
     pettyCashEntries,
     loans,
@@ -1109,6 +1179,8 @@ export type OperatorCollectionApiKey =
   | 'vendors'
   | 'vendor-transactions'
   | 'gst-payments'
+  | 'income-tax-records'
+  | 'labour-cess-records'
   | 'project-expenses'
   | 'invoices'
   | 'loans'
@@ -1124,6 +1196,8 @@ const FIRESTORE_COL_BY_API_KEY: Record<OperatorCollectionApiKey, FirebaseCollect
   vendors: 'vendors',
   'vendor-transactions': 'vendorTransactions',
   'gst-payments': 'gstPayments',
+  'income-tax-records': 'incomeTaxRecords',
+  'labour-cess-records': 'labourCessRecords',
   'project-expenses': 'projectExpenses',
   invoices: 'invoices',
   loans: 'loans',
@@ -2765,6 +2839,300 @@ export async function deleteGstPayment(id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'gstPayments', id));
     notifyFirebaseRefresh('gstPayments');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Income Tax Record Operations
+// -----------------------------------------------------------------------------
+export async function createIncomeTaxRecord(
+  uid: string,
+  input: Omit<IncomeTaxRecord, 'id' | 'ownerId'>,
+): Promise<string> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return createIncomeTaxRecordMaria(input);
+  }
+  const id = makeId('itr');
+  const path = `incomeTaxRecords/${id}`;
+  if (!isValidDateStr(input.recordDate)) {
+    throw new Error('Record Date must use YYYY-MM-DD format.');
+  }
+  const recordType: IncomeTaxRecordType = (
+    BLUEPRINT_LIMITS.IncomeTaxRecord.recordTypes as readonly string[]
+  ).includes(input.recordType)
+    ? input.recordType
+    : 'TDS Deducted (Invoice)';
+  const challanOrCertNo = clampString(
+    input.challanOrCertNo,
+    BLUEPRINT_LIMITS.IncomeTaxRecord.challanOrCertNo.maxLength,
+  );
+  if (!challanOrCertNo) {
+    throw new Error('Challan / Certificate Reference No is required.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const taxableValue = toNonNegNumber(input.taxableValue);
+  const rawBankId =
+    recordType === 'TDS Deducted (Invoice)' ? '' : String(input.bankAccountId ?? '');
+  const bankAccountId = clampString(rawBankId, BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
+  try {
+    await setDoc(doc(db, 'incomeTaxRecords', id), {
+      ownerId: uid,
+      workOrderId: clampString(input.workOrderId, BLUEPRINT_LIMITS.id.maxLength),
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.IncomeTaxRecord.workOrderNo.maxLength),
+      recordDate: input.recordDate,
+      recordType,
+      financialYear: clampString(
+        input.financialYear,
+        BLUEPRINT_LIMITS.IncomeTaxRecord.financialYear.maxLength,
+      ),
+      challanOrCertNo,
+      panOrTan: clampString(
+        input.panOrTan.toUpperCase(),
+        BLUEPRINT_LIMITS.IncomeTaxRecord.panOrTan.maxLength,
+      ),
+      taxableValue,
+      amount,
+      paymentMode: input.paymentMode,
+      bankAccountId,
+      bankAccountName,
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.IncomeTaxRecord.remarks.maxLength),
+      ...buildOperatorFields(input),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('incomeTaxRecords');
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateIncomeTaxRecord(
+  id: string,
+  input: Omit<IncomeTaxRecord, 'id' | 'ownerId'>,
+): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return updateIncomeTaxRecordMaria(id, input);
+  }
+  const path = `incomeTaxRecords/${id}`;
+  if (!isValidDateStr(input.recordDate)) {
+    throw new Error('Record Date must use YYYY-MM-DD format.');
+  }
+  const recordType: IncomeTaxRecordType = (
+    BLUEPRINT_LIMITS.IncomeTaxRecord.recordTypes as readonly string[]
+  ).includes(input.recordType)
+    ? input.recordType
+    : 'TDS Deducted (Invoice)';
+  const challanOrCertNo = clampString(
+    input.challanOrCertNo,
+    BLUEPRINT_LIMITS.IncomeTaxRecord.challanOrCertNo.maxLength,
+  );
+  if (!challanOrCertNo) {
+    throw new Error('Challan / Certificate Reference No is required.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const taxableValue = toNonNegNumber(input.taxableValue);
+  const rawBankId =
+    recordType === 'TDS Deducted (Invoice)' ? '' : String(input.bankAccountId ?? '');
+  const bankAccountId = clampString(rawBankId, BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
+  try {
+    await updateDoc(doc(db, 'incomeTaxRecords', id), {
+      workOrderId: clampString(input.workOrderId, BLUEPRINT_LIMITS.id.maxLength),
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.IncomeTaxRecord.workOrderNo.maxLength),
+      recordDate: input.recordDate,
+      recordType,
+      financialYear: clampString(
+        input.financialYear,
+        BLUEPRINT_LIMITS.IncomeTaxRecord.financialYear.maxLength,
+      ),
+      challanOrCertNo,
+      panOrTan: clampString(
+        input.panOrTan.toUpperCase(),
+        BLUEPRINT_LIMITS.IncomeTaxRecord.panOrTan.maxLength,
+      ),
+      taxableValue,
+      amount,
+      paymentMode: input.paymentMode,
+      bankAccountId,
+      bankAccountName,
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.IncomeTaxRecord.remarks.maxLength),
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('incomeTaxRecords');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteIncomeTaxRecord(id: string): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return deleteIncomeTaxRecordMaria(id);
+  }
+  const path = `incomeTaxRecords/${id}`;
+  try {
+    await deleteDoc(doc(db, 'incomeTaxRecords', id));
+    notifyFirebaseRefresh('incomeTaxRecords');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Labour Cess Record Operations
+// -----------------------------------------------------------------------------
+export async function createLabourCessRecord(
+  uid: string,
+  input: Omit<LabourCessRecord, 'id' | 'ownerId'>,
+): Promise<string> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return createLabourCessRecordMaria(input);
+  }
+  const id = makeId('lcr');
+  const path = `labourCessRecords/${id}`;
+  if (!isValidDateStr(input.recordDate)) {
+    throw new Error('Record Date must use YYYY-MM-DD format.');
+  }
+  const recordType: LabourCessRecordType = (
+    BLUEPRINT_LIMITS.LabourCessRecord.recordTypes as readonly string[]
+  ).includes(input.recordType)
+    ? input.recordType
+    : 'Cess Deducted (Invoice)';
+  const challanOrRefNo = clampString(
+    input.challanOrRefNo,
+    BLUEPRINT_LIMITS.LabourCessRecord.challanOrRefNo.maxLength,
+  );
+  if (!challanOrRefNo) {
+    throw new Error('Challan / Reference No is required.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const grossBillValue = toNonNegNumber(input.grossBillValue);
+  const rawBankId =
+    recordType === 'Cess Deducted (Invoice)' ? '' : String(input.bankAccountId ?? '');
+  const bankAccountId = clampString(rawBankId, BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
+  try {
+    await setDoc(doc(db, 'labourCessRecords', id), {
+      ownerId: uid,
+      workOrderId: clampString(input.workOrderId, BLUEPRINT_LIMITS.id.maxLength),
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.LabourCessRecord.workOrderNo.maxLength),
+      recordDate: input.recordDate,
+      recordType,
+      financialYear: clampString(
+        input.financialYear,
+        BLUEPRINT_LIMITS.LabourCessRecord.financialYear.maxLength,
+      ),
+      challanOrRefNo,
+      departmentName: clampString(
+        input.departmentName,
+        BLUEPRINT_LIMITS.LabourCessRecord.departmentName.maxLength,
+      ),
+      grossBillValue,
+      amount,
+      paymentMode: input.paymentMode,
+      bankAccountId,
+      bankAccountName,
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.LabourCessRecord.remarks.maxLength),
+      ...buildOperatorFields(input),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('labourCessRecords');
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateLabourCessRecord(
+  id: string,
+  input: Omit<LabourCessRecord, 'id' | 'ownerId'>,
+): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return updateLabourCessRecordMaria(id, input);
+  }
+  const path = `labourCessRecords/${id}`;
+  if (!isValidDateStr(input.recordDate)) {
+    throw new Error('Record Date must use YYYY-MM-DD format.');
+  }
+  const recordType: LabourCessRecordType = (
+    BLUEPRINT_LIMITS.LabourCessRecord.recordTypes as readonly string[]
+  ).includes(input.recordType)
+    ? input.recordType
+    : 'Cess Deducted (Invoice)';
+  const challanOrRefNo = clampString(
+    input.challanOrRefNo,
+    BLUEPRINT_LIMITS.LabourCessRecord.challanOrRefNo.maxLength,
+  );
+  if (!challanOrRefNo) {
+    throw new Error('Challan / Reference No is required.');
+  }
+  const amount = Math.max(0.01, toNonNegNumber(input.amount));
+  const grossBillValue = toNonNegNumber(input.grossBillValue);
+  const rawBankId =
+    recordType === 'Cess Deducted (Invoice)' ? '' : String(input.bankAccountId ?? '');
+  const bankAccountId = clampString(rawBankId, BLUEPRINT_LIMITS.id.maxLength);
+  const bankAccountName = bankAccountId
+    ? clampString(String(input.bankAccountName ?? ''), 160)
+    : '';
+  try {
+    await updateDoc(doc(db, 'labourCessRecords', id), {
+      workOrderId: clampString(input.workOrderId, BLUEPRINT_LIMITS.id.maxLength),
+      workOrderNo: clampString(input.workOrderNo, BLUEPRINT_LIMITS.LabourCessRecord.workOrderNo.maxLength),
+      recordDate: input.recordDate,
+      recordType,
+      financialYear: clampString(
+        input.financialYear,
+        BLUEPRINT_LIMITS.LabourCessRecord.financialYear.maxLength,
+      ),
+      challanOrRefNo,
+      departmentName: clampString(
+        input.departmentName,
+        BLUEPRINT_LIMITS.LabourCessRecord.departmentName.maxLength,
+      ),
+      grossBillValue,
+      amount,
+      paymentMode: input.paymentMode,
+      bankAccountId,
+      bankAccountName,
+      remarks: clampString(input.remarks, BLUEPRINT_LIMITS.LabourCessRecord.remarks.maxLength),
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+    notifyFirebaseRefresh('labourCessRecords');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLabourCessRecord(id: string): Promise<void> {
+  assertAdminAccess();
+  if (IS_MARIADB_MODE) {
+    return deleteLabourCessRecordMaria(id);
+  }
+  const path = `labourCessRecords/${id}`;
+  try {
+    await deleteDoc(doc(db, 'labourCessRecords', id));
+    notifyFirebaseRefresh('labourCessRecords');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

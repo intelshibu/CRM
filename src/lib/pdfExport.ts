@@ -4,6 +4,7 @@ import { formatDisplayDate, formatPdfCurrency, formatNumber, numberToIndianRupee
 import { BLUEPRINT_LIMITS } from './validation';
 import { computeSdWithdrawalReminder } from './sdReminder';
 import type { GstSummaryData } from './gstSummary';
+import type { IncomeTaxSummaryData, LabourCessSummaryData } from './taxCessSummary';
 import type {
   BankAccountExportRow,
   BankStatementExportRow,
@@ -2604,6 +2605,268 @@ export async function exportGstReportPdf(
 
   addPageNumbers(doc);
   doc.save(`gst-summary-report-${todayIsoDate()}.pdf`);
+}
+
+export async function exportIncomeTaxReportPdf(
+  workspace: WorkspaceProfile | null,
+  summary: IncomeTaxSummaryData,
+  subtitle?: string,
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
+    workspace,
+    reportTitle: 'Project-wise Income Tax (2% I.T / TDS & Challans) Report',
+    subtitle:
+      subtitle ??
+      `Projects: ${summary.rows.length} · Invoices: ${summary.invoiceRows.length} · Recorded Entries: ${summary.records.length}`,
+  });
+
+  const { totals } = summary;
+  reportTable(doc, {
+    startY,
+    head: [['Income Tax Metric', 'Count / Basis', 'Amount']],
+    body: [
+      ['Invoice 2% Income Tax (Auto on Taxable Value)', `${totals.invoiceCount} Invoices`, formatPdfCurrency(totals.invoiceTds2Pct, currency)],
+      ['TDS Deducted Recorded (26AS / Form 16A)', 'Logged at Source', formatPdfCurrency(totals.recordedTds, currency)],
+      ['Direct Challan / Advance & Self-Assessment Paid', 'ITNS 280 Challans', formatPdfCurrency(totals.challanPaid, currency)],
+      ['Income Tax Refund Received', 'Dept Refunds', formatPdfCurrency(totals.refundReceived, currency)],
+      ['Total Income Tax Accounted', `${totals.recordCount} Entries`, formatPdfCurrency(totals.netTaxAccounted, currency)],
+      ['Pending 2% I.T Entry to Log', 'Invoice 2% IT - Recorded TDS', formatPdfCurrency(totals.pendingTdsToRecord, currency)],
+    ],
+    columnStyles: { 2: { halign: 'right' } },
+  });
+
+  let y = drawReportSectionHeading(
+    doc,
+    '1. Project-wise Income Tax Reconciliation',
+    getLastY(doc, startY + 120),
+  );
+
+  reportTable(doc, {
+    startY: y,
+    head: [
+      ['Project / WO No', 'Taxable Value', 'Invoice 2% IT', 'TDS Logged', 'Challan Paid', 'Refund', 'Pending IT'],
+    ],
+    body: summary.rows.map((r) => [
+      r.workOrderNo,
+      formatPdfCurrency(r.taxableValue, currency),
+      formatPdfCurrency(r.invoiceTds2Pct, currency),
+      formatPdfCurrency(r.recordedTds, currency),
+      formatPdfCurrency(r.challanPaid, currency),
+      formatPdfCurrency(r.refundReceived, currency),
+      formatPdfCurrency(r.pendingTdsToRecord, currency),
+    ]),
+    foot: [
+      [
+        'TOTAL',
+        formatPdfCurrency(totals.taxableValue, currency),
+        formatPdfCurrency(totals.invoiceTds2Pct, currency),
+        formatPdfCurrency(totals.recordedTds, currency),
+        formatPdfCurrency(totals.challanPaid, currency),
+        formatPdfCurrency(totals.refundReceived, currency),
+        formatPdfCurrency(totals.pendingTdsToRecord, currency),
+      ],
+    ],
+    styles: { fontSize: 6.8, cellPadding: 3.5 },
+    headStyles: { fontSize: 6.8 },
+    footStyles: { fontSize: 6.8 },
+    columnStyles: {
+      1: { halign: 'right' },
+      2: { halign: 'right' },
+      3: { halign: 'right' },
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+    },
+  });
+
+  if (summary.records.length > 0) {
+    y = drawReportSectionHeading(doc, '2. Income Tax Recorded Details', getLastY(doc, y + 80));
+
+    reportTable(doc, {
+      startY: y,
+      head: [['Date', 'FY', 'Type', 'Challan / Cert No', 'WO No', 'Mode / Bank', 'Amount']],
+      body: summary.records.map((rec) => [
+        rec.recordDate,
+        rec.financialYear || '-',
+        rec.recordType,
+        rec.challanOrCertNo,
+        rec.workOrderNo || '-',
+        rec.recordType === 'TDS Deducted (Invoice)'
+          ? 'Source TDS'
+          : rec.bankAccountName || rec.paymentMode,
+        formatPdfCurrency(rec.amount, currency),
+      ]),
+      foot: [['TOTAL', '', '', '', '', `${summary.records.length} Entries`, formatPdfCurrency(totals.netTaxAccounted, currency)]],
+      styles: { fontSize: 6.8, cellPadding: 3.5 },
+      headStyles: { fontSize: 6.8 },
+      footStyles: { fontSize: 6.8 },
+      columnStyles: { 0: { halign: 'center' }, 1: { halign: 'center' }, 6: { halign: 'right' } },
+    });
+  }
+
+  if (summary.invoiceRows.length > 0) {
+    y = drawReportSectionHeading(
+      doc,
+      '3. APDCL Invoice 2% Income Tax Register',
+      getLastY(doc, y + 80),
+    );
+
+    reportTable(doc, {
+      startY: y,
+      head: [['Date', 'Invoice No', 'WO No', 'Client', 'Status', 'Taxable Amt', '2% I.T']],
+      body: summary.invoiceRows.map((row) => [
+        row.invoice.invoiceDate,
+        row.invoice.invoiceNo,
+        row.invoice.workOrderNo || '-',
+        row.clientName || row.invoice.billedToName || '-',
+        row.invoice.status,
+        formatPdfCurrency(row.taxableAmount, currency),
+        formatPdfCurrency(row.incomeTax2Pct, currency),
+      ]),
+      styles: { fontSize: 6.8, cellPadding: 3.5 },
+      headStyles: { fontSize: 6.8 },
+      columnStyles: {
+        0: { halign: 'center' },
+        4: { halign: 'center' },
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+      },
+    });
+  }
+
+  addPageNumbers(doc);
+  doc.save(`income-tax-report-${todayIsoDate()}.pdf`);
+}
+
+export async function exportLabourCessReportPdf(
+  workspace: WorkspaceProfile | null,
+  summary: LabourCessSummaryData,
+  subtitle?: string,
+): Promise<void> {
+  const { doc, currency, startY } = await createReportDoc({
+    workspace,
+    reportTitle: 'Project-wise Labour Cess (1% L. Cess & BOCW Challans) Report',
+    subtitle:
+      subtitle ??
+      `Projects: ${summary.rows.length} · Invoices: ${summary.invoiceRows.length} · Recorded Entries: ${summary.records.length}`,
+  });
+
+  const { totals } = summary;
+  reportTable(doc, {
+    startY,
+    head: [['Labour Cess Metric', 'Count / Basis', 'Amount']],
+    body: [
+      ['Invoice 1% Labour Cess (Auto on Gross Invoice)', `${totals.invoiceCount} Invoices`, formatPdfCurrency(totals.invoiceCess1Pct, currency)],
+      ['Cess Deducted Logged (Invoice / MB)', 'Logged at Source', formatPdfCurrency(totals.recordedCess, currency)],
+      ['Direct Challan / BOCW Dept Deposit', 'Direct Deposits', formatPdfCurrency(totals.challanDeposited, currency)],
+      ['Adjustment / Refund Received', 'Refunds / Adj.', formatPdfCurrency(totals.refundReceived, currency)],
+      ['Total Labour Cess Accounted', `${totals.recordCount} Entries`, formatPdfCurrency(totals.netCessAccounted, currency)],
+      ['Pending 1% Cess Entry to Log', 'Invoice 1% Cess - Recorded', formatPdfCurrency(totals.pendingCessToRecord, currency)],
+    ],
+    columnStyles: { 2: { halign: 'right' } },
+  });
+
+  let y = drawReportSectionHeading(
+    doc,
+    '1. Project-wise Labour Cess Reconciliation',
+    getLastY(doc, startY + 120),
+  );
+
+  reportTable(doc, {
+    startY: y,
+    head: [
+      ['Project / WO No', 'Gross Bill Value', 'Invoice 1% Cess', 'Cess Logged', 'Dept Challan', 'Adj / Refund', 'Pending Cess'],
+    ],
+    body: summary.rows.map((r) => [
+      r.workOrderNo,
+      formatPdfCurrency(r.grossBillValue, currency),
+      formatPdfCurrency(r.invoiceCess1Pct, currency),
+      formatPdfCurrency(r.recordedCess, currency),
+      formatPdfCurrency(r.challanDeposited, currency),
+      formatPdfCurrency(r.refundReceived, currency),
+      formatPdfCurrency(r.pendingCessToRecord, currency),
+    ]),
+    foot: [
+      [
+        'TOTAL',
+        formatPdfCurrency(totals.grossBillValue, currency),
+        formatPdfCurrency(totals.invoiceCess1Pct, currency),
+        formatPdfCurrency(totals.recordedCess, currency),
+        formatPdfCurrency(totals.challanDeposited, currency),
+        formatPdfCurrency(totals.refundReceived, currency),
+        formatPdfCurrency(totals.pendingCessToRecord, currency),
+      ],
+    ],
+    styles: { fontSize: 6.8, cellPadding: 3.5 },
+    headStyles: { fontSize: 6.8 },
+    footStyles: { fontSize: 6.8 },
+    columnStyles: {
+      1: { halign: 'right' },
+      2: { halign: 'right' },
+      3: { halign: 'right' },
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+    },
+  });
+
+  if (summary.records.length > 0) {
+    y = drawReportSectionHeading(doc, '2. Labour Cess Recorded Details', getLastY(doc, y + 80));
+
+    reportTable(doc, {
+      startY: y,
+      head: [['Date', 'FY', 'Type', 'Challan / Ref No', 'Department', 'Mode / Bank', 'Amount']],
+      body: summary.records.map((rec) => [
+        rec.recordDate,
+        rec.financialYear || '-',
+        rec.recordType,
+        rec.challanOrRefNo,
+        rec.departmentName || '-',
+        rec.recordType === 'Cess Deducted (Invoice)'
+          ? 'Source Cess'
+          : rec.bankAccountName || rec.paymentMode,
+        formatPdfCurrency(rec.amount, currency),
+      ]),
+      foot: [['TOTAL', '', '', '', '', `${summary.records.length} Entries`, formatPdfCurrency(totals.netCessAccounted, currency)]],
+      styles: { fontSize: 6.8, cellPadding: 3.5 },
+      headStyles: { fontSize: 6.8 },
+      footStyles: { fontSize: 6.8 },
+      columnStyles: { 0: { halign: 'center' }, 1: { halign: 'center' }, 6: { halign: 'right' } },
+    });
+  }
+
+  if (summary.invoiceRows.length > 0) {
+    y = drawReportSectionHeading(
+      doc,
+      '3. APDCL Invoice 1% Labour Cess Register',
+      getLastY(doc, y + 80),
+    );
+
+    reportTable(doc, {
+      startY: y,
+      head: [['Date', 'Invoice No', 'WO No', 'Client', 'Status', 'Gross Total', '1% L. Cess']],
+      body: summary.invoiceRows.map((row) => [
+        row.invoice.invoiceDate,
+        row.invoice.invoiceNo,
+        row.invoice.workOrderNo || '-',
+        row.clientName || row.invoice.billedToName || '-',
+        row.invoice.status,
+        formatPdfCurrency(row.invoiceTotal, currency),
+        formatPdfCurrency(row.labourCess1Pct, currency),
+      ]),
+      styles: { fontSize: 6.8, cellPadding: 3.5 },
+      headStyles: { fontSize: 6.8 },
+      columnStyles: {
+        0: { halign: 'center' },
+        4: { halign: 'center' },
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+      },
+    });
+  }
+
+  addPageNumbers(doc);
+  doc.save(`labour-cess-report-${todayIsoDate()}.pdf`);
 }
 
 function formatBillInr(amount: number): string {

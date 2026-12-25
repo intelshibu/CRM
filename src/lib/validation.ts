@@ -86,6 +86,33 @@ export const BLUEPRINT_LIMITS = {
     challanNo: { minLength: 1, maxLength: 64 },
     remarks: { minLength: 0, maxLength: 300 },
   },
+  IncomeTaxRecord: {
+    workOrderNo: { minLength: 0, maxLength: 64 },
+    recordTypes: [
+      'TDS Deducted (Invoice)',
+      'Challan / Advance Tax',
+      'Self-Assessment Tax',
+      'Refund Received',
+    ] as const,
+    financialYear: { minLength: 0, maxLength: 20 },
+    challanOrCertNo: { minLength: 1, maxLength: 64 },
+    panOrTan: { minLength: 0, maxLength: 32 },
+    paymentModes: ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'] as const,
+    remarks: { minLength: 0, maxLength: 300 },
+  },
+  LabourCessRecord: {
+    workOrderNo: { minLength: 0, maxLength: 64 },
+    recordTypes: [
+      'Cess Deducted (Invoice)',
+      'Challan / Dept Deposit',
+      'Adjustment / Refund',
+    ] as const,
+    financialYear: { minLength: 0, maxLength: 20 },
+    challanOrRefNo: { minLength: 1, maxLength: 64 },
+    departmentName: { minLength: 0, maxLength: 120 },
+    paymentModes: ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque'] as const,
+    remarks: { minLength: 0, maxLength: 300 },
+  },
   SecurityDeposit: {
     workOrderNo: { minLength: 0, maxLength: 64 },
     poNumber: { minLength: 0, maxLength: 64 },
@@ -765,4 +792,38 @@ export function sanitizeProjectExpenseVendorAllocations(
     if (out.length >= BLUEPRINT_LIMITS.ProjectExpense.maxVendorAllocations) break;
   }
   return out;
+}
+
+export function getIncomeTaxBankDelta(input: {
+  recordType: string;
+  bankAccountId?: string;
+  amount: number;
+}): number {
+  const bankId = String(input.bankAccountId ?? '').trim();
+  const amt = round2(Number(input.amount) || 0);
+  if (!bankId || amt <= 0) return 0;
+  if (input.recordType === 'Challan / Advance Tax' || input.recordType === 'Self-Assessment Tax') {
+    return -amt;
+  }
+  if (input.recordType === 'Refund Received') {
+    return amt;
+  }
+  return 0;
+}
+
+export function getLabourCessBankDelta(input: {
+  recordType: string;
+  bankAccountId?: string;
+  amount: number;
+}): number {
+  const bankId = String(input.bankAccountId ?? '').trim();
+  const amt = round2(Number(input.amount) || 0);
+  if (!bankId || amt <= 0) return 0;
+  if (input.recordType === 'Challan / Dept Deposit') {
+    return -amt;
+  }
+  if (input.recordType === 'Adjustment / Refund') {
+    return amt;
+  }
+  return 0;
 }

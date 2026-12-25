@@ -33,7 +33,12 @@ import {
 import { exportBankAccountsExcel, exportBankStatementExcel } from '../lib/excelExport';
 import { exportBankAccountsPdf, exportBankStatementPdf } from '../lib/pdfExport';
 import { formatCurrency, todayIsoDate } from '../lib/format';
-import { BLUEPRINT_LIMITS, round2 } from '../lib/validation';
+import {
+  BLUEPRINT_LIMITS,
+  getIncomeTaxBankDelta,
+  getLabourCessBankDelta,
+  round2,
+} from '../lib/validation';
 import type {
   BankAccount,
   BankAccountStatus,
@@ -41,7 +46,9 @@ import type {
   BankTransaction,
   BankTxType,
   GstPayment,
+  IncomeTaxRecord,
   Invoice,
+  LabourCessRecord,
   LabourPayment,
   Loan,
   LoanExpense,
@@ -66,6 +73,8 @@ interface BankAccountsViewProps {
   vendorTransactions?: VendorTransaction[];
   labourPayments?: LabourPayment[];
   gstPayments?: GstPayment[];
+  incomeTaxRecords?: IncomeTaxRecord[];
+  labourCessRecords?: LabourCessRecord[];
   projectExpenses?: ProjectExpense[];
   pettyCashEntries?: PettyCashEntry[];
   loans?: Loan[];
@@ -127,6 +136,8 @@ export function BankAccountsView({
   vendorTransactions = [],
   labourPayments = [],
   gstPayments = [],
+  incomeTaxRecords = [],
+  labourCessRecords = [],
   projectExpenses = [],
   pettyCashEntries = [],
   loans = [],
@@ -268,6 +279,8 @@ export function BankAccountsView({
         labourPayments,
         vendorTransactions,
         gstPayments,
+        incomeTaxRecords,
+        labourCessRecords,
         pettyCashEntries,
       }),
     [
@@ -279,6 +292,8 @@ export function BankAccountsView({
       labourPayments,
       vendorTransactions,
       gstPayments,
+      incomeTaxRecords,
+      labourCessRecords,
       pettyCashEntries,
     ],
   );
@@ -479,6 +494,52 @@ export function BankAccountsView({
       });
     }
 
+    // 5b. Income Tax Challans & Refunds
+    for (const it of incomeTaxRecords) {
+      const delta = getIncomeTaxBankDelta({
+        recordType: it.recordType,
+        bankAccountId: it.bankAccountId,
+        amount: it.amount,
+      });
+      if (!it.bankAccountId || delta === 0) continue;
+      rows.push({
+        id: `it-${it.id}`,
+        date: it.recordDate || '',
+        bankAccountId: it.bankAccountId,
+        bankAccountName: resolveName(it.bankAccountId, it.bankAccountName),
+        txType: delta > 0 ? 'Credit' : 'Debit',
+        amount: round2(Math.abs(delta)),
+        source: delta > 0 ? 'Income Tax Refund' : 'Income Tax Challan',
+        particulars: `${it.recordType}${it.workOrderNo ? ` · ${it.workOrderNo}` : ''}${it.financialYear ? ` (FY ${it.financialYear})` : ''}${it.remarks ? ` — ${it.remarks}` : ''}`,
+        clientName: resolveClientName(it.workOrderId, it.workOrderNo),
+        paymentMode: it.paymentMode || 'Bank Transfer',
+        referenceNo: it.challanOrCertNo || '',
+      });
+    }
+
+    // 5c. Labour Cess Deposits & Refunds
+    for (const lc of labourCessRecords) {
+      const delta = getLabourCessBankDelta({
+        recordType: lc.recordType,
+        bankAccountId: lc.bankAccountId,
+        amount: lc.amount,
+      });
+      if (!lc.bankAccountId || delta === 0) continue;
+      rows.push({
+        id: `lc-${lc.id}`,
+        date: lc.recordDate || '',
+        bankAccountId: lc.bankAccountId,
+        bankAccountName: resolveName(lc.bankAccountId, lc.bankAccountName),
+        txType: delta > 0 ? 'Credit' : 'Debit',
+        amount: round2(Math.abs(delta)),
+        source: delta > 0 ? 'Labour Cess Refund' : 'Labour Cess Deposit',
+        particulars: `${lc.recordType}${lc.workOrderNo ? ` · ${lc.workOrderNo}` : ''}${lc.departmentName ? ` (${lc.departmentName})` : ''}${lc.remarks ? ` — ${lc.remarks}` : ''}`,
+        clientName: resolveClientName(lc.workOrderId, lc.workOrderNo),
+        paymentMode: lc.paymentMode || 'Bank Transfer',
+        referenceNo: lc.challanOrRefNo || '',
+      });
+    }
+
     // 6. Project Expenses paid from bank (Debit)
     for (const exp of projectExpenses) {
       const amt = round2(Number(exp.amount) || 0);
@@ -597,6 +658,8 @@ export function BankAccountsView({
     vendorTransactions,
     labourPayments,
     gstPayments,
+    incomeTaxRecords,
+    labourCessRecords,
     projectExpenses,
     pettyCashEntries,
     loans,

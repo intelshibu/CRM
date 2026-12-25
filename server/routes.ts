@@ -71,11 +71,15 @@ import type {
   EarnestMoneyStatus,
   FirmDocument,
   GstPayment,
+  IncomeTaxRecord,
+  IncomeTaxRecordType,
   InventoryItem,
   Invoice,
   InvoiceGstHoldStatus,
   InvoiceItem,
   InvoiceStatus,
+  LabourCessRecord,
+  LabourCessRecordType,
   LabourPayment,
   Loan,
   LoanExpense,
@@ -717,6 +721,68 @@ export async function ensurePettyCashTable(pool: Pool): Promise<void> {
   pettyCashTableEnsured = true;
 }
 
+let incomeTaxTableEnsured = false;
+
+export async function ensureIncomeTaxRecordsTable(pool: Pool): Promise<void> {
+  if (incomeTaxTableEnsured) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS income_tax_records (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+      work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+      record_date VARCHAR(10) NOT NULL DEFAULT '',
+      record_type VARCHAR(48) NOT NULL DEFAULT 'TDS Deducted (Invoice)',
+      financial_year VARCHAR(20) NOT NULL DEFAULT '',
+      challan_or_cert_no VARCHAR(64) NOT NULL,
+      pan_or_tan VARCHAR(32) NOT NULL DEFAULT '',
+      taxable_value DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+      bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+      bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+      remarks VARCHAR(300) NOT NULL DEFAULT '',
+      operator_ids LONGTEXT NULL,
+      operator_names LONGTEXT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_income_tax_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  incomeTaxTableEnsured = true;
+}
+
+let labourCessTableEnsured = false;
+
+export async function ensureLabourCessRecordsTable(pool: Pool): Promise<void> {
+  if (labourCessTableEnsured) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS labour_cess_records (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+      work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+      record_date VARCHAR(10) NOT NULL DEFAULT '',
+      record_type VARCHAR(48) NOT NULL DEFAULT 'Cess Deducted (Invoice)',
+      financial_year VARCHAR(20) NOT NULL DEFAULT '',
+      challan_or_ref_no VARCHAR(64) NOT NULL,
+      department_name VARCHAR(120) NOT NULL DEFAULT '',
+      gross_bill_value DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+      bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+      bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+      remarks VARCHAR(300) NOT NULL DEFAULT '',
+      operator_ids LONGTEXT NULL,
+      operator_names LONGTEXT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_labour_cess_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  labourCessTableEnsured = true;
+}
+
 let resetTableEnsured = false;
 
 async function ensurePasswordResetTable(pool: Pool): Promise<void> {
@@ -903,6 +969,8 @@ export function createApiRouter(): Router {
       await ensureProjectBillsTable(pool);
       await ensureBankAccountsTable(pool);
       await ensurePettyCashTable(pool);
+      await ensureIncomeTaxRecordsTable(pool);
+      await ensureLabourCessRecordsTable(pool);
       await ensureUserTotpColumns(pool);
       const bankLinkMigrations: [string, string, string][] = [
         [
@@ -2166,6 +2234,8 @@ export function createApiRouter(): Router {
       await ensureBankAccountsTable(pool);
       await ensureBankTransactionsTable(pool);
       await ensurePettyCashTable(pool);
+      await ensureIncomeTaxRecordsTable(pool);
+      await ensureLabourCessRecordsTable(pool);
 
       const [
         [wsRows],
@@ -2180,6 +2250,8 @@ export function createApiRouter(): Router {
         [expRows],
         [pettyCashRows],
         [gstRows],
+        [incomeTaxRows],
+        [labourCessRows],
         [loanRows],
         [loanExpRows],
         [bankAccRows],
@@ -2200,6 +2272,8 @@ export function createApiRouter(): Router {
         pool.query<RowDataPacket[]>('SELECT * FROM project_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM petty_cash_entries WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM gst_payments WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM income_tax_records WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM labour_cess_records WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loan_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM bank_accounts WHERE owner_id = ?', [uid]),
@@ -2462,6 +2536,54 @@ export function createApiRouter(): Router {
         operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
       }));
 
+      const incomeTaxRecords: IncomeTaxRecord[] = incomeTaxRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        recordDate: String(d.record_date ?? ''),
+        recordType: (BLUEPRINT_LIMITS.IncomeTaxRecord.recordTypes as readonly string[]).includes(
+          String(d.record_type ?? ''),
+        )
+          ? (d.record_type as IncomeTaxRecordType)
+          : 'TDS Deducted (Invoice)',
+        financialYear: String(d.financial_year ?? ''),
+        challanOrCertNo: String(d.challan_or_cert_no ?? ''),
+        panOrTan: String(d.pan_or_tan ?? ''),
+        taxableValue: Number(d.taxable_value ?? 0),
+        amount: Number(d.amount ?? 0),
+        paymentMode: coercePaymentMode(d.payment_mode),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
+        remarks: String(d.remarks ?? ''),
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
+      }));
+
+      const labourCessRecords: LabourCessRecord[] = labourCessRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        recordDate: String(d.record_date ?? ''),
+        recordType: (BLUEPRINT_LIMITS.LabourCessRecord.recordTypes as readonly string[]).includes(
+          String(d.record_type ?? ''),
+        )
+          ? (d.record_type as LabourCessRecordType)
+          : 'Cess Deducted (Invoice)',
+        financialYear: String(d.financial_year ?? ''),
+        challanOrRefNo: String(d.challan_or_ref_no ?? ''),
+        departmentName: String(d.department_name ?? ''),
+        grossBillValue: Number(d.gross_bill_value ?? 0),
+        amount: Number(d.amount ?? 0),
+        paymentMode: coercePaymentMode(d.payment_mode),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
+        remarks: String(d.remarks ?? ''),
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
+      }));
+
       const loans: Loan[] = loanRows.map((d) => {
         const repayments = parseJsonArray<Record<string, unknown>>(d.repayments).map((r) => ({
           amount: Number(r.amount ?? 0),
@@ -2699,6 +2821,8 @@ export function createApiRouter(): Router {
         vendors,
         vendorTransactions,
         gstPayments,
+        incomeTaxRecords,
+        labourCessRecords,
         projectExpenses,
         pettyCashEntries,
         loans,
@@ -2793,6 +2917,8 @@ export function createApiRouter(): Router {
     vendors: 'vendors',
     'vendor-transactions': 'vendor_transactions',
     'gst-payments': 'gst_payments',
+    'income-tax-records': 'income_tax_records',
+    'labour-cess-records': 'labour_cess_records',
     'project-expenses': 'project_expenses',
     invoices: 'invoices',
     loans: 'loans',
@@ -4249,6 +4375,276 @@ export function createApiRouter(): Router {
     '/gst-payments/:id',
     asyncHandler(async (req, res) => {
       await pool.query('DELETE FROM gst_payments WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.workspaceOwnerId,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Income Tax Records
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/income-tax-records',
+    asyncHandler(async (req, res) => {
+      await ensureIncomeTaxRecordsTable(pool);
+      const uid = req.authUser!.workspaceOwnerId;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.recordDate ?? ''))) {
+        res.status(400).json({ error: 'Record Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const recordType: IncomeTaxRecordType = (
+        BLUEPRINT_LIMITS.IncomeTaxRecord.recordTypes as readonly string[]
+      ).includes(String(b.recordType ?? ''))
+        ? (b.recordType as IncomeTaxRecordType)
+        : 'TDS Deducted (Invoice)';
+      const challanOrCertNo = clampString(
+        String(b.challanOrCertNo ?? ''),
+        BLUEPRINT_LIMITS.IncomeTaxRecord.challanOrCertNo.maxLength,
+      );
+      if (!challanOrCertNo) {
+        res.status(400).json({ error: 'Challan / Certificate Reference No is required.' });
+        return;
+      }
+      const rawBankId =
+        recordType === 'TDS Deducted (Invoice)' ? '' : String(b.bankAccountId ?? '');
+      const bankAccountId = clampString(rawBankId, 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
+      const id = makeId('itr');
+      await pool.query(
+        `INSERT INTO income_tax_records
+         (id, owner_id, work_order_id, work_order_no, record_date, record_type, financial_year, challan_or_cert_no, pan_or_tan, taxable_value, amount, payment_mode, bank_account_id, bank_account_name, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          clampString(String(b.workOrderId ?? ''), 128),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.IncomeTaxRecord.workOrderNo.maxLength),
+          String(b.recordDate),
+          recordType,
+          clampString(String(b.financialYear ?? ''), BLUEPRINT_LIMITS.IncomeTaxRecord.financialYear.maxLength),
+          challanOrCertNo,
+          clampString(String(b.panOrTan ?? '').toUpperCase(), BLUEPRINT_LIMITS.IncomeTaxRecord.panOrTan.maxLength),
+          toNonNegNumber(b.taxableValue),
+          Math.max(0.01, toNonNegNumber(b.amount)),
+          coercePaymentMode(b.paymentMode),
+          bankAccountId,
+          bankAccountName,
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.IncomeTaxRecord.remarks.maxLength),
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/income-tax-records/:id',
+    asyncHandler(async (req, res) => {
+      await ensureIncomeTaxRecordsTable(pool);
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.recordDate ?? ''))) {
+        res.status(400).json({ error: 'Record Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const recordType: IncomeTaxRecordType = (
+        BLUEPRINT_LIMITS.IncomeTaxRecord.recordTypes as readonly string[]
+      ).includes(String(b.recordType ?? ''))
+        ? (b.recordType as IncomeTaxRecordType)
+        : 'TDS Deducted (Invoice)';
+      const challanOrCertNo = clampString(
+        String(b.challanOrCertNo ?? ''),
+        BLUEPRINT_LIMITS.IncomeTaxRecord.challanOrCertNo.maxLength,
+      );
+      if (!challanOrCertNo) {
+        res.status(400).json({ error: 'Challan / Certificate Reference No is required.' });
+        return;
+      }
+      const rawBankId =
+        recordType === 'TDS Deducted (Invoice)' ? '' : String(b.bankAccountId ?? '');
+      const bankAccountId = clampString(rawBankId, 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
+      const hasOps =
+        Object.prototype.hasOwnProperty.call(b, 'operatorIds') ||
+        Object.prototype.hasOwnProperty.call(b, 'operatorNames');
+      await pool.query(
+        `UPDATE income_tax_records SET
+           work_order_id = ?, work_order_no = ?, record_date = ?, record_type = ?,
+           financial_year = ?, challan_or_cert_no = ?, pan_or_tan = ?, taxable_value = ?,
+           amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, remarks = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
+         WHERE id = ? AND owner_id = ?`,
+        [
+          clampString(String(b.workOrderId ?? ''), 128),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.IncomeTaxRecord.workOrderNo.maxLength),
+          String(b.recordDate),
+          recordType,
+          clampString(String(b.financialYear ?? ''), BLUEPRINT_LIMITS.IncomeTaxRecord.financialYear.maxLength),
+          challanOrCertNo,
+          clampString(String(b.panOrTan ?? '').toUpperCase(), BLUEPRINT_LIMITS.IncomeTaxRecord.panOrTan.maxLength),
+          toNonNegNumber(b.taxableValue),
+          Math.max(0.01, toNonNegNumber(b.amount)),
+          coercePaymentMode(b.paymentMode),
+          bankAccountId,
+          bankAccountName,
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.IncomeTaxRecord.remarks.maxLength),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
+          req.params.id,
+          req.authUser!.workspaceOwnerId,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/income-tax-records/:id',
+    asyncHandler(async (req, res) => {
+      await ensureIncomeTaxRecordsTable(pool);
+      await pool.query('DELETE FROM income_tax_records WHERE id = ? AND owner_id = ?', [
+        req.params.id,
+        req.authUser!.workspaceOwnerId,
+      ]);
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Labour Cess Records
+  // ---------------------------------------------------------------------------
+  router.post(
+    '/labour-cess-records',
+    asyncHandler(async (req, res) => {
+      await ensureLabourCessRecordsTable(pool);
+      const uid = req.authUser!.workspaceOwnerId;
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.recordDate ?? ''))) {
+        res.status(400).json({ error: 'Record Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const recordType: LabourCessRecordType = (
+        BLUEPRINT_LIMITS.LabourCessRecord.recordTypes as readonly string[]
+      ).includes(String(b.recordType ?? ''))
+        ? (b.recordType as LabourCessRecordType)
+        : 'Cess Deducted (Invoice)';
+      const challanOrRefNo = clampString(
+        String(b.challanOrRefNo ?? ''),
+        BLUEPRINT_LIMITS.LabourCessRecord.challanOrRefNo.maxLength,
+      );
+      if (!challanOrRefNo) {
+        res.status(400).json({ error: 'Challan / Reference No is required.' });
+        return;
+      }
+      const rawBankId =
+        recordType === 'Cess Deducted (Invoice)' ? '' : String(b.bankAccountId ?? '');
+      const bankAccountId = clampString(rawBankId, 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
+      const id = makeId('lcr');
+      await pool.query(
+        `INSERT INTO labour_cess_records
+         (id, owner_id, work_order_id, work_order_no, record_date, record_type, financial_year, challan_or_ref_no, department_name, gross_bill_value, amount, payment_mode, bank_account_id, bank_account_name, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          uid,
+          clampString(String(b.workOrderId ?? ''), 128),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.workOrderNo.maxLength),
+          String(b.recordDate),
+          recordType,
+          clampString(String(b.financialYear ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.financialYear.maxLength),
+          challanOrRefNo,
+          clampString(String(b.departmentName ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.departmentName.maxLength),
+          toNonNegNumber(b.grossBillValue),
+          Math.max(0.01, toNonNegNumber(b.amount)),
+          coercePaymentMode(b.paymentMode),
+          bankAccountId,
+          bankAccountName,
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.remarks.maxLength),
+          JSON.stringify(normalizeOperatorIds(b.operatorIds)),
+          JSON.stringify(normalizeOperatorNames(b.operatorNames)),
+        ],
+      );
+      res.status(201).json({ id });
+    }),
+  );
+
+  router.patch(
+    '/labour-cess-records/:id',
+    asyncHandler(async (req, res) => {
+      await ensureLabourCessRecordsTable(pool);
+      const b = req.body ?? {};
+      if (!isValidDateStr(String(b.recordDate ?? ''))) {
+        res.status(400).json({ error: 'Record Date must use YYYY-MM-DD format.' });
+        return;
+      }
+      const recordType: LabourCessRecordType = (
+        BLUEPRINT_LIMITS.LabourCessRecord.recordTypes as readonly string[]
+      ).includes(String(b.recordType ?? ''))
+        ? (b.recordType as LabourCessRecordType)
+        : 'Cess Deducted (Invoice)';
+      const challanOrRefNo = clampString(
+        String(b.challanOrRefNo ?? ''),
+        BLUEPRINT_LIMITS.LabourCessRecord.challanOrRefNo.maxLength,
+      );
+      if (!challanOrRefNo) {
+        res.status(400).json({ error: 'Challan / Reference No is required.' });
+        return;
+      }
+      const rawBankId =
+        recordType === 'Cess Deducted (Invoice)' ? '' : String(b.bankAccountId ?? '');
+      const bankAccountId = clampString(rawBankId, 128);
+      const bankAccountName = bankAccountId
+        ? clampString(String(b.bankAccountName ?? ''), 160)
+        : '';
+      const hasOps =
+        Object.prototype.hasOwnProperty.call(b, 'operatorIds') ||
+        Object.prototype.hasOwnProperty.call(b, 'operatorNames');
+      await pool.query(
+        `UPDATE labour_cess_records SET
+           work_order_id = ?, work_order_no = ?, record_date = ?, record_type = ?,
+           financial_year = ?, challan_or_ref_no = ?, department_name = ?, gross_bill_value = ?,
+           amount = ?, payment_mode = ?, bank_account_id = ?, bank_account_name = ?, remarks = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names)
+         WHERE id = ? AND owner_id = ?`,
+        [
+          clampString(String(b.workOrderId ?? ''), 128),
+          clampString(String(b.workOrderNo ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.workOrderNo.maxLength),
+          String(b.recordDate),
+          recordType,
+          clampString(String(b.financialYear ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.financialYear.maxLength),
+          challanOrRefNo,
+          clampString(String(b.departmentName ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.departmentName.maxLength),
+          toNonNegNumber(b.grossBillValue),
+          Math.max(0.01, toNonNegNumber(b.amount)),
+          coercePaymentMode(b.paymentMode),
+          bankAccountId,
+          bankAccountName,
+          clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.remarks.maxLength),
+          hasOps ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null,
+          hasOps ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null,
+          req.params.id,
+          req.authUser!.workspaceOwnerId,
+        ],
+      );
+      res.json({ ok: true });
+    }),
+  );
+
+  router.delete(
+    '/labour-cess-records/:id',
+    asyncHandler(async (req, res) => {
+      await ensureLabourCessRecordsTable(pool);
+      await pool.query('DELETE FROM labour_cess_records WHERE id = ? AND owner_id = ?', [
         req.params.id,
         req.authUser!.workspaceOwnerId,
       ]);

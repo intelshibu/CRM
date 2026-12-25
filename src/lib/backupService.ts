@@ -36,6 +36,12 @@ export function getBackupCounts(backup: ErpBackupPayload): BackupSummaryCounts {
       ? backup.vendorTransactions.length
       : 0,
     gstPayments: Array.isArray(backup.gstPayments) ? backup.gstPayments.length : 0,
+    incomeTaxRecords: Array.isArray(backup.incomeTaxRecords)
+      ? backup.incomeTaxRecords.length
+      : 0,
+    labourCessRecords: Array.isArray(backup.labourCessRecords)
+      ? backup.labourCessRecords.length
+      : 0,
     projectExpenses: Array.isArray(backup.projectExpenses) ? backup.projectExpenses.length : 0,
     pettyCashEntries: Array.isArray(backup.pettyCashEntries) ? backup.pettyCashEntries.length : 0,
     loans: Array.isArray(backup.loans) ? backup.loans.length : 0,
@@ -168,6 +174,8 @@ export async function exportDatabaseBackup(
     vendors: opsSnapshot.vendors,
     vendorTransactions: opsSnapshot.vendorTransactions,
     gstPayments: opsSnapshot.gstPayments,
+    incomeTaxRecords: opsSnapshot.incomeTaxRecords,
+    labourCessRecords: opsSnapshot.labourCessRecords,
     projectExpenses: opsSnapshot.projectExpenses,
     pettyCashEntries: opsSnapshot.pettyCashEntries,
     loans: opsSnapshot.loans,

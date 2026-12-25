@@ -3,6 +3,7 @@ import { formatDisplayDate, todayIsoDate } from './format';
 import { BLUEPRINT_LIMITS } from './validation';
 import { computeSdWithdrawalReminder } from './sdReminder';
 import type { GstSummaryData } from './gstSummary';
+import type { IncomeTaxSummaryData, LabourCessSummaryData } from './taxCessSummary';
 import type {
   BankAccountExportRow,
   BankStatementExportRow,
@@ -1292,6 +1293,230 @@ export function exportGstReportExcel(
       { name: 'Input GST Purchases', rows: inputRows },
     ],
     `gst-summary-${todayIsoDate()}.xlsx`,
+  );
+}
+
+export function exportIncomeTaxReportExcel(
+  workspace: WorkspaceProfile | null,
+  summary: IncomeTaxSummaryData,
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const { totals } = summary;
+
+  const projectRows: (string | number)[][] = [
+    [
+      'Project / Work Order No',
+      'Project Title',
+      'Client',
+      'Invoices',
+      `Invoice Taxable Value (${currency})`,
+      `Invoice 2% I.T (${currency})`,
+      `TDS Recorded (${currency})`,
+      `Challan / Tax Paid (${currency})`,
+      `Refund Received (${currency})`,
+      `Net Tax Accounted (${currency})`,
+      `Pending 2% I.T Entry (${currency})`,
+    ],
+    ...summary.rows.map((r) => [
+      r.workOrderNo,
+      r.projectTitle,
+      r.clientName || '-',
+      r.invoiceCount,
+      r.taxableValue,
+      r.invoiceTds2Pct,
+      r.recordedTds,
+      r.challanPaid,
+      r.refundReceived,
+      r.netTaxAccounted,
+      r.pendingTdsToRecord,
+    ]),
+    [
+      'TOTAL',
+      '',
+      '',
+      totals.invoiceCount,
+      totals.taxableValue,
+      totals.invoiceTds2Pct,
+      totals.recordedTds,
+      totals.challanPaid,
+      totals.refundReceived,
+      totals.netTaxAccounted,
+      totals.pendingTdsToRecord,
+    ],
+  ];
+
+  const recordRows: (string | number)[][] = [
+    [
+      'Record Date',
+      'Financial Year',
+      'Entry Type',
+      'Work Order No',
+      'Challan / Cert No',
+      'PAN / TAN',
+      `Taxable Value (${currency})`,
+      `Amount (${currency})`,
+      'Payment Mode',
+      'Bank Account',
+      'Remarks',
+    ],
+    ...summary.records.map((rec) => [
+      rec.recordDate,
+      rec.financialYear || '-',
+      rec.recordType,
+      rec.workOrderNo || 'General / Unallocated',
+      rec.challanOrCertNo,
+      rec.panOrTan || '-',
+      rec.taxableValue,
+      rec.amount,
+      rec.recordType === 'TDS Deducted (Invoice)' ? 'Deducted at Source' : rec.paymentMode,
+      rec.bankAccountName || '-',
+      rec.remarks,
+    ]),
+  ];
+
+  const invoiceRows: (string | number)[][] = [
+    [
+      'Invoice Date',
+      'FY',
+      'Invoice No',
+      'Work Order No',
+      'Client / Billed To',
+      'Status',
+      `Taxable Amount (${currency})`,
+      `2% Income Tax (${currency})`,
+      `Invoice Total (${currency})`,
+    ],
+    ...summary.invoiceRows.map((row) => [
+      row.invoice.invoiceDate,
+      row.financialYear || '-',
+      row.invoice.invoiceNo,
+      row.invoice.workOrderNo || 'Unallocated',
+      row.clientName || row.invoice.billedToName || '-',
+      row.invoice.status,
+      row.taxableAmount,
+      row.incomeTax2Pct,
+      row.invoiceTotal,
+    ]),
+  ];
+
+  saveWorkbook(
+    [
+      { name: 'Project Income Tax', rows: projectRows },
+      { name: 'Income Tax Records', rows: recordRows },
+      { name: 'Invoice 2% IT Auto', rows: invoiceRows },
+    ],
+    `income-tax-summary-${todayIsoDate()}.xlsx`,
+  );
+}
+
+export function exportLabourCessReportExcel(
+  workspace: WorkspaceProfile | null,
+  summary: LabourCessSummaryData,
+): void {
+  const currency = workspace?.currencyCode ?? 'INR';
+  const { totals } = summary;
+
+  const projectRows: (string | number)[][] = [
+    [
+      'Project / Work Order No',
+      'Project Title',
+      'Client',
+      'Invoices',
+      `Gross Bill Value (${currency})`,
+      `Invoice 1% L. Cess (${currency})`,
+      `Cess Deducted Logged (${currency})`,
+      `Challan / Dept Deposit (${currency})`,
+      `Adjustment / Refund (${currency})`,
+      `Net Cess Accounted (${currency})`,
+      `Pending 1% Cess Entry (${currency})`,
+    ],
+    ...summary.rows.map((r) => [
+      r.workOrderNo,
+      r.projectTitle,
+      r.clientName || '-',
+      r.invoiceCount,
+      r.grossBillValue,
+      r.invoiceCess1Pct,
+      r.recordedCess,
+      r.challanDeposited,
+      r.refundReceived,
+      r.netCessAccounted,
+      r.pendingCessToRecord,
+    ]),
+    [
+      'TOTAL',
+      '',
+      '',
+      totals.invoiceCount,
+      totals.grossBillValue,
+      totals.invoiceCess1Pct,
+      totals.recordedCess,
+      totals.challanDeposited,
+      totals.refundReceived,
+      totals.netCessAccounted,
+      totals.pendingCessToRecord,
+    ],
+  ];
+
+  const recordRows: (string | number)[][] = [
+    [
+      'Record Date',
+      'Financial Year',
+      'Entry Type',
+      'Work Order No',
+      'Challan / Ref No',
+      'Department / Board',
+      `Gross Bill Value (${currency})`,
+      `Cess Amount (${currency})`,
+      'Payment Mode',
+      'Bank Account',
+      'Remarks',
+    ],
+    ...summary.records.map((rec) => [
+      rec.recordDate,
+      rec.financialYear || '-',
+      rec.recordType,
+      rec.workOrderNo || 'General / Unallocated',
+      rec.challanOrRefNo,
+      rec.departmentName || '-',
+      rec.grossBillValue,
+      rec.amount,
+      rec.recordType === 'Cess Deducted (Invoice)' ? 'Deducted at Source' : rec.paymentMode,
+      rec.bankAccountName || '-',
+      rec.remarks,
+    ]),
+  ];
+
+  const invoiceRows: (string | number)[][] = [
+    [
+      'Invoice Date',
+      'FY',
+      'Invoice No',
+      'Work Order No',
+      'Client / Billed To',
+      'Status',
+      `Gross Invoice Total (${currency})`,
+      `1% Labour Cess (${currency})`,
+    ],
+    ...summary.invoiceRows.map((row) => [
+      row.invoice.invoiceDate,
+      row.financialYear || '-',
+      row.invoice.invoiceNo,
+      row.invoice.workOrderNo || 'Unallocated',
+      row.clientName || row.invoice.billedToName || '-',
+      row.invoice.status,
+      row.invoiceTotal,
+      row.labourCess1Pct,
+    ]),
+  ];
+
+  saveWorkbook(
+    [
+      { name: 'Project Labour Cess', rows: projectRows },
+      { name: 'Labour Cess Records', rows: recordRows },
+      { name: 'Invoice 1% Cess Auto', rows: invoiceRows },
+    ],
+    `labour-cess-summary-${todayIsoDate()}.xlsx`,
   );
 }
 

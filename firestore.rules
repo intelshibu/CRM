@@ -574,6 +574,79 @@ service cloud.firestore {
         && isValidOptionalOperatorNames(data);
     }
 
+    function isValidIncomeTaxRecord(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderId', 'workOrderNo', 'recordDate', 'recordType',
+          'financialYear', 'challanOrCertNo', 'panOrTan', 'taxableValue',
+          'amount', 'paymentMode', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderId', 'workOrderNo', 'recordDate', 'recordType',
+          'financialYear', 'challanOrCertNo', 'panOrTan', 'taxableValue',
+          'amount', 'paymentMode', 'bankAccountId', 'bankAccountName', 'remarks',
+          'operatorIds', 'operatorNames', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && canWriteWorkspace(data.ownerId)
+        && isValidOptionalId(data.workOrderId)
+        && data.workOrderNo is string && data.workOrderNo.size() <= 64
+        && isValidDateString(data.recordDate)
+        && data.recordType in [
+          'TDS Deducted (Invoice)',
+          'Challan / Advance Tax',
+          'Self-Assessment Tax',
+          'Refund Received'
+        ]
+        && data.financialYear is string && data.financialYear.size() <= 20
+        && data.challanOrCertNo is string && data.challanOrCertNo.size() >= 1 && data.challanOrCertNo.size() <= 64
+        && data.panOrTan is string && data.panOrTan.size() <= 32
+        && isNonNegNumber(data.taxableValue)
+        && isPosNumber(data.amount)
+        && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
+        && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
+        && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
+        && (data.recordType != 'TDS Deducted (Invoice)' || !('bankAccountId' in data) || data.bankAccountId == '')
+        && data.remarks is string && data.remarks.size() <= 300
+        && isValidOptionalOperatorIds(data)
+        && isValidOptionalOperatorNames(data);
+    }
+
+    function isValidLabourCessRecord(data) {
+      return data.keys().hasAll([
+          'ownerId', 'workOrderId', 'workOrderNo', 'recordDate', 'recordType',
+          'financialYear', 'challanOrRefNo', 'departmentName', 'grossBillValue',
+          'amount', 'paymentMode', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'workOrderId', 'workOrderNo', 'recordDate', 'recordType',
+          'financialYear', 'challanOrRefNo', 'departmentName', 'grossBillValue',
+          'amount', 'paymentMode', 'bankAccountId', 'bankAccountName', 'remarks',
+          'operatorIds', 'operatorNames', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && canWriteWorkspace(data.ownerId)
+        && isValidOptionalId(data.workOrderId)
+        && data.workOrderNo is string && data.workOrderNo.size() <= 64
+        && isValidDateString(data.recordDate)
+        && data.recordType in [
+          'Cess Deducted (Invoice)',
+          'Challan / Dept Deposit',
+          'Adjustment / Refund'
+        ]
+        && data.financialYear is string && data.financialYear.size() <= 20
+        && data.challanOrRefNo is string && data.challanOrRefNo.size() >= 1 && data.challanOrRefNo.size() <= 64
+        && data.departmentName is string && data.departmentName.size() <= 120
+        && isNonNegNumber(data.grossBillValue)
+        && isPosNumber(data.amount)
+        && data.paymentMode in ['Bank Transfer', 'IMPS', 'UPI', 'Cash', 'Cheque']
+        && (!('bankAccountId' in data) || isValidOptionalId(data.bankAccountId))
+        && (!('bankAccountName' in data) || (data.bankAccountName is string && data.bankAccountName.size() <= 160))
+        && (data.recordType != 'Cess Deducted (Invoice)' || !('bankAccountId' in data) || data.bankAccountId == '')
+        && data.remarks is string && data.remarks.size() <= 300
+        && isValidOptionalOperatorIds(data)
+        && isValidOptionalOperatorNames(data);
+    }
+
     function isValidLoanRepaymentEntry(entry) {
       return entry is map
         && entry.keys().hasAll(['amount', 'paidDate', 'paymentMode'])
@@ -1326,6 +1399,72 @@ service cloud.firestore {
           'operatorIds', 'operatorNames', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(paymentId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    match /incomeTaxRecords/{recordId} {
+      allow get: if isValidId(recordId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
+      allow create: if isVerifiedUser() && isValidId(recordId)
+        && isValidIncomeTaxRecord(incoming())
+        && isValidCreateTimestamps(incoming())
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
+      allow update: if isVerifiedUser() && isValidId(recordId)
+        && canWriteWorkspace(existing().ownerId)
+        && isValidIncomeTaxRecord(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (
+          (
+            (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'workOrderId', 'workOrderNo', 'recordDate', 'recordType',
+              'financialYear', 'challanOrCertNo', 'panOrTan', 'taxableValue',
+              'amount', 'paymentMode', 'bankAccountId', 'bankAccountName', 'remarks',
+              'operatorIds', 'operatorNames', 'updatedAt'
+            ])
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'operatorIds', 'operatorNames', 'updatedAt'
+            ])
+            && isValidOptionalOperatorIds(incoming())
+            && isValidOptionalOperatorNames(incoming())
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(recordId) && canWriteWorkspace(existing().ownerId);
+    }
+
+    match /labourCessRecords/{recordId} {
+      allow get: if isValidId(recordId) && canReadWorkspace(existing().ownerId);
+      allow list: if isSignedIn() && canReadWorkspace(resource.data.ownerId);
+      allow create: if isVerifiedUser() && isValidId(recordId)
+        && isValidLabourCessRecord(incoming())
+        && isValidCreateTimestamps(incoming())
+        && (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId));
+      allow update: if isVerifiedUser() && isValidId(recordId)
+        && canWriteWorkspace(existing().ownerId)
+        && isValidLabourCessRecord(incoming())
+        && isValidUpdateTimestamps(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (
+          (
+            (incoming().workOrderId == '' || ownsWorkOrder(incoming().workOrderId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'workOrderId', 'workOrderNo', 'recordDate', 'recordType',
+              'financialYear', 'challanOrRefNo', 'departmentName', 'grossBillValue',
+              'amount', 'paymentMode', 'bankAccountId', 'bankAccountName', 'remarks',
+              'operatorIds', 'operatorNames', 'updatedAt'
+            ])
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'operatorIds', 'operatorNames', 'updatedAt'
+            ])
+            && isValidOptionalOperatorIds(incoming())
+            && isValidOptionalOperatorNames(incoming())
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(recordId) && canWriteWorkspace(existing().ownerId);
     }
 
     function isValidLoanUpdate(data, ex) {

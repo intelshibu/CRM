@@ -2097,6 +2097,233 @@
         "updatedAt"
       ]
     },
+    "IncomeTaxRecord": {
+      "title": "IncomeTaxRecord",
+      "description": "Project-wise Income Tax TDS (2% I.T deduction) certificates, advance/self-assessment challans, and IT refund records.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "recordDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "recordType": {
+          "type": "string",
+          "enum": [
+            "TDS Deducted (Invoice)",
+            "Challan / Advance Tax",
+            "Self-Assessment Tax",
+            "Refund Received"
+          ]
+        },
+        "financialYear": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "challanOrCertNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "panOrTan": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "taxableValue": {
+          "type": "number"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque"]
+        },
+        "bankAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "bankAccountName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderId",
+        "workOrderNo",
+        "recordDate",
+        "recordType",
+        "financialYear",
+        "challanOrCertNo",
+        "panOrTan",
+        "taxableValue",
+        "amount",
+        "paymentMode",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LabourCessRecord": {
+      "title": "LabourCessRecord",
+      "description": "Project-wise Labour Cess (1% L Cess deduction) entries, BOCW department challan deposits, and adjustment/refund records.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workOrderId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "workOrderNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "recordDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "recordType": {
+          "type": "string",
+          "enum": [
+            "Cess Deducted (Invoice)",
+            "Challan / Dept Deposit",
+            "Adjustment / Refund"
+          ]
+        },
+        "financialYear": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "challanOrRefNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "departmentName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "grossBillValue": {
+          "type": "number"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Bank Transfer", "IMPS", "UPI", "Cash", "Cheque"]
+        },
+        "bankAccountId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "bankAccountName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "operatorIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "operatorNames": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workOrderId",
+        "workOrderNo",
+        "recordDate",
+        "recordType",
+        "financialYear",
+        "challanOrRefNo",
+        "departmentName",
+        "grossBillValue",
+        "amount",
+        "paymentMode",
+        "remarks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "UserSecurity": {
       "title": "UserSecurity",
       "description": "Per-user Google Authenticator TOTP two-factor authentication configuration.",
@@ -2410,6 +2637,14 @@
     "/gstPayments/{paymentId}": {
       "schema": { "$ref": "#/entities/GstPayment" },
       "description": "Project-wise GST payable settlement records owned by the authenticated user."
+    },
+    "/incomeTaxRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/IncomeTaxRecord" },
+      "description": "Project-wise Income Tax TDS deductions, challan payments, and refunds owned by the authenticated user."
+    },
+    "/labourCessRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/LabourCessRecord" },
+      "description": "Project-wise Labour Cess deductions, department deposits, and adjustments owned by the authenticated user."
     },
     "/loans/{loanId}": {
       "schema": { "$ref": "#/entities/Loan" },

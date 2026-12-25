@@ -36,11 +36,15 @@ import type {
   EarnestMoneyStatus,
   FirmDocument,
   GstPayment,
+  IncomeTaxRecord,
+  IncomeTaxRecordType,
   InventoryItem,
   Invoice,
   InvoiceGstHoldStatus,
   InvoiceItem,
   InvoiceStatus,
+  LabourCessRecord,
+  LabourCessRecordType,
   LabourPayment,
   Loan,
   LoanExpense,
@@ -133,6 +137,8 @@ const DATA_TABLES_WITH_ID = [
   'project_expenses',
   'petty_cash_entries',
   'gst_payments',
+  'income_tax_records',
+  'labour_cess_records',
   'loans',
   'loan_expenses',
   'bank_accounts',
@@ -229,6 +235,54 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       INDEX idx_petty_cash_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS income_tax_records (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+      work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+      record_date VARCHAR(10) NOT NULL DEFAULT '',
+      record_type VARCHAR(48) NOT NULL DEFAULT 'TDS Deducted (Invoice)',
+      financial_year VARCHAR(20) NOT NULL DEFAULT '',
+      challan_or_cert_no VARCHAR(64) NOT NULL,
+      pan_or_tan VARCHAR(32) NOT NULL DEFAULT '',
+      taxable_value DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+      bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+      bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+      remarks VARCHAR(300) NOT NULL DEFAULT '',
+      operator_ids LONGTEXT NULL,
+      operator_names LONGTEXT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_income_tax_owner (owner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS labour_cess_records (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL,
+      work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+      work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+      record_date VARCHAR(10) NOT NULL DEFAULT '',
+      record_type VARCHAR(48) NOT NULL DEFAULT 'Cess Deducted (Invoice)',
+      financial_year VARCHAR(20) NOT NULL DEFAULT '',
+      challan_or_ref_no VARCHAR(64) NOT NULL,
+      department_name VARCHAR(120) NOT NULL DEFAULT '',
+      gross_bill_value DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+      payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+      bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+      bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+      remarks VARCHAR(300) NOT NULL DEFAULT '',
+      operator_ids LONGTEXT NULL,
+      operator_names LONGTEXT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_labour_cess_owner (owner_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
   const extraCols: [string, string, string][] = [
@@ -370,6 +424,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         [expRows],
         [pettyCashRows],
         [gstRows],
+        [incomeTaxRows],
+        [labourCessRows],
         [loanRows],
         [loanExpRows],
         [bankAccRows],
@@ -391,6 +447,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         pool.query<RowDataPacket[]>('SELECT * FROM project_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM petty_cash_entries WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM gst_payments WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM income_tax_records WHERE owner_id = ?', [uid]),
+        pool.query<RowDataPacket[]>('SELECT * FROM labour_cess_records WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loans WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM loan_expenses WHERE owner_id = ?', [uid]),
         pool.query<RowDataPacket[]>('SELECT * FROM bank_accounts WHERE owner_id = ?', [uid]),
@@ -632,6 +690,54 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         bankAccountName: String(d.bank_account_name ?? ''),
         challanNo: String(d.challan_no ?? ''),
         remarks: String(d.remarks ?? ''),
+      }));
+
+      const incomeTaxRecords: IncomeTaxRecord[] = incomeTaxRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        recordDate: String(d.record_date ?? ''),
+        recordType: (BLUEPRINT_LIMITS.IncomeTaxRecord.recordTypes as readonly string[]).includes(
+          String(d.record_type ?? ''),
+        )
+          ? (d.record_type as IncomeTaxRecordType)
+          : 'TDS Deducted (Invoice)',
+        financialYear: String(d.financial_year ?? ''),
+        challanOrCertNo: String(d.challan_or_cert_no ?? ''),
+        panOrTan: String(d.pan_or_tan ?? ''),
+        taxableValue: Number(d.taxable_value ?? 0),
+        amount: Number(d.amount ?? 0),
+        paymentMode: coercePaymentMode(d.payment_mode),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
+        remarks: String(d.remarks ?? ''),
+        operatorIds: parseJsonArray<string>(d.operator_ids),
+        operatorNames: parseJsonArray<string>(d.operator_names),
+      }));
+
+      const labourCessRecords: LabourCessRecord[] = labourCessRows.map((d) => ({
+        id: String(d.id),
+        ownerId: String(d.owner_id),
+        workOrderId: String(d.work_order_id ?? ''),
+        workOrderNo: String(d.work_order_no ?? ''),
+        recordDate: String(d.record_date ?? ''),
+        recordType: (BLUEPRINT_LIMITS.LabourCessRecord.recordTypes as readonly string[]).includes(
+          String(d.record_type ?? ''),
+        )
+          ? (d.record_type as LabourCessRecordType)
+          : 'Cess Deducted (Invoice)',
+        financialYear: String(d.financial_year ?? ''),
+        challanOrRefNo: String(d.challan_or_ref_no ?? ''),
+        departmentName: String(d.department_name ?? ''),
+        grossBillValue: Number(d.gross_bill_value ?? 0),
+        amount: Number(d.amount ?? 0),
+        paymentMode: coercePaymentMode(d.payment_mode),
+        bankAccountId: String(d.bank_account_id ?? ''),
+        bankAccountName: String(d.bank_account_name ?? ''),
+        remarks: String(d.remarks ?? ''),
+        operatorIds: parseJsonArray<string>(d.operator_ids),
+        operatorNames: parseJsonArray<string>(d.operator_names),
       }));
 
       const loans: Loan[] = loanRows.map((d) => {
@@ -882,6 +988,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         vendors,
         vendorTransactions,
         gstPayments,
+        incomeTaxRecords,
+        labourCessRecords,
         projectExpenses,
         pettyCashEntries,
         loans,
@@ -941,6 +1049,12 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         ? assertArray(rawBackup.pettyCashEntries, 'pettyCashEntries')
         : [];
       const gstPayments = assertArray(rawBackup.gstPayments, 'gstPayments');
+      const incomeTaxRecords = Array.isArray(rawBackup.incomeTaxRecords)
+        ? assertArray(rawBackup.incomeTaxRecords, 'incomeTaxRecords')
+        : [];
+      const labourCessRecords = Array.isArray(rawBackup.labourCessRecords)
+        ? assertArray(rawBackup.labourCessRecords, 'labourCessRecords')
+        : [];
       const loans = assertArray(rawBackup.loans, 'loans');
       const loanExpenses = Array.isArray(rawBackup.loanExpenses)
         ? assertArray(rawBackup.loanExpenses, 'loanExpenses')
@@ -1003,6 +1117,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
             project_expenses: projectExpenses.map((r, i) => sanitizeId(r.id, 'exp', i)),
             petty_cash_entries: pettyCashEntries.map((r, i) => sanitizeId(r.id, 'pc', i)),
             gst_payments: gstPayments.map((r, i) => sanitizeId(r.id, 'gst', i)),
+            income_tax_records: incomeTaxRecords.map((r, i) => sanitizeId(r.id, 'itr', i)),
+            labour_cess_records: labourCessRecords.map((r, i) => sanitizeId(r.id, 'lcr', i)),
             loans: loans.map((r, i) => sanitizeId(r.id, 'ln', i)),
             loan_expenses: loanExpenses.map((r, i) => sanitizeId(r.id, 'lnx', i)),
             bank_accounts: bankAccounts.map((r, i) => sanitizeId(r.id, 'bnk', i)),
@@ -1593,6 +1709,122 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           );
         }
 
+        for (let i = 0; i < incomeTaxRecords.length; i++) {
+          const d = incomeTaxRecords[i];
+          const recordType: IncomeTaxRecordType = (
+            BLUEPRINT_LIMITS.IncomeTaxRecord.recordTypes as readonly string[]
+          ).includes(String(d.recordType ?? ''))
+            ? (d.recordType as IncomeTaxRecordType)
+            : 'TDS Deducted (Invoice)';
+          const itBankId =
+            recordType === 'TDS Deducted (Invoice)' ? '' : clampString(String(d.bankAccountId ?? ''), 128);
+          const itBankName = itBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
+          const itOpIds = Array.isArray(d.operatorIds)
+            ? d.operatorIds.map((v) => String(v ?? '').trim()).filter(Boolean)
+            : [];
+          const itOpNames = Array.isArray(d.operatorNames)
+            ? d.operatorNames.map((v) => String(v ?? '').trim()).filter(Boolean)
+            : [];
+          await conn.query(
+            `INSERT INTO income_tax_records
+             (id, owner_id, work_order_id, work_order_no, record_date, record_type, financial_year, challan_or_cert_no, pan_or_tan, taxable_value, amount, payment_mode, bank_account_id, bank_account_name, remarks, operator_ids, operator_names)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_id = VALUES(work_order_id),
+               work_order_no = VALUES(work_order_no),
+               record_date = VALUES(record_date),
+               record_type = VALUES(record_type),
+               financial_year = VALUES(financial_year),
+               challan_or_cert_no = VALUES(challan_or_cert_no),
+               pan_or_tan = VALUES(pan_or_tan),
+               taxable_value = VALUES(taxable_value),
+               amount = VALUES(amount),
+               payment_mode = VALUES(payment_mode),
+               bank_account_id = VALUES(bank_account_id),
+               bank_account_name = VALUES(bank_account_name),
+               remarks = VALUES(remarks),
+               operator_ids = VALUES(operator_ids),
+               operator_names = VALUES(operator_names)`,
+            [
+              sanitizeId(d.id, 'itr', i),
+              uid,
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(String(d.workOrderNo ?? ''), BLUEPRINT_LIMITS.IncomeTaxRecord.workOrderNo.maxLength),
+              clampString(String(d.recordDate ?? ''), 10),
+              recordType,
+              clampString(String(d.financialYear ?? ''), BLUEPRINT_LIMITS.IncomeTaxRecord.financialYear.maxLength),
+              clampString(String(d.challanOrCertNo ?? ''), BLUEPRINT_LIMITS.IncomeTaxRecord.challanOrCertNo.maxLength) || `IT-${i + 1}`,
+              clampString(String(d.panOrTan ?? '').toUpperCase(), BLUEPRINT_LIMITS.IncomeTaxRecord.panOrTan.maxLength),
+              toNum(d.taxableValue),
+              toNum(d.amount),
+              coercePaymentMode(d.paymentMode),
+              itBankId,
+              itBankName,
+              clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.IncomeTaxRecord.remarks.maxLength),
+              JSON.stringify(itOpIds),
+              JSON.stringify(itOpNames),
+            ],
+          );
+        }
+
+        for (let i = 0; i < labourCessRecords.length; i++) {
+          const d = labourCessRecords[i];
+          const recordType: LabourCessRecordType = (
+            BLUEPRINT_LIMITS.LabourCessRecord.recordTypes as readonly string[]
+          ).includes(String(d.recordType ?? ''))
+            ? (d.recordType as LabourCessRecordType)
+            : 'Cess Deducted (Invoice)';
+          const lcBankId =
+            recordType === 'Cess Deducted (Invoice)' ? '' : clampString(String(d.bankAccountId ?? ''), 128);
+          const lcBankName = lcBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
+          const lcOpIds = Array.isArray(d.operatorIds)
+            ? d.operatorIds.map((v) => String(v ?? '').trim()).filter(Boolean)
+            : [];
+          const lcOpNames = Array.isArray(d.operatorNames)
+            ? d.operatorNames.map((v) => String(v ?? '').trim()).filter(Boolean)
+            : [];
+          await conn.query(
+            `INSERT INTO labour_cess_records
+             (id, owner_id, work_order_id, work_order_no, record_date, record_type, financial_year, challan_or_ref_no, department_name, gross_bill_value, amount, payment_mode, bank_account_id, bank_account_name, remarks, operator_ids, operator_names)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               work_order_id = VALUES(work_order_id),
+               work_order_no = VALUES(work_order_no),
+               record_date = VALUES(record_date),
+               record_type = VALUES(record_type),
+               financial_year = VALUES(financial_year),
+               challan_or_ref_no = VALUES(challan_or_ref_no),
+               department_name = VALUES(department_name),
+               gross_bill_value = VALUES(gross_bill_value),
+               amount = VALUES(amount),
+               payment_mode = VALUES(payment_mode),
+               bank_account_id = VALUES(bank_account_id),
+               bank_account_name = VALUES(bank_account_name),
+               remarks = VALUES(remarks),
+               operator_ids = VALUES(operator_ids),
+               operator_names = VALUES(operator_names)`,
+            [
+              sanitizeId(d.id, 'lcr', i),
+              uid,
+              clampString(String(d.workOrderId ?? ''), 128),
+              clampString(String(d.workOrderNo ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.workOrderNo.maxLength),
+              clampString(String(d.recordDate ?? ''), 10),
+              recordType,
+              clampString(String(d.financialYear ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.financialYear.maxLength),
+              clampString(String(d.challanOrRefNo ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.challanOrRefNo.maxLength) || `LC-${i + 1}`,
+              clampString(String(d.departmentName ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.departmentName.maxLength),
+              toNum(d.grossBillValue),
+              toNum(d.amount),
+              coercePaymentMode(d.paymentMode),
+              lcBankId,
+              lcBankName,
+              clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.LabourCessRecord.remarks.maxLength),
+              JSON.stringify(lcOpIds),
+              JSON.stringify(lcOpNames),
+            ],
+          );
+        }
+
         for (let i = 0; i < loans.length; i++) {
           const d = loans[i];
           const repayments = Array.isArray(d.repayments)
@@ -2166,6 +2398,8 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
           vendors: vendors.length,
           vendorTransactions: vendorTransactions.length,
           gstPayments: gstPayments.length,
+          incomeTaxRecords: incomeTaxRecords.length,
+          labourCessRecords: labourCessRecords.length,
           projectExpenses: projectExpenses.length,
           pettyCashEntries: pettyCashEntries.length,
           loans: loans.length,

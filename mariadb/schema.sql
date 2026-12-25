@@ -291,6 +291,52 @@ CREATE TABLE IF NOT EXISTS gst_payments (
   INDEX idx_gst_payments_owner (owner_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS income_tax_records (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  owner_id VARCHAR(128) NOT NULL,
+  work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+  work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+  record_date VARCHAR(10) NOT NULL DEFAULT '',
+  record_type VARCHAR(48) NOT NULL DEFAULT 'TDS Deducted (Invoice)',
+  financial_year VARCHAR(20) NOT NULL DEFAULT '',
+  challan_or_cert_no VARCHAR(64) NOT NULL,
+  pan_or_tan VARCHAR(32) NOT NULL DEFAULT '',
+  taxable_value DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+  bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+  bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+  remarks VARCHAR(300) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_income_tax_owner (owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS labour_cess_records (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  owner_id VARCHAR(128) NOT NULL,
+  work_order_id VARCHAR(128) NOT NULL DEFAULT '',
+  work_order_no VARCHAR(64) NOT NULL DEFAULT '',
+  record_date VARCHAR(10) NOT NULL DEFAULT '',
+  record_type VARCHAR(48) NOT NULL DEFAULT 'Cess Deducted (Invoice)',
+  financial_year VARCHAR(20) NOT NULL DEFAULT '',
+  challan_or_ref_no VARCHAR(64) NOT NULL,
+  department_name VARCHAR(120) NOT NULL DEFAULT '',
+  gross_bill_value DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  amount DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+  payment_mode VARCHAR(32) NOT NULL DEFAULT 'Bank Transfer',
+  bank_account_id VARCHAR(128) NOT NULL DEFAULT '',
+  bank_account_name VARCHAR(160) NOT NULL DEFAULT '',
+  remarks VARCHAR(300) NOT NULL DEFAULT '',
+  operator_ids LONGTEXT NULL,
+  operator_names LONGTEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_labour_cess_owner (owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS loans (
   id VARCHAR(128) NOT NULL PRIMARY KEY,
   owner_id VARCHAR(128) NOT NULL,

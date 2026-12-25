@@ -33,8 +33,10 @@ import { DatabaseView } from './components/DatabaseView';
 import { EarnestMoneyView } from './components/EarnestMoneyView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GstView } from './components/GstView';
+import { IncomeTaxView } from './components/IncomeTaxView';
 import { InventoryView } from './components/InventoryView';
 import { InvoicesView } from './components/InvoicesView';
+import { LabourCessView } from './components/LabourCessView';
 import { LabourPaymentsView } from './components/LabourPaymentsView';
 import { LoansView } from './components/LoansView';
 import { OfficialDocumentsView } from './components/OfficialDocumentsView';
@@ -59,6 +61,8 @@ const SECTION_META: Record<NavSection, { title: string; breadcrumb: string }> = 
   labour: { title: 'Labour Payment Register', breadcrumb: 'Workspace / Labour Payments' },
   vendors: { title: 'Vendor Purchases & Balances', breadcrumb: 'Workspace / Vendor Ledger' },
   gst: { title: 'GST Details', breadcrumb: 'Workspace / GST Details' },
+  'income-tax': { title: 'Income Tax', breadcrumb: 'Workspace / Income Tax' },
+  'labour-cess': { title: 'Labour Cess', breadcrumb: 'Workspace / Labour Cess' },
   expenses: { title: 'Project Expense Ledger', breadcrumb: 'Workspace / Project Expenses' },
   'daily-expenses': { title: 'Expenses', breadcrumb: 'Workspace / Expenses' },
   loans: { title: 'Loans & Repayments', breadcrumb: 'Workspace / Loans & Repayments' },
@@ -604,6 +608,34 @@ function DashboardShell() {
             />
           )}
 
+          {activeSection === 'income-tax' && (
+            <IncomeTaxView
+              uid={workspaceUid || user.uid}
+              workspace={ops.workspace}
+              workOrders={ops.workOrders}
+              invoices={ops.invoices}
+              incomeTaxRecords={ops.incomeTaxRecords}
+              bankAccounts={ops.bankAccounts}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
+              readOnly={!isAdmin}
+            />
+          )}
+
+          {activeSection === 'labour-cess' && (
+            <LabourCessView
+              uid={workspaceUid || user.uid}
+              workspace={ops.workspace}
+              workOrders={ops.workOrders}
+              invoices={ops.invoices}
+              labourCessRecords={ops.labourCessRecords}
+              bankAccounts={ops.bankAccounts}
+              operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
+              readOnly={!isAdmin}
+            />
+          )}
+
           {activeSection === 'expenses' && (
             <ProjectExpensesView
               uid={workspaceUid || user.uid}
@@ -664,6 +696,8 @@ function DashboardShell() {
               vendorTransactions={ops.vendorTransactions}
               labourPayments={ops.labourPayments}
               gstPayments={ops.gstPayments}
+              incomeTaxRecords={ops.incomeTaxRecords}
+              labourCessRecords={ops.labourCessRecords}
               projectExpenses={ops.projectExpenses}
               pettyCashEntries={ops.pettyCashEntries}
               loans={ops.loans}

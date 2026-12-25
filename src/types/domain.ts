@@ -233,6 +233,57 @@ export interface GstPayment {
   operatorNames?: string[];
 }
 
+export type IncomeTaxRecordType =
+  | 'TDS Deducted (Invoice)'
+  | 'Challan / Advance Tax'
+  | 'Self-Assessment Tax'
+  | 'Refund Received';
+
+export interface IncomeTaxRecord {
+  id: string;
+  ownerId: string;
+  workOrderId: string;
+  workOrderNo: string;
+  recordDate: string;
+  recordType: IncomeTaxRecordType;
+  financialYear: string;
+  challanOrCertNo: string;
+  panOrTan: string;
+  taxableValue: number;
+  amount: number;
+  paymentMode: PaymentMode;
+  bankAccountId?: string;
+  bankAccountName?: string;
+  remarks: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
+}
+
+export type LabourCessRecordType =
+  | 'Cess Deducted (Invoice)'
+  | 'Challan / Dept Deposit'
+  | 'Adjustment / Refund';
+
+export interface LabourCessRecord {
+  id: string;
+  ownerId: string;
+  workOrderId: string;
+  workOrderNo: string;
+  recordDate: string;
+  recordType: LabourCessRecordType;
+  financialYear: string;
+  challanOrRefNo: string;
+  departmentName: string;
+  grossBillValue: number;
+  amount: number;
+  paymentMode: PaymentMode;
+  bankAccountId?: string;
+  bankAccountName?: string;
+  remarks: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
+}
+
 export interface ProjectExpenseVendorAllocation {
   vendorId: string;
   vendorName: string;

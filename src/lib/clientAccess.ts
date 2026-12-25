@@ -1,12 +1,21 @@
-import { BLUEPRINT_LIMITS, OPERATOR_ASSIGNMENT_LIMITS, clampString, round2 } from './validation.ts';
+import {
+  BLUEPRINT_LIMITS,
+  OPERATOR_ASSIGNMENT_LIMITS,
+  clampString,
+  getIncomeTaxBankDelta,
+  getLabourCessBankDelta,
+  round2,
+} from './validation.ts';
 import type {
   BankAccount,
   BankTransaction,
   EarnestMoney,
   FirmDocument,
   GstPayment,
+  IncomeTaxRecord,
   InventoryItem,
   Invoice,
+  LabourCessRecord,
   LabourPayment,
   Loan,
   LoanExpense,
@@ -30,6 +39,8 @@ export interface ScopableOperationsData {
   vendors: Vendor[];
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
+  incomeTaxRecords?: IncomeTaxRecord[];
+  labourCessRecords?: LabourCessRecord[];
   projectExpenses: ProjectExpense[];
   pettyCashEntries: PettyCashEntry[];
   loans: Loan[];
@@ -188,6 +199,8 @@ export function computeOperatorScopedBankSummary(data: {
   labourPayments: LabourPayment[];
   vendorTransactions: VendorTransaction[];
   gstPayments: GstPayment[];
+  incomeTaxRecords?: IncomeTaxRecord[];
+  labourCessRecords?: LabourCessRecord[];
   pettyCashEntries: PettyCashEntry[];
 }): OperatorScopedBankSummary {
   const balanceByBankId = new Map<string, number>();
@@ -297,6 +310,27 @@ export function computeOperatorScopedBankSummary(data: {
     }
   }
 
+  let taxAndCessChallanTotal = 0;
+  for (const itRec of data.incomeTaxRecords ?? []) {
+    const delta = getIncomeTaxBankDelta(itRec);
+    if (itRec.bankAccountId && delta !== 0) {
+      addDelta(itRec.bankAccountId, delta);
+    }
+    if (delta < 0) {
+      taxAndCessChallanTotal = round2(taxAndCessChallanTotal + Math.abs(delta));
+    }
+  }
+
+  for (const lcRec of data.labourCessRecords ?? []) {
+    const delta = getLabourCessBankDelta(lcRec);
+    if (lcRec.bankAccountId && delta !== 0) {
+      addDelta(lcRec.bankAccountId, delta);
+    }
+    if (delta < 0) {
+      taxAndCessChallanTotal = round2(taxAndCessChallanTotal + Math.abs(delta));
+    }
+  }
+
   for (const pc of data.pettyCashEntries) {
     if (pc.loanId || loanExpenseProjectIds.has(pc.id)) continue;
     const amt = round2(Number(pc.amount) || 0);
@@ -321,7 +355,11 @@ export function computeOperatorScopedBankSummary(data: {
   }
 
   const nonLoanClientExpenses = round2(
-    nonLoanProjectExpenseTotal + labourTotal + vendorPaymentTotal + gstTotal,
+    nonLoanProjectExpenseTotal +
+      labourTotal +
+      vendorPaymentTotal +
+      gstTotal +
+      taxAndCessChallanTotal,
   );
   const totalClientExpenses = round2(loanExpenseTotal + nonLoanClientExpenses);
   let totalBankScopedBalance = 0;
@@ -429,6 +467,8 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
   let vendorTransactions = data.vendorTransactions;
   let vendors = data.vendors;
   let gstPayments = data.gstPayments;
+  let incomeTaxRecords = data.incomeTaxRecords ?? [];
+  let labourCessRecords = data.labourCessRecords ?? [];
   let projectExpenses = data.projectExpenses;
   let invoices = data.invoices;
   let projectBills = data.projectBills;
@@ -551,6 +591,14 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
       allowByAssignment(gp, matchesWorkOrder(gp.workOrderId, gp.workOrderNo)),
     );
 
+    incomeTaxRecords = (data.incomeTaxRecords ?? []).filter((rec) =>
+      allowByAssignment(rec, matchesWorkOrder(rec.workOrderId, rec.workOrderNo)),
+    );
+
+    labourCessRecords = (data.labourCessRecords ?? []).filter((rec) =>
+      allowByAssignment(rec, matchesWorkOrder(rec.workOrderId, rec.workOrderNo)),
+    );
+
     projectExpenses = data.projectExpenses.filter((pe) =>
       allowByAssignment(pe, matchesWorkOrder(pe.workOrderId, pe.workOrderNo)),
     );
@@ -572,6 +620,8 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     vendorTransactions = data.vendorTransactions.filter((tx) => allowByAssignment(tx, true));
     vendors = data.vendors.filter((v) => allowByAssignment(v, true));
     gstPayments = data.gstPayments.filter((gp) => allowByAssignment(gp, true));
+    incomeTaxRecords = (data.incomeTaxRecords ?? []).filter((rec) => allowByAssignment(rec, true));
+    labourCessRecords = (data.labourCessRecords ?? []).filter((rec) => allowByAssignment(rec, true));
     projectExpenses = data.projectExpenses.filter((pe) => allowByAssignment(pe, true));
     invoices = data.invoices.filter((inv) => allowByAssignment(inv, true));
   }
@@ -664,6 +714,8 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     labourPayments,
     vendorTransactions,
     gstPayments,
+    incomeTaxRecords,
+    labourCessRecords,
     pettyCashEntries,
   });
 
@@ -686,6 +738,8 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
     vendors,
     vendorTransactions,
     gstPayments,
+    ...(Array.isArray(data.incomeTaxRecords) ? { incomeTaxRecords } : {}),
+    ...(Array.isArray(data.labourCessRecords) ? { labourCessRecords } : {}),
     projectExpenses,
     pettyCashEntries,
     loans,
@@ -737,6 +791,12 @@ export function filterOperationsByOperatorAssignments<T extends ScopableOperatio
     vendors: data.vendors.filter(allow),
     vendorTransactions: data.vendorTransactions.filter(allow),
     gstPayments: data.gstPayments.filter(allow),
+    ...(Array.isArray(data.incomeTaxRecords)
+      ? { incomeTaxRecords: data.incomeTaxRecords.filter(allow) }
+      : {}),
+    ...(Array.isArray(data.labourCessRecords)
+      ? { labourCessRecords: data.labourCessRecords.filter(allow) }
+      : {}),
     projectExpenses: data.projectExpenses.filter(allow),
     pettyCashEntries: data.pettyCashEntries.filter(allowPettyCash),
     loans: data.loans.filter(allow),
