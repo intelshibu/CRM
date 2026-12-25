@@ -187,10 +187,19 @@ export function ProjectExpensesView({
     return computeVendorPurchaseFromTotal(amt);
   }, [selectedVendorObj, form.amount]);
 
+  const existingLinkedLoanExpenseForEdit = useMemo(
+    () =>
+      editingEntry ? findLinkedLoanExpense(editingEntry, loanExpenses) ?? null : null,
+    [editingEntry, loanExpenses],
+  );
+
   const loanRemainingById = useMemo(() => {
     const spent = new Map<string, number>();
     for (const le of loanExpenses) {
       if (!le.loanId) continue;
+      if (existingLinkedLoanExpenseForEdit && le.id === existingLinkedLoanExpenseForEdit.id) {
+        continue;
+      }
       spent.set(le.loanId, round2((spent.get(le.loanId) ?? 0) + le.amount));
     }
     const rem = new Map<string, number>();
@@ -198,12 +207,66 @@ export function ProjectExpensesView({
       rem.set(loan.id, round2(loan.loanAmount - (spent.get(loan.id) ?? 0)));
     }
     return rem;
-  }, [loans, loanExpenses]);
+  }, [loans, loanExpenses, existingLinkedLoanExpenseForEdit]);
 
   const sortedLoans = useMemo(
     () => [...loans].sort((a, b) => b.loanDate.localeCompare(a.loanDate)),
     [loans],
   );
+
+  const getBorrowLoansForBank = (bankId: string, paymentMode: ProjectExpensePaymentMode): Loan[] => {
+    if (paymentMode === 'None' || !bankId || bankId === NO_BANK_VALUE) return [];
+    const bank = bankAccounts.find((b) => b.id === bankId);
+    if (!bank) return [];
+    const editingPaidBankRefund =
+      editingEntry &&
+      editingEntry.bankAccountId === bankId &&
+      editingEntry.status !== 'Unpaid' &&
+      editingEntry.paymentMode !== 'None'
+        ? Number(editingEntry.amount) || 0
+        : 0;
+    const effectiveBalance = round2((Number(bank.openingBalance) || 0) + editingPaidBankRefund);
+    if (effectiveBalance <= 0.005) return [];
+    return sortedLoans.filter((loan) => {
+      if (loan.bankAccountId !== bankId) return false;
+      const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
+      return rem > 0.005;
+    });
+  };
+
+  const selectedFormBank = useMemo(() => {
+    if (
+      form.paymentMode === 'None' ||
+      !form.bankAccountId ||
+      form.bankAccountId === NO_BANK_VALUE
+    ) {
+      return null;
+    }
+    return bankAccounts.find((b) => b.id === form.bankAccountId) ?? null;
+  }, [bankAccounts, form.bankAccountId, form.paymentMode]);
+
+  const matchingBankBorrowLoans = useMemo(
+    () =>
+      selectedFormBank
+        ? getBorrowLoansForBank(selectedFormBank.id, form.paymentMode)
+        : [],
+    [selectedFormBank, form.paymentMode, bankAccounts, sortedLoans, loanRemainingById, editingEntry],
+  );
+
+  const editInitialBankSelection = editingEntry
+    ? editingEntry.bankAccountId || NO_BANK_VALUE
+    : '';
+  const currentEffectiveBankSelection =
+    form.paymentMode === 'None' ? NO_BANK_VALUE : form.bankAccountId;
+  const bankChangedOnEdit = Boolean(
+    editingEntry && currentEffectiveBankSelection !== editInitialBankSelection,
+  );
+  const editPreviouslyHadBorrower = Boolean(
+    editingEntry && (editingEntry.loanId || existingLinkedLoanExpenseForEdit?.loanId),
+  );
+  const isBorrowSelectionMandatory =
+    matchingBankBorrowLoans.length > 0 &&
+    (!editingEntry || editPreviouslyHadBorrower || bankChangedOnEdit);
 
   const clientNameByWoId = useMemo(() => {
     const map = new Map<string, string>();
@@ -412,6 +475,31 @@ export function ProjectExpensesView({
     if (!isNoBank && !selectedBank) {
       setFormError('Bank Account is required.');
       return;
+    }
+
+    const requiredBorrowLoans = selectedBank
+      ? getBorrowLoansForBank(selectedBank.id, form.paymentMode)
+      : [];
+    const shouldEnforceBorrow =
+      requiredBorrowLoans.length > 0 &&
+      (!editingEntry ||
+        editPreviouslyHadBorrower ||
+        (effectiveBankId || NO_BANK_VALUE) !== editInitialBankSelection);
+    if (shouldEnforceBorrow && selectedBank) {
+      const bankLabel = buildBankAccountLabel(selectedBank);
+      const borrowerSummary = requiredBorrowLoans.map((l) => l.borrowerName).join(', ');
+      if (!selectedLoan) {
+        setFormError(
+          `Selecting a Borrow Account is compulsory for ${bankLabel} because it has active Borrow Account balance (${borrowerSummary}).`,
+        );
+        return;
+      }
+      if (!requiredBorrowLoans.some((l) => l.id === selectedLoan.id)) {
+        setFormError(
+          `Please select a Borrow Account linked to ${bankLabel} (${borrowerSummary}).`,
+        );
+        return;
+      }
     }
 
     const selectedVendor = form.vendorId ? vendors.find((v) => v.id === form.vendorId) : undefined;
@@ -1065,20 +1153,67 @@ export function ProjectExpensesView({
               onChange={(e) => setForm({ ...form, loanId: e.target.value })}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
             >
-              <option value="">Select Borrower Name</option>
-              <option value={NO_BORROWER_VALUE}>None</option>
-              {sortedLoans.map((loan) => {
-                const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
-                return (
-                  <option key={loan.id} value={loan.id}>
-                    {loan.borrowerName} — Bal: {formatCurrency(rem, currency)} ({loan.loanDate})
-                  </option>
-                );
-              })}
+              <option value="">
+                {isBorrowSelectionMandatory ? 'Select Borrow Account' : 'Select Borrower Name'}
+              </option>
+              <option value={NO_BORROWER_VALUE} disabled={isBorrowSelectionMandatory}>
+                None{isBorrowSelectionMandatory ? ' (Disabled — Borrow Bank Account selected)' : ''}
+              </option>
+              {matchingBankBorrowLoans.length > 0 ? (
+                <>
+                  <optgroup label="Borrow Accounts for Selected Bank">
+                    {matchingBankBorrowLoans.map((loan) => {
+                      const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
+                      return (
+                        <option key={loan.id} value={loan.id}>
+                          {loan.borrowerName} — Bal: {formatCurrency(rem, currency)} ({loan.loanDate})
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                  {sortedLoans.some(
+                    (loan) => !matchingBankBorrowLoans.some((m) => m.id === loan.id),
+                  ) && (
+                    <optgroup label="Other Borrow Accounts">
+                      {sortedLoans
+                        .filter((loan) => !matchingBankBorrowLoans.some((m) => m.id === loan.id))
+                        .map((loan) => {
+                          const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
+                          return (
+                            <option
+                              key={loan.id}
+                              value={loan.id}
+                              disabled={isBorrowSelectionMandatory}
+                            >
+                              {loan.borrowerName} — Bal: {formatCurrency(rem, currency)} ({loan.loanDate})
+                              {loan.bankAccountName ? ` [${loan.bankAccountName}]` : ' [Cash]'}
+                            </option>
+                          );
+                        })}
+                    </optgroup>
+                  )}
+                </>
+              ) : (
+                sortedLoans.map((loan) => {
+                  const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
+                  return (
+                    <option key={loan.id} value={loan.id}>
+                      {loan.borrowerName} — Bal: {formatCurrency(rem, currency)} ({loan.loanDate})
+                    </option>
+                  );
+                })
+              )}
             </select>
-            <p className="text-[11px] text-slate-500 mt-1">
-              Required. Select None to skip Loans &amp; Repayments, or pick a borrower to deduct when Status is Paid.
-            </p>
+            {isBorrowSelectionMandatory && selectedFormBank ? (
+              <p className="text-[11px] text-amber-700 mt-1">
+                Compulsory: {buildBankAccountLabel(selectedFormBank)} has active Borrow Account balance (
+                {matchingBankBorrowLoans.map((l) => l.borrowerName).join(', ')}). Please select a Borrow Account above.
+              </p>
+            ) : (
+              <p className="text-[11px] text-slate-500 mt-1">
+                Required. Select None to skip Loans &amp; Repayments, or pick a borrower to deduct when Status is Paid.
+              </p>
+            )}
           </div>
 
           <div>
@@ -1153,10 +1288,24 @@ export function ProjectExpensesView({
                 value={form.paymentMode}
                 onChange={(e) => {
                   const nextMode = e.target.value as ProjectExpensePaymentMode;
-                  setForm({
-                    ...form,
-                    paymentMode: nextMode,
-                    bankAccountId: nextMode === 'None' ? NO_BANK_VALUE : form.bankAccountId,
+                  const nextBankId = nextMode === 'None' ? NO_BANK_VALUE : form.bankAccountId;
+                  const nextMatchingLoans = getBorrowLoansForBank(nextBankId, nextMode);
+                  const nextBankChanged = Boolean(
+                    editingEntry && nextBankId !== editInitialBankSelection,
+                  );
+                  const nextMandatory =
+                    nextMatchingLoans.length > 0 &&
+                    (!editingEntry || editPreviouslyHadBorrower || nextBankChanged);
+                  setForm((prev) => {
+                    const keepCurrentLoan =
+                      !nextMandatory ||
+                      nextMatchingLoans.some((loan) => loan.id === prev.loanId);
+                    return {
+                      ...prev,
+                      paymentMode: nextMode,
+                      bankAccountId: nextBankId,
+                      loanId: keepCurrentLoan ? prev.loanId : '',
+                    };
                   });
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
@@ -1179,14 +1328,29 @@ export function ProjectExpensesView({
                 onChange={(e) => {
                   const nextBankId = e.target.value;
                   const pickedRealBank = Boolean(nextBankId && nextBankId !== NO_BANK_VALUE);
-                  setForm({
-                    ...form,
-                    bankAccountId: nextBankId,
-                    paymentMode:
-                      pickedRealBank && form.paymentMode === 'None'
-                        ? 'Bank Transfer'
-                        : form.paymentMode,
-                    status: pickedRealBank ? 'Paid' : form.status,
+                  const nextMode: ProjectExpensePaymentMode =
+                    pickedRealBank && form.paymentMode === 'None'
+                      ? 'Bank Transfer'
+                      : form.paymentMode;
+                  const nextMatchingLoans = getBorrowLoansForBank(nextBankId, nextMode);
+                  const nextBankChanged = Boolean(
+                    editingEntry &&
+                      (nextMode === 'None' ? NO_BANK_VALUE : nextBankId) !== editInitialBankSelection,
+                  );
+                  const nextMandatory =
+                    nextMatchingLoans.length > 0 &&
+                    (!editingEntry || editPreviouslyHadBorrower || nextBankChanged);
+                  setForm((prev) => {
+                    const keepCurrentLoan =
+                      !nextMandatory ||
+                      nextMatchingLoans.some((loan) => loan.id === prev.loanId);
+                    return {
+                      ...prev,
+                      bankAccountId: nextBankId,
+                      paymentMode: nextMode,
+                      status: pickedRealBank ? 'Paid' : prev.status,
+                      loanId: keepCurrentLoan ? prev.loanId : '',
+                    };
                   });
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"

@@ -1136,6 +1136,11 @@ export function LoansView({
       presetLoanId || (expLoanFilter !== 'ALL' ? expLoanFilter : loans[0]?.id ?? '');
     const initialLoan = loanById.get(initialLoanId) ?? null;
     const isInitialLoanCash = Boolean(initialLoan && !initialLoan.bankAccountId);
+    const initialLinkedBankId =
+      initialLoan?.bankAccountId &&
+      activeBankAccounts.some((b) => b.id === initialLoan.bankAccountId)
+        ? initialLoan.bankAccountId
+        : (activeBankAccounts[0]?.id ?? '');
     setExpenseForm({
       loanId: initialLoanId,
       workOrderId: '',
@@ -1147,7 +1152,7 @@ export function LoansView({
       status: 'Paid',
       amount: '',
       paymentMode: 'Bank Transfer',
-      bankAccountId: isInitialLoanCash ? '' : (activeBankAccounts[0]?.id ?? ''),
+      bankAccountId: isInitialLoanCash ? '' : initialLinkedBankId,
       remarks: '',
     });
     setExpenseError(null);
@@ -3138,10 +3143,17 @@ export function LoansView({
                   const nextLoanId = e.target.value;
                   const nextLoan = loanById.get(nextLoanId) ?? null;
                   const nextIsCashLoan = Boolean(nextLoan && !nextLoan.bankAccountId);
+                  const nextLinkedBankId =
+                    nextLoan?.bankAccountId &&
+                    activeBankAccounts.some((b) => b.id === nextLoan.bankAccountId)
+                      ? nextLoan.bankAccountId
+                      : null;
                   setExpenseForm((prev) => ({
                     ...prev,
                     loanId: nextLoanId,
-                    bankAccountId: nextIsCashLoan ? '' : prev.bankAccountId,
+                    bankAccountId: nextIsCashLoan
+                      ? ''
+                      : (nextLinkedBankId ?? prev.bankAccountId),
                   }));
                 }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"

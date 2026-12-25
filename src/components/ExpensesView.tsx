@@ -178,10 +178,21 @@ export function ExpensesView({
     return Array.from(set);
   }, [dailyExpenses]);
 
+  const existingLinkedLoanExpenseForEdit = useMemo(
+    () =>
+      editingEntry
+        ? loanExpenses.find((le) => le.projectExpenseId === editingEntry.id) ?? null
+        : null,
+    [editingEntry, loanExpenses],
+  );
+
   const loanRemainingById = useMemo(() => {
     const spent = new Map<string, number>();
     for (const le of loanExpenses) {
       if (!le.loanId) continue;
+      if (existingLinkedLoanExpenseForEdit && le.id === existingLinkedLoanExpenseForEdit.id) {
+        continue;
+      }
       spent.set(le.loanId, round2((spent.get(le.loanId) ?? 0) + le.amount));
     }
     const rem = new Map<string, number>();
@@ -189,12 +200,57 @@ export function ExpensesView({
       rem.set(loan.id, round2(loan.loanAmount - (spent.get(loan.id) ?? 0)));
     }
     return rem;
-  }, [loans, loanExpenses]);
+  }, [loans, loanExpenses, existingLinkedLoanExpenseForEdit]);
 
   const sortedLoans = useMemo(
     () => [...loans].sort((a, b) => b.loanDate.localeCompare(a.loanDate)),
     [loans],
   );
+
+  const getBorrowLoansForBank = (bankId: string): Loan[] => {
+    if (!bankId || bankId === BANK_CASH_OPTION || bankId === BANK_NONE_OPTION) return [];
+    const bank = bankAccounts.find((b) => b.id === bankId);
+    if (!bank) return [];
+    const effectiveBalance = round2(
+      (Number(bank.openingBalance) || 0) +
+        (editingEntry && editingEntry.bankAccountId === bankId
+          ? Number(editingEntry.amount) || 0
+          : 0),
+    );
+    if (effectiveBalance <= 0.005) return [];
+    return sortedLoans.filter((loan) => {
+      if (loan.bankAccountId !== bankId) return false;
+      const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
+      return rem > 0.005;
+    });
+  };
+
+  const selectedFormBank = useMemo(() => {
+    if (
+      !form.bankAccountId ||
+      form.bankAccountId === BANK_CASH_OPTION ||
+      form.bankAccountId === BANK_NONE_OPTION
+    ) {
+      return null;
+    }
+    return bankAccounts.find((b) => b.id === form.bankAccountId) ?? null;
+  }, [bankAccounts, form.bankAccountId]);
+
+  const matchingBankBorrowLoans = useMemo(
+    () => (selectedFormBank ? getBorrowLoansForBank(selectedFormBank.id) : []),
+    [selectedFormBank, bankAccounts, sortedLoans, loanRemainingById, editingEntry],
+  );
+
+  const editInitialBankSelection = editingEntry
+    ? editingEntry.bankAccountId ||
+      (editingEntry.bankAccountName === 'None' ? BANK_NONE_OPTION : BANK_CASH_OPTION)
+    : '';
+  const bankChangedOnEdit = Boolean(
+    editingEntry && form.bankAccountId !== editInitialBankSelection,
+  );
+  const isBorrowSelectionMandatory =
+    matchingBankBorrowLoans.length > 0 &&
+    (!editingEntry || Boolean(editingEntry.loanId) || bankChangedOnEdit);
 
   const globalTotals = useMemo(() => {
     let todayTotal = 0;
@@ -396,6 +452,28 @@ export function ExpensesView({
       setFormError('Selected bank account was not found.');
       return;
     }
+
+    const requiredBorrowLoans = selectedBank ? getBorrowLoansForBank(selectedBank.id) : [];
+    const shouldEnforceBorrow =
+      requiredBorrowLoans.length > 0 &&
+      (!editingEntry || Boolean(editingEntry.loanId) || bankChoice !== editInitialBankSelection);
+    if (shouldEnforceBorrow && selectedBank) {
+      const bankLabel = buildBankAccountLabel(selectedBank);
+      const borrowerSummary = requiredBorrowLoans.map((l) => l.borrowerName).join(', ');
+      if (!selectedLoan) {
+        setFormError(
+          `Selecting a Borrow Account is compulsory for ${bankLabel} because it has active Borrow Account balance (${borrowerSummary}).`,
+        );
+        return;
+      }
+      if (!requiredBorrowLoans.some((l) => l.id === selectedLoan.id)) {
+        setFormError(
+          `Please select a Borrow Account linked to ${bankLabel} (${borrowerSummary}).`,
+        );
+        return;
+      }
+    }
+
     const nextBankId = selectedBank ? selectedBank.id : '';
     const bankAccountName = selectedBank
       ? buildBankAccountLabel(selectedBank)
@@ -1056,7 +1134,26 @@ export function ExpensesView({
               <select
                 required
                 value={form.bankAccountId}
-                onChange={(e) => setForm({ ...form, bankAccountId: e.target.value })}
+                onChange={(e) => {
+                  const nextBankId = e.target.value;
+                  const nextMatchingLoans = getBorrowLoansForBank(nextBankId);
+                  const nextBankChanged = Boolean(
+                    editingEntry && nextBankId !== editInitialBankSelection,
+                  );
+                  const nextMandatory =
+                    nextMatchingLoans.length > 0 &&
+                    (!editingEntry || Boolean(editingEntry.loanId) || nextBankChanged);
+                  setForm((prev) => {
+                    const keepCurrentLoan =
+                      !nextMandatory ||
+                      nextMatchingLoans.some((loan) => loan.id === prev.loanId);
+                    return {
+                      ...prev,
+                      bankAccountId: nextBankId,
+                      loanId: keepCurrentLoan ? prev.loanId : '',
+                    };
+                  });
+                }}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
                 <option value="">Select bank account...</option>
@@ -1083,17 +1180,63 @@ export function ExpensesView({
                 onChange={(e) => setForm({ ...form, loanId: e.target.value })}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                <option value="">Select loan...</option>
-                <option value={NO_LOAN_OPTION}>None</option>
-                {sortedLoans.map((loan) => {
-                  const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
-                  return (
-                    <option key={loan.id} value={loan.id}>
-                      {loan.borrowerName} — Bal: {formatCurrency(rem, currency)} ({loan.loanDate})
-                    </option>
-                  );
-                })}
+                <option value="">
+                  {isBorrowSelectionMandatory ? 'Select Borrow Account...' : 'Select loan...'}
+                </option>
+                <option value={NO_LOAN_OPTION} disabled={isBorrowSelectionMandatory}>
+                  None{isBorrowSelectionMandatory ? ' (Disabled — Borrow Bank Account selected)' : ''}
+                </option>
+                {matchingBankBorrowLoans.length > 0 ? (
+                  <>
+                    <optgroup label="Borrow Accounts for Selected Bank">
+                      {matchingBankBorrowLoans.map((loan) => {
+                        const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
+                        return (
+                          <option key={loan.id} value={loan.id}>
+                            {loan.borrowerName} — Bal: {formatCurrency(rem, currency)} ({loan.loanDate})
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                    {sortedLoans.some(
+                      (loan) => !matchingBankBorrowLoans.some((m) => m.id === loan.id),
+                    ) && (
+                      <optgroup label="Other Borrow Accounts">
+                        {sortedLoans
+                          .filter((loan) => !matchingBankBorrowLoans.some((m) => m.id === loan.id))
+                          .map((loan) => {
+                            const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
+                            return (
+                              <option
+                                key={loan.id}
+                                value={loan.id}
+                                disabled={isBorrowSelectionMandatory}
+                              >
+                                {loan.borrowerName} — Bal: {formatCurrency(rem, currency)} ({loan.loanDate})
+                                {loan.bankAccountName ? ` [${loan.bankAccountName}]` : ' [Cash]'}
+                              </option>
+                            );
+                          })}
+                      </optgroup>
+                    )}
+                  </>
+                ) : (
+                  sortedLoans.map((loan) => {
+                    const rem = loanRemainingById.get(loan.id) ?? loan.loanAmount;
+                    return (
+                      <option key={loan.id} value={loan.id}>
+                        {loan.borrowerName} — Bal: {formatCurrency(rem, currency)} ({loan.loanDate})
+                      </option>
+                    );
+                  })
+                )}
               </select>
+              {isBorrowSelectionMandatory && selectedFormBank && (
+                <p className="text-[11px] text-amber-700 mt-1">
+                  Compulsory: {buildBankAccountLabel(selectedFormBank)} has active Borrow Account balance (
+                  {matchingBankBorrowLoans.map((l) => l.borrowerName).join(', ')}). Select a Borrow Account above.
+                </p>
+              )}
             </div>
           </div>
 
