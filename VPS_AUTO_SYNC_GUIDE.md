@@ -92,13 +92,30 @@ systemctl list-timers 'shiv-erp*'
 
 ---
 
-## Part 3: Syncing Code/Feature Updates from AI Studio (via GitHub)
+## Part 3: Full Code + Schema + Data Sync Commands (VPS)
 
-Database sync copies **data**; when you ask AI Studio to change **UI/features**, push to GitHub from AI Studio and run this on your VPS:
+Run these commands on your VPS after pushing the latest code from AI Studio to GitHub:
 
 ```bash
-cd /var/www/shiv-erp && git pull && npm install --legacy-peer-deps && npm run build && pm2 restart shiv-erp
+cd /var/www/shiv-erp
+git pull
+npm install --legacy-peer-deps
+mariadb -u shiv_erp_user -p shiv_erp < mariadb/schema.sql
+npm run migrate:mariadb
+npm run build
+pm2 restart shiv-erp
 ```
+
+### What `npm run migrate:mariadb` now syncs (100% read-only on Firebase)
+- Workspace Profile (including `customLoanClientNames` and owner profile photo)
+- Workspace Members / Operators (name, phone, address, role, profile photo — existing VPS passwords & 2FA stay preserved)
+- Work Orders & P.O. (including uploaded PDF files & multi-operator assignments)
+- Earnest Money & SD Money (including EMD PDFs, interest rate, & multi-operator assignments)
+- Inventory Monitor, Labour Payments, Vendors & Vendor Ledger, GST Details, Project Expenses, Loans & Loan Expenses, Bank Accounts & Bank Transactions, APDCL Tax Invoices, Project Bills, and Firm Documents (including binary files)
+- Daily Expenses (`petty_cash_entries`) including bank account link, loan deduction link, legacy single operator, and multi-operator assignments
+- Deleted records removed from MariaDB so counts and balances mirror Firebase exactly (pass `--keep-deleted` to retain VPS-only rows)
+
+*(For newly synced operator accounts from Firebase, set their VPS login password from **Settings → Operator Accounts → Change Password** or via `npm run set-password:vps`.)*
 
 ---
 

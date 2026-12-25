@@ -8,6 +8,7 @@
  */
 
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -121,6 +122,27 @@ function coerceProjectExpenseMode(val: unknown): ProjectExpensePaymentMode {
   return 'Bank Transfer';
 }
 
+function normalizeStringArray(val: unknown, maxItems = 50, maxLen = 120): string[] {
+  if (!Array.isArray(val)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of val) {
+    const str = String(item ?? '').trim().slice(0, maxLen);
+    if (!str || seen.has(str)) continue;
+    seen.add(str);
+    out.push(str);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function serializeOperatorPair(d: Record<string, unknown>): [string, string] {
+  return [
+    JSON.stringify(normalizeStringArray(d.operatorIds, 50, 128)),
+    JSON.stringify(normalizeStringArray(d.operatorNames, 50, 120)),
+  ];
+}
+
 async function pruneStaleRows(
   conn: PoolConnection,
   tableName: string,
@@ -222,6 +244,7 @@ async function main() {
   };
 
   const [
+    workspaceMembers,
     workOrders,
     purchaseOrders,
     earnestMoney,
@@ -241,6 +264,9 @@ async function main() {
     invoices,
     projectBills,
   ] = await Promise.all([
+    getDocs(query(collection(db, 'workspaceMembers'), where('workspaceOwnerId', '==', uid))).then(
+      (snap) => snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> })),
+    ),
     readCollection('workOrders'),
     readCollection('purchaseOrders'),
     readCollection('earnestMoney'),
@@ -512,6 +538,18 @@ async function main() {
         'role',
         "ALTER TABLE users ADD COLUMN role VARCHAR(24) NOT NULL DEFAULT 'Administrator' AFTER phone",
       ],
+      [
+        'allowed_clients',
+        'ALTER TABLE users ADD COLUMN allowed_clients TEXT NULL AFTER role',
+      ],
+      [
+        'allowed_borrowers',
+        'ALTER TABLE users ADD COLUMN allowed_borrowers TEXT NULL AFTER allowed_clients',
+      ],
+      [
+        'photo_data_url',
+        'ALTER TABLE users ADD COLUMN photo_data_url MEDIUMTEXT NULL AFTER allowed_borrowers',
+      ],
     ];
     for (const [colName, ddl] of userTotpChecks) {
       const [uCols] = await conn.query<RowDataPacket[]>('SHOW COLUMNS FROM users LIKE ?', [colName]);
@@ -562,8 +600,37 @@ async function main() {
       ['invoices', 'gst_released_date', "ALTER TABLE invoices ADD COLUMN gst_released_date VARCHAR(10) NOT NULL DEFAULT '' AFTER gst_hold_amount"],
       ['invoices', 'gst_released_bank_account_id', "ALTER TABLE invoices ADD COLUMN gst_released_bank_account_id VARCHAR(128) NOT NULL DEFAULT '' AFTER gst_released_date"],
       ['invoices', 'gst_released_bank_name', "ALTER TABLE invoices ADD COLUMN gst_released_bank_name VARCHAR(160) NOT NULL DEFAULT '' AFTER gst_released_bank_account_id"],
+      ['workspaces', 'custom_loan_client_names', 'ALTER TABLE workspaces ADD COLUMN custom_loan_client_names LONGTEXT NULL'],
+      ['work_orders', 'operator_ids', 'ALTER TABLE work_orders ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['work_orders', 'operator_names', 'ALTER TABLE work_orders ADD COLUMN operator_names LONGTEXT NULL'],
+      ['purchase_orders', 'operator_ids', 'ALTER TABLE purchase_orders ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['purchase_orders', 'operator_names', 'ALTER TABLE purchase_orders ADD COLUMN operator_names LONGTEXT NULL'],
+      ['earnest_money', 'operator_ids', 'ALTER TABLE earnest_money ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['earnest_money', 'operator_names', 'ALTER TABLE earnest_money ADD COLUMN operator_names LONGTEXT NULL'],
+      ['security_deposits', 'operator_ids', 'ALTER TABLE security_deposits ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['security_deposits', 'operator_names', 'ALTER TABLE security_deposits ADD COLUMN operator_names LONGTEXT NULL'],
+      ['inventory_items', 'operator_ids', 'ALTER TABLE inventory_items ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['inventory_items', 'operator_names', 'ALTER TABLE inventory_items ADD COLUMN operator_names LONGTEXT NULL'],
+      ['labour_payments', 'operator_ids', 'ALTER TABLE labour_payments ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['labour_payments', 'operator_names', 'ALTER TABLE labour_payments ADD COLUMN operator_names LONGTEXT NULL'],
+      ['vendors', 'operator_ids', 'ALTER TABLE vendors ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['vendors', 'operator_names', 'ALTER TABLE vendors ADD COLUMN operator_names LONGTEXT NULL'],
+      ['vendor_transactions', 'operator_ids', 'ALTER TABLE vendor_transactions ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['vendor_transactions', 'operator_names', 'ALTER TABLE vendor_transactions ADD COLUMN operator_names LONGTEXT NULL'],
+      ['project_expenses', 'operator_ids', 'ALTER TABLE project_expenses ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['project_expenses', 'operator_names', 'ALTER TABLE project_expenses ADD COLUMN operator_names LONGTEXT NULL'],
+      ['petty_cash_entries', 'operator_id', "ALTER TABLE petty_cash_entries ADD COLUMN operator_id VARCHAR(128) NOT NULL DEFAULT ''"],
+      ['petty_cash_entries', 'operator_name', "ALTER TABLE petty_cash_entries ADD COLUMN operator_name VARCHAR(120) NOT NULL DEFAULT ''"],
+      ['petty_cash_entries', 'operator_ids', 'ALTER TABLE petty_cash_entries ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['petty_cash_entries', 'operator_names', 'ALTER TABLE petty_cash_entries ADD COLUMN operator_names LONGTEXT NULL'],
+      ['gst_payments', 'operator_ids', 'ALTER TABLE gst_payments ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['gst_payments', 'operator_names', 'ALTER TABLE gst_payments ADD COLUMN operator_names LONGTEXT NULL'],
+      ['loans', 'operator_ids', 'ALTER TABLE loans ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['loans', 'operator_names', 'ALTER TABLE loans ADD COLUMN operator_names LONGTEXT NULL'],
       ['bank_transactions', 'operator_ids', 'ALTER TABLE bank_transactions ADD COLUMN operator_ids LONGTEXT NULL AFTER balance_after'],
       ['bank_transactions', 'operator_names', 'ALTER TABLE bank_transactions ADD COLUMN operator_names LONGTEXT NULL AFTER operator_ids'],
+      ['invoices', 'operator_ids', 'ALTER TABLE invoices ADD COLUMN operator_ids LONGTEXT NULL'],
+      ['invoices', 'operator_names', 'ALTER TABLE invoices ADD COLUMN operator_names LONGTEXT NULL'],
     ];
     for (const [tbl, colName, ddl] of extraMigrCols) {
       const [mCols] = await conn.query<RowDataPacket[]>(`SHOW COLUMNS FROM ${tbl} LIKE ?`, [colName]);
@@ -598,16 +665,20 @@ async function main() {
       }
     }
 
+    let customLoanClientCount = 0;
     if (wsSnap.exists()) {
       const d = wsSnap.data() as Record<string, unknown>;
+      const customLoanClientNames = normalizeStringArray(d.customLoanClientNames, 100, 120);
+      customLoanClientCount = customLoanClientNames.length;
       await conn.query(
-        `INSERT INTO workspaces (id, owner_id, company_name, company_address, currency_code, seeded)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO workspaces (id, owner_id, company_name, company_address, currency_code, seeded, custom_loan_client_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            company_name = VALUES(company_name),
            company_address = VALUES(company_address),
            currency_code = VALUES(currency_code),
-           seeded = VALUES(seeded)`,
+           seeded = VALUES(seeded),
+           custom_loan_client_names = VALUES(custom_loan_client_names)`,
         [
           wsSnap.id,
           uid,
@@ -615,6 +686,56 @@ async function main() {
           String(d.companyAddress ?? ''),
           String(d.currencyCode ?? 'INR'),
           d.seeded ? 1 : 0,
+          JSON.stringify(customLoanClientNames),
+        ],
+      );
+
+      const ownerPhoto = typeof d.ownerPhotoDataUrl === 'string' ? d.ownerPhotoDataUrl.trim() : '';
+      if (ownerPhoto.startsWith('data:image/') && ownerPhoto.length <= 55000) {
+        await conn.query('UPDATE users SET photo_data_url = ? WHERE id = ?', [ownerPhoto, uid]);
+      }
+    }
+
+    for (const { id, data: d } of workspaceMembers) {
+      if (id === uid) continue;
+      const memberEmail = String(d.email ?? '').trim().toLowerCase();
+      if (!memberEmail) continue;
+      const memberRole = d.role === 'Administrator' ? 'Administrator' : 'Operator';
+      const allowedClients =
+        memberRole === 'Operator' ? normalizeStringArray(d.allowedClients, 50, 120) : [];
+      const allowedBorrowers =
+        memberRole === 'Operator' ? normalizeStringArray(d.allowedBorrowers, 50, 120) : [];
+      const rawPhoto = typeof d.photoDataUrl === 'string' ? d.photoDataUrl.trim() : '';
+      const photoDataUrl =
+        rawPhoto.startsWith('data:image/') && rawPhoto.length <= 55000 ? rawPhoto : null;
+      const placeholderPass = hashPassword(crypto.randomBytes(24).toString('base64url'));
+
+      await conn.query(
+        `INSERT INTO users (id, workspace_owner_id, email, password_hash, full_name, address, phone, role, allowed_clients, allowed_borrowers, photo_data_url, email_verified)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+         ON DUPLICATE KEY UPDATE
+           workspace_owner_id = VALUES(workspace_owner_id),
+           email = VALUES(email),
+           full_name = VALUES(full_name),
+           address = VALUES(address),
+           phone = VALUES(phone),
+           role = VALUES(role),
+           allowed_clients = VALUES(allowed_clients),
+           allowed_borrowers = VALUES(allowed_borrowers),
+           photo_data_url = COALESCE(VALUES(photo_data_url), photo_data_url),
+           email_verified = 1`,
+        [
+          id,
+          uid,
+          memberEmail,
+          placeholderPass,
+          String(d.name ?? ''),
+          String(d.address ?? ''),
+          String(d.phone ?? ''),
+          memberRole,
+          JSON.stringify(allowedClients),
+          JSON.stringify(allowedBorrowers),
+          photoDataUrl,
         ],
       );
     }
@@ -623,9 +744,10 @@ async function main() {
       const fileEntry = docFiles.get(id);
       const hasCloudFile = Boolean(fileEntry || d.hasCloudFile);
       const chunkCount = fileEntry ? 1 : Number(d.chunkCount ?? 0);
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO work_orders (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes, file_name, file_type, file_size, has_cloud_file, chunk_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO work_orders (id, owner_id, work_order_no, work_order_date, po_number, po_date, title, client_name, contract_value, start_date, target_date, status, notes, file_name, file_type, file_size, has_cloud_file, chunk_count, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_no = VALUES(work_order_no), work_order_date = VALUES(work_order_date),
            po_number = VALUES(po_number), po_date = VALUES(po_date), title = VALUES(title),
@@ -634,7 +756,8 @@ async function main() {
            status = VALUES(status), notes = VALUES(notes),
            file_name = VALUES(file_name), file_type = VALUES(file_type),
            file_size = VALUES(file_size), has_cloud_file = VALUES(has_cloud_file),
-           chunk_count = VALUES(chunk_count)`,
+           chunk_count = VALUES(chunk_count),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -654,6 +777,8 @@ async function main() {
           fileEntry ? fileEntry.buffer.length : Number(d.fileSize ?? 0),
           hasCloudFile ? 1 : 0,
           chunkCount,
+          opIdsJson,
+          opNamesJson,
         ],
       );
       if (fileEntry) {
@@ -669,13 +794,15 @@ async function main() {
     }
 
     for (const { id, data: d } of purchaseOrders) {
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO purchase_orders (id, owner_id, work_order_id, work_order_no, po_number, po_date, po_amount, description, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO purchase_orders (id, owner_id, work_order_id, work_order_no, po_number, po_date, po_amount, description, status, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            po_number = VALUES(po_number), po_date = VALUES(po_date), po_amount = VALUES(po_amount),
-           description = VALUES(description), status = VALUES(status)`,
+           description = VALUES(description), status = VALUES(status),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -686,6 +813,8 @@ async function main() {
           Number(d.poAmount ?? 0),
           String(d.description ?? ''),
           String(d.status ?? 'Issued'),
+          opIdsJson,
+          opNamesJson,
         ],
       );
     }
@@ -694,9 +823,10 @@ async function main() {
       const fileEntry = docFiles.get(id);
       const hasCloudFile = Boolean(fileEntry || d.hasCloudFile);
       const chunkCount = fileEntry ? 1 : Number(d.chunkCount ?? 0);
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO earnest_money (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, interest_rate, deposit_date, withdrawn_amount, withdrawal_date, status, remarks, file_name, file_type, file_size, has_cloud_file, chunk_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO earnest_money (id, owner_id, work_order_id, work_order_no, instrument_no, deposited_amount, interest_rate, deposit_date, withdrawn_amount, withdrawal_date, status, remarks, file_name, file_type, file_size, has_cloud_file, chunk_count, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            instrument_no = VALUES(instrument_no), deposited_amount = VALUES(deposited_amount),
@@ -705,7 +835,8 @@ async function main() {
            withdrawal_date = VALUES(withdrawal_date), status = VALUES(status), remarks = VALUES(remarks),
            file_name = VALUES(file_name), file_type = VALUES(file_type),
            file_size = VALUES(file_size), has_cloud_file = VALUES(has_cloud_file),
-           chunk_count = VALUES(chunk_count)`,
+           chunk_count = VALUES(chunk_count),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -724,6 +855,8 @@ async function main() {
           fileEntry ? fileEntry.buffer.length : Number(d.fileSize ?? 0),
           hasCloudFile ? 1 : 0,
           chunkCount,
+          opIdsJson,
+          opNamesJson,
         ],
       );
       if (fileEntry) {
@@ -753,9 +886,10 @@ async function main() {
             ? 'Forfeited'
             : 'Held';
 
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO security_deposits (id, owner_id, work_order_id, work_order_no, po_id, po_number, circle_name, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO security_deposits (id, owner_id, work_order_id, work_order_no, po_id, po_number, circle_name, sub_division_name, commencement_date, completion_date, cb_no, cb_date, mb_page_no, total_bill_value, security_amount, status, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            po_id = VALUES(po_id), po_number = VALUES(po_number), circle_name = VALUES(circle_name),
@@ -763,7 +897,8 @@ async function main() {
            commencement_date = VALUES(commencement_date), completion_date = VALUES(completion_date),
            cb_no = VALUES(cb_no), cb_date = VALUES(cb_date), mb_page_no = VALUES(mb_page_no),
            total_bill_value = VALUES(total_bill_value), security_amount = VALUES(security_amount),
-           status = VALUES(status), remarks = VALUES(remarks)`,
+           status = VALUES(status), remarks = VALUES(remarks),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -782,19 +917,23 @@ async function main() {
           securityAmount,
           status,
           String(d.remarks ?? ''),
+          opIdsJson,
+          opNamesJson,
         ],
       );
     }
 
     for (const { id, data: d } of inventoryItems) {
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO inventory_items (id, owner_id, sku, name, category, unit, quantity, min_threshold, unit_cost, work_order_no, last_updated_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO inventory_items (id, owner_id, sku, name, category, unit, quantity, min_threshold, unit_cost, work_order_no, last_updated_date, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            sku = VALUES(sku), name = VALUES(name), category = VALUES(category), unit = VALUES(unit),
            quantity = VALUES(quantity), min_threshold = VALUES(min_threshold),
            unit_cost = VALUES(unit_cost), work_order_no = VALUES(work_order_no),
-           last_updated_date = VALUES(last_updated_date)`,
+           last_updated_date = VALUES(last_updated_date),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -807,6 +946,8 @@ async function main() {
           Number(d.unitCost ?? 0),
           String(d.workOrderNo ?? ''),
           String(d.lastUpdatedDate ?? ''),
+          opIdsJson,
+          opNamesJson,
         ],
       );
     }
@@ -844,9 +985,10 @@ async function main() {
         d.balanceAmount ?? Math.max(0, Math.round((totalAmount - netPaid) * 100) / 100),
       );
 
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO labour_payments (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, bank_account_id, bank_account_name, voucher_no)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO labour_payments (id, owner_id, work_order_id, work_order_no, worker_name, trade, payment_date, days_worked, daily_rate, deductions, total_amount, initial_paid, balance_paid_amount, balance_payment_date, balance_voucher_no, balance_payments, net_paid, balance_amount, payment_mode, bank_account_id, bank_account_name, voucher_no, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            worker_name = VALUES(worker_name), trade = VALUES(trade), payment_date = VALUES(payment_date),
@@ -856,7 +998,8 @@ async function main() {
            balance_voucher_no = VALUES(balance_voucher_no), balance_payments = VALUES(balance_payments),
            net_paid = VALUES(net_paid), balance_amount = VALUES(balance_amount),
            payment_mode = VALUES(payment_mode), bank_account_id = VALUES(bank_account_id),
-           bank_account_name = VALUES(bank_account_name), voucher_no = VALUES(voucher_no)`,
+           bank_account_name = VALUES(bank_account_name), voucher_no = VALUES(voucher_no),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -880,18 +1023,22 @@ async function main() {
           String(d.bankAccountId ?? ''),
           String(d.bankAccountName ?? ''),
           String(d.voucherNo ?? ''),
+          opIdsJson,
+          opNamesJson,
         ],
       );
     }
 
     for (const { id, data: d } of vendors) {
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO vendors (id, owner_id, vendor_name, contact_person, phone, category, gst_or_tax_id, opening_balance)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO vendors (id, owner_id, vendor_name, contact_person, phone, category, gst_or_tax_id, opening_balance, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            vendor_name = VALUES(vendor_name), contact_person = VALUES(contact_person),
            phone = VALUES(phone), category = VALUES(category),
-           gst_or_tax_id = VALUES(gst_or_tax_id), opening_balance = VALUES(opening_balance)`,
+           gst_or_tax_id = VALUES(gst_or_tax_id), opening_balance = VALUES(opening_balance),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -901,6 +1048,8 @@ async function main() {
           String(d.category ?? ''),
           String(d.gstOrTaxId ?? ''),
           Number(d.openingBalance ?? 0),
+          opIdsJson,
+          opNamesJson,
         ],
       );
     }
@@ -914,16 +1063,18 @@ async function main() {
         gstAmount: typeof d.gstAmount === 'number' ? d.gstAmount : null,
       });
 
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, project_expense_id, description)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO vendor_transactions (id, owner_id, vendor_id, vendor_name, work_order_no, tx_type, tx_date, amount, base_amount, gst_amount, reference_no, payment_mode, bank_account_id, bank_account_name, project_expense_id, description, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            vendor_id = VALUES(vendor_id), vendor_name = VALUES(vendor_name),
            work_order_no = VALUES(work_order_no), tx_type = VALUES(tx_type), tx_date = VALUES(tx_date),
            amount = VALUES(amount), base_amount = VALUES(base_amount), gst_amount = VALUES(gst_amount),
            reference_no = VALUES(reference_no), payment_mode = VALUES(payment_mode),
            bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
-           project_expense_id = VALUES(project_expense_id), description = VALUES(description)`,
+           project_expense_id = VALUES(project_expense_id), description = VALUES(description),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -941,6 +1092,8 @@ async function main() {
           String(d.bankAccountName ?? ''),
           String(d.projectExpenseId ?? ''),
           String(d.description ?? ''),
+          opIdsJson,
+          opNamesJson,
         ],
       );
     }
@@ -952,9 +1105,10 @@ async function main() {
       const peLoanId = String(d.loanId ?? '');
       const peBorrowerName = peLoanId ? String(d.borrowerName ?? '') : '';
       const peVendorAllocations = sanitizeProjectExpenseVendorAllocations(d.vendorAllocations);
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, vendor_allocations, status, voucher_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO project_expenses (id, owner_id, work_order_id, work_order_no, expense_date, category, title, paid_to, amount, payment_mode, bank_account_id, bank_account_name, loan_id, borrower_name, vendor_allocations, status, voucher_no, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            expense_date = VALUES(expense_date), category = VALUES(category), title = VALUES(title),
@@ -962,7 +1116,8 @@ async function main() {
            bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
            loan_id = VALUES(loan_id), borrower_name = VALUES(borrower_name),
            vendor_allocations = VALUES(vendor_allocations), status = VALUES(status),
-           voucher_no = VALUES(voucher_no), remarks = VALUES(remarks)`,
+           voucher_no = VALUES(voucher_no), remarks = VALUES(remarks),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -982,25 +1137,31 @@ async function main() {
           d.status === 'Unpaid' ? 'Unpaid' : 'Paid',
           String(d.voucherNo ?? ''),
           String(d.remarks ?? ''),
+          opIdsJson,
+          opNamesJson,
         ],
       );
     }
 
     for (const { id, data: d } of pettyCashEntries) {
       const entryType = d.entryType === 'Cash In' ? 'Cash In' : 'Cash Out';
-      const pcBankId = entryType === 'Cash In' ? String(d.bankAccountId ?? '') : '';
+      const pcBankId = String(d.bankAccountId ?? '');
       const pcBankName = pcBankId ? String(d.bankAccountName ?? '') : '';
-      const pcLoanId = entryType === 'Cash In' ? String(d.loanId ?? '') : '';
+      const pcLoanId = String(d.loanId ?? '');
       const pcBorrowerName = pcLoanId ? String(d.borrowerName ?? '') : '';
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO petty_cash_entries (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, loan_id, borrower_name, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO petty_cash_entries (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, loan_id, borrower_name, operator_id, operator_name, operator_ids, operator_names, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            entry_date = VALUES(entry_date), entry_type = VALUES(entry_type), category = VALUES(category),
            title = VALUES(title), party_name = VALUES(party_name), amount = VALUES(amount),
            voucher_no = VALUES(voucher_no), bank_account_id = VALUES(bank_account_id),
            bank_account_name = VALUES(bank_account_name), loan_id = VALUES(loan_id),
-           borrower_name = VALUES(borrower_name), remarks = VALUES(remarks)`,
+           borrower_name = VALUES(borrower_name),
+           operator_id = VALUES(operator_id), operator_name = VALUES(operator_name),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names),
+           remarks = VALUES(remarks)`,
         [
           id,
           uid,
@@ -1015,20 +1176,26 @@ async function main() {
           pcBankName,
           pcLoanId,
           pcBorrowerName,
+          String(d.operatorId ?? ''),
+          String(d.operatorName ?? ''),
+          opIdsJson,
+          opNamesJson,
           String(d.remarks ?? ''),
         ],
       );
     }
 
     for (const { id, data: d } of gstPayments) {
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO gst_payments (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, bank_account_id, bank_account_name, challan_no, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO gst_payments (id, owner_id, work_order_id, work_order_no, payment_date, amount, payment_mode, bank_account_id, bank_account_name, challan_no, remarks, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            payment_date = VALUES(payment_date), amount = VALUES(amount), payment_mode = VALUES(payment_mode),
            bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
-           challan_no = VALUES(challan_no), remarks = VALUES(remarks)`,
+           challan_no = VALUES(challan_no), remarks = VALUES(remarks),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -1041,6 +1208,8 @@ async function main() {
           String(d.bankAccountName ?? ''),
           String(d.challanNo ?? ''),
           String(d.remarks ?? ''),
+          opIdsJson,
+          opNamesJson,
         ],
       );
     }
@@ -1076,9 +1245,10 @@ async function main() {
 
       const loanBankId = String(d.bankAccountId ?? '');
       const loanBankName = loanBankId ? String(d.bankAccountName ?? '') : '';
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO loans (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, bank_account_id, bank_account_name, repayments, payment_details, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO loans (id, owner_id, borrower_name, loan_amount, loan_date, custom_field_label, custom_field_value, paid_amount, paid_date, payment_mode, bank_account_id, bank_account_name, repayments, payment_details, status, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            borrower_name = VALUES(borrower_name), loan_amount = VALUES(loan_amount),
            loan_date = VALUES(loan_date), custom_field_label = VALUES(custom_field_label),
@@ -1086,7 +1256,8 @@ async function main() {
            paid_date = VALUES(paid_date), payment_mode = VALUES(payment_mode),
            bank_account_id = VALUES(bank_account_id), bank_account_name = VALUES(bank_account_name),
            repayments = VALUES(repayments), payment_details = VALUES(payment_details),
-           status = VALUES(status)`,
+           status = VALUES(status),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -1103,6 +1274,8 @@ async function main() {
           JSON.stringify(repayments),
           String(d.paymentDetails ?? ''),
           String(d.status ?? 'Pending'),
+          opIdsJson,
+          opNamesJson,
         ],
       );
     }
@@ -1286,9 +1459,10 @@ async function main() {
         };
       });
 
+      const [opIdsJson, opNamesJson] = serializeOperatorPair(d);
       await conn.query(
-        `INSERT INTO invoices (id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date, supplier_name, supplier_address, supplier_gstin, supplier_pan, supplier_state, supplier_state_code, supplier_contact, billed_to_name, billed_to_address, billed_to_gstin, billed_to_pan, buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date, date_of_completion, po_no, po_date, items, total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words, bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status, gst_hold_status, gst_hold_amount, gst_released_date, gst_released_bank_account_id, gst_released_bank_name)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO invoices (id, owner_id, work_order_id, work_order_no, invoice_no, invoice_date, supplier_name, supplier_address, supplier_gstin, supplier_pan, supplier_state, supplier_state_code, supplier_contact, billed_to_name, billed_to_address, billed_to_gstin, billed_to_pan, buyers_order_no, buyers_order_date, mb_no, page_no, receipt_voucher_no, receipt_voucher_date, date_of_completion, po_no, po_date, items, total_taxable_amount, total_cgst_amount, total_sgst_amount, total_invoice_value, rounded_off_total, amount_in_words, bank_name, bank_account_no, bank_ifsc, jurisdiction_note, certification_note, status, gst_hold_status, gst_hold_amount, gst_released_date, gst_released_bank_account_id, gst_released_bank_name, operator_ids, operator_names)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            work_order_id = VALUES(work_order_id), work_order_no = VALUES(work_order_no),
            invoice_no = VALUES(invoice_no), invoice_date = VALUES(invoice_date),
@@ -1310,7 +1484,8 @@ async function main() {
            status = VALUES(status), gst_hold_status = VALUES(gst_hold_status),
            gst_hold_amount = VALUES(gst_hold_amount), gst_released_date = VALUES(gst_released_date),
            gst_released_bank_account_id = VALUES(gst_released_bank_account_id),
-           gst_released_bank_name = VALUES(gst_released_bank_name)`,
+           gst_released_bank_name = VALUES(gst_released_bank_name),
+           operator_ids = VALUES(operator_ids), operator_names = VALUES(operator_names)`,
         [
           id,
           uid,
@@ -1356,6 +1531,8 @@ async function main() {
           String(d.gstReleasedDate ?? ''),
           String(d.gstReleasedBankAccountId ?? ''),
           String(d.gstReleasedBankName ?? ''),
+          opIdsJson,
+          opNamesJson,
         ],
       );
     }
@@ -1420,6 +1597,22 @@ async function main() {
       if (!wsSnap.exists()) {
         await conn.query('DELETE FROM workspaces WHERE owner_id = ?', [uid]);
       }
+      const activeMemberIds = new Set(workspaceMembers.map((m) => m.id).filter((id) => id !== uid));
+      const [existingMembers] = await conn.query<RowDataPacket[]>(
+        'SELECT id FROM users WHERE workspace_owner_id = ? AND id != ?',
+        [uid, uid],
+      );
+      const staleMemberIds = existingMembers
+        .map((r) => String(r.id))
+        .filter((id) => !activeMemberIds.has(id));
+      if (staleMemberIds.length > 0) {
+        const placeholders = staleMemberIds.map(() => '?').join(', ');
+        await conn.query(
+          `DELETE FROM users WHERE workspace_owner_id = ? AND id IN (${placeholders})`,
+          [uid, ...staleMemberIds],
+        );
+        totalPruned += staleMemberIds.length;
+      }
       totalPruned += await pruneStaleRows(conn, 'work_orders', 'id', uid, workOrders.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'purchase_orders', 'id', uid, purchaseOrders.map((r) => r.id));
       totalPruned += await pruneStaleRows(conn, 'earnest_money', 'id', uid, earnestMoney.map((r) => r.id));
@@ -1451,7 +1644,10 @@ async function main() {
 
     console.log('\nMigration completed cleanly! Firebase data was NOT modified or deleted.');
     console.log('Summary of records synced into MariaDB:');
-    console.log(`  - Workspace Profile : ${wsSnap.exists() ? 1 : 0}`);
+    console.log(
+      `  - Workspace Profile : ${wsSnap.exists() ? 1 : 0} (${customLoanClientCount} custom loan client names)`,
+    );
+    console.log(`  - Workspace Members : ${workspaceMembers.filter((m) => m.id !== uid).length}`);
     console.log(`  - Work Orders       : ${workOrders.length}`);
     console.log(`  - Purchase Orders   : ${purchaseOrders.length}`);
     console.log(`  - Earnest Money     : ${earnestMoney.length}`);
