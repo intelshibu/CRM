@@ -290,6 +290,7 @@ async function ensureProjectBillsTableForBackup(pool: Pool | PoolConnection): Pr
       'project_expenses',
       'invoices',
       'loans',
+      'petty_cash_entries',
     ].flatMap((tbl): [string, string, string][] => [
       [tbl, 'operator_ids', `ALTER TABLE ${tbl} ADD COLUMN operator_ids LONGTEXT NULL`],
       [tbl, 'operator_names', `ALTER TABLE ${tbl} ADD COLUMN operator_names LONGTEXT NULL`],
@@ -612,6 +613,10 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         bankAccountName: String(d.bank_account_name ?? ''),
         loanId: String(d.loan_id ?? ''),
         borrowerName: String(d.borrower_name ?? ''),
+        operatorId: String(d.operator_id ?? ''),
+        operatorName: String(d.operator_name ?? ''),
+        operatorIds: parseJsonArray<string>(d.operator_ids),
+        operatorNames: parseJsonArray<string>(d.operator_names),
         remarks: String(d.remarks ?? ''),
       }));
 
@@ -1489,18 +1494,32 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
         for (let i = 0; i < pettyCashEntries.length; i++) {
           const d = pettyCashEntries[i];
           const pcType: PettyCashEntryType = d.entryType === 'Cash In' ? 'Cash In' : 'Cash Out';
-          const pcBankId = pcType === 'Cash In' ? clampString(String(d.bankAccountId ?? ''), 128) : '';
+          const pcBankId = clampString(String(d.bankAccountId ?? ''), 128);
           const pcBankName = pcBankId ? clampString(String(d.bankAccountName ?? ''), 160) : '';
-          const pcLoanId =
-            pcType === 'Cash In'
-              ? clampString(String(d.loanId ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength)
-              : '';
+          const pcLoanId = clampString(
+            String(d.loanId ?? ''),
+            BLUEPRINT_LIMITS.PettyCashEntry.loanId.maxLength,
+          );
           const pcBorrowerName = pcLoanId
             ? clampString(String(d.borrowerName ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.borrowerName.maxLength)
             : '';
+          const pcOperatorId = clampString(
+            String(d.operatorId ?? ''),
+            BLUEPRINT_LIMITS.PettyCashEntry.operatorId.maxLength,
+          );
+          const pcOperatorName = clampString(
+            String(d.operatorName ?? ''),
+            BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength,
+          );
+          const pcOpIds = Array.isArray(d.operatorIds)
+            ? d.operatorIds.map((v) => String(v ?? '').trim()).filter(Boolean)
+            : [];
+          const pcOpNames = Array.isArray(d.operatorNames)
+            ? d.operatorNames.map((v) => String(v ?? '').trim()).filter(Boolean)
+            : [];
           await conn.query(
-            `INSERT INTO petty_cash_entries (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, loan_id, borrower_name, remarks)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO petty_cash_entries (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, loan_id, borrower_name, operator_id, operator_name, operator_ids, operator_names, remarks)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                entry_date = VALUES(entry_date),
                entry_type = VALUES(entry_type),
@@ -1513,6 +1532,10 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
                bank_account_name = VALUES(bank_account_name),
                loan_id = VALUES(loan_id),
                borrower_name = VALUES(borrower_name),
+               operator_id = VALUES(operator_id),
+               operator_name = VALUES(operator_name),
+               operator_ids = VALUES(operator_ids),
+               operator_names = VALUES(operator_names),
                remarks = VALUES(remarks)`,
             [
               sanitizeId(d.id, 'pc', i),
@@ -1528,6 +1551,10 @@ export function registerBackupRoutes(router: Router, pool: Pool): void {
               pcBankName,
               pcLoanId,
               pcBorrowerName,
+              pcOperatorId,
+              pcOperatorName,
+              JSON.stringify(pcOpIds),
+              JSON.stringify(pcOpNames),
               clampString(String(d.remarks ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
             ],
           );

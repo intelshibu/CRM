@@ -705,6 +705,8 @@ export async function ensurePettyCashTable(pool: Pool): Promise<void> {
     ['borrower_name', "ALTER TABLE petty_cash_entries ADD COLUMN borrower_name VARCHAR(120) NOT NULL DEFAULT '' AFTER loan_id"],
     ['operator_id', "ALTER TABLE petty_cash_entries ADD COLUMN operator_id VARCHAR(128) NOT NULL DEFAULT '' AFTER borrower_name"],
     ['operator_name', "ALTER TABLE petty_cash_entries ADD COLUMN operator_name VARCHAR(120) NOT NULL DEFAULT '' AFTER operator_id"],
+    ['operator_ids', 'ALTER TABLE petty_cash_entries ADD COLUMN operator_ids LONGTEXT NULL AFTER operator_name'],
+    ['operator_names', 'ALTER TABLE petty_cash_entries ADD COLUMN operator_names LONGTEXT NULL AFTER operator_ids'],
   ];
   for (const [col, ddl] of extraCols) {
     const [rows] = await pool.query<RowDataPacket[]>('SHOW COLUMNS FROM petty_cash_entries LIKE ?', [col]);
@@ -1121,6 +1123,7 @@ export function createApiRouter(): Router {
           'project_expenses',
           'invoices',
           'loans',
+          'petty_cash_entries',
         ].flatMap((tbl): [string, string, string][] => [
           [tbl, 'operator_ids', `ALTER TABLE ${tbl} ADD COLUMN operator_ids LONGTEXT NULL`],
           [tbl, 'operator_names', `ALTER TABLE ${tbl} ADD COLUMN operator_names LONGTEXT NULL`],
@@ -2438,6 +2441,8 @@ export function createApiRouter(): Router {
         borrowerName: String(d.borrower_name ?? ''),
         operatorId: String(d.operator_id ?? ''),
         operatorName: String(d.operator_name ?? ''),
+        operatorIds: normalizeOperatorIds(parseJsonArray<string>(d.operator_ids)),
+        operatorNames: normalizeOperatorNames(parseJsonArray<string>(d.operator_names)),
         remarks: String(d.remarks ?? ''),
       }));
 
@@ -2791,6 +2796,7 @@ export function createApiRouter(): Router {
     'project-expenses': 'project_expenses',
     invoices: 'invoices',
     loans: 'loans',
+    'petty-cash': 'petty_cash_entries',
   };
 
   router.patch(
@@ -4039,11 +4045,13 @@ export function createApiRouter(): Router {
         String(b.operatorName ?? ''),
         BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength,
       );
+      const operatorIds = normalizeOperatorIds(b.operatorIds);
+      const operatorNames = normalizeOperatorNames(b.operatorNames);
       const id = makeId('pc');
       await pool.query(
         `INSERT INTO petty_cash_entries
-         (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, loan_id, borrower_name, operator_id, operator_name, remarks)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, owner_id, entry_date, entry_type, category, title, party_name, amount, voucher_no, bank_account_id, bank_account_name, loan_id, borrower_name, operator_id, operator_name, operator_ids, operator_names, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           uid,
@@ -4060,6 +4068,8 @@ export function createApiRouter(): Router {
           borrowerName,
           operatorId,
           operatorName,
+          JSON.stringify(operatorIds),
+          JSON.stringify(operatorNames),
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
         ],
       );
@@ -4102,10 +4112,15 @@ export function createApiRouter(): Router {
         String(b.operatorName ?? ''),
         BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength,
       );
+      const hasOpIds = b.operatorIds !== undefined;
+      const hasOpNames = b.operatorNames !== undefined;
+      const operatorIdsJson = hasOpIds ? JSON.stringify(normalizeOperatorIds(b.operatorIds)) : null;
+      const operatorNamesJson = hasOpNames ? JSON.stringify(normalizeOperatorNames(b.operatorNames)) : null;
       await pool.query(
         `UPDATE petty_cash_entries SET
            entry_date = ?, entry_type = ?, category = ?, title = ?, party_name = ?,
-           amount = ?, voucher_no = ?, bank_account_id = ?, bank_account_name = ?, loan_id = ?, borrower_name = ?, operator_id = ?, operator_name = ?, remarks = ?
+           amount = ?, voucher_no = ?, bank_account_id = ?, bank_account_name = ?, loan_id = ?, borrower_name = ?, operator_id = ?, operator_name = ?,
+           operator_ids = COALESCE(?, operator_ids), operator_names = COALESCE(?, operator_names), remarks = ?
          WHERE id = ? AND owner_id = ?`,
         [
           String(b.entryDate),
@@ -4121,6 +4136,8 @@ export function createApiRouter(): Router {
           borrowerName,
           operatorId,
           operatorName,
+          operatorIdsJson,
+          operatorNamesJson,
           clampString(String(b.remarks ?? ''), BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
           req.params.id,
           req.authUser!.workspaceOwnerId,

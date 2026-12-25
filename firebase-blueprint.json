@@ -1127,6 +1127,14 @@
           "minLength": 0,
           "maxLength": 120
         },
+        "operatorIds": {
+          "type": "array",
+          "description": "Optional list of operator member IDs assigned to this daily expense."
+        },
+        "operatorNames": {
+          "type": "array",
+          "description": "Optional list of operator display names assigned to this daily expense."
+        },
         "remarks": {
           "type": "string",
           "minLength": 0,

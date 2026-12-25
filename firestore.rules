@@ -526,7 +526,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'entryDate', 'entryType', 'category', 'title',
           'partyName', 'amount', 'voucherNo', 'bankAccountId', 'bankAccountName',
-          'loanId', 'borrowerName', 'operatorId', 'operatorName', 'remarks', 'createdAt', 'updatedAt'
+          'loanId', 'borrowerName', 'operatorId', 'operatorName', 'operatorIds', 'operatorNames',
+          'remarks', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && canWriteWorkspace(data.ownerId)
@@ -543,6 +544,8 @@ service cloud.firestore {
         && (!('borrowerName' in data) || (data.borrowerName is string && data.borrowerName.size() <= 120))
         && (!('operatorId' in data) || isValidOptionalId(data.operatorId))
         && (!('operatorName' in data) || (data.operatorName is string && data.operatorName.size() <= 120))
+        && isValidOptionalOperatorIds(data)
+        && isValidOptionalOperatorNames(data)
         && data.remarks is string && data.remarks.size() <= 300;
     }
 
@@ -1280,15 +1283,27 @@ service cloud.firestore {
         && (!('loanId' in incoming()) || incoming().loanId == '' || ownsLoan(incoming().loanId));
       allow update: if isVerifiedUser() && isValidId(entryId)
         && canWriteWorkspace(existing().ownerId)
-        && isValidPettyCashEntry(incoming())
         && isValidUpdateTimestamps(incoming())
         && incoming().ownerId == existing().ownerId
-        && (!('loanId' in incoming()) || incoming().loanId == '' || ownsLoan(incoming().loanId))
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'entryDate', 'entryType', 'category', 'title', 'partyName',
-          'amount', 'voucherNo', 'bankAccountId', 'bankAccountName',
-          'loanId', 'borrowerName', 'operatorId', 'operatorName', 'remarks', 'updatedAt'
-        ]);
+        && (
+          (
+            isValidPettyCashEntry(incoming())
+            && (!('loanId' in incoming()) || incoming().loanId == '' || ownsLoan(incoming().loanId))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'entryDate', 'entryType', 'category', 'title', 'partyName',
+              'amount', 'voucherNo', 'bankAccountId', 'bankAccountName',
+              'loanId', 'borrowerName', 'operatorId', 'operatorName',
+              'operatorIds', 'operatorNames', 'remarks', 'updatedAt'
+            ])
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'operatorIds', 'operatorNames', 'updatedAt'
+            ])
+            && isValidOptionalOperatorIds(incoming())
+            && isValidOptionalOperatorNames(incoming())
+          )
+        );
       allow delete: if isVerifiedUser() && isValidId(entryId) && canWriteWorkspace(existing().ownerId);
     }
 

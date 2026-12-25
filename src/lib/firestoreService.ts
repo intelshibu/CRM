@@ -632,6 +632,8 @@ function useFirebaseOperationsData(authReady: boolean, uid: string | undefined):
       borrowerName: String(d.borrowerName ?? ''),
       operatorId: String(d.operatorId ?? ''),
       operatorName: String(d.operatorName ?? ''),
+      operatorIds: normalizeOperatorIds(d.operatorIds),
+      operatorNames: normalizeOperatorNames(d.operatorNames),
       remarks: String(d.remarks ?? ''),
     }));
 
@@ -1109,7 +1111,8 @@ export type OperatorCollectionApiKey =
   | 'gst-payments'
   | 'project-expenses'
   | 'invoices'
-  | 'loans';
+  | 'loans'
+  | 'petty-cash';
 
 const FIRESTORE_COL_BY_API_KEY: Record<OperatorCollectionApiKey, FirebaseCollectionKey> = {
   'work-orders': 'workOrders',
@@ -1124,6 +1127,7 @@ const FIRESTORE_COL_BY_API_KEY: Record<OperatorCollectionApiKey, FirebaseCollect
   'project-expenses': 'projectExpenses',
   invoices: 'invoices',
   loans: 'loans',
+  'petty-cash': 'pettyCashEntries',
 };
 
 export async function updateRecordOperators(
@@ -2572,6 +2576,7 @@ export async function createPettyCashEntry(
       borrowerName,
       operatorId,
       operatorName,
+      ...buildOperatorFields(input),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -2636,6 +2641,9 @@ export async function updatePettyCashEntry(
       borrowerName,
       operatorId,
       operatorName,
+      ...(input.operatorIds !== undefined || input.operatorNames !== undefined
+        ? buildOperatorFields(input)
+        : {}),
       remarks: clampString(input.remarks, BLUEPRINT_LIMITS.PettyCashEntry.remarks.maxLength),
       updatedAt: serverTimestamp(),
     });

@@ -601,6 +601,9 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
       return false;
     });
     pettyCashEntries = data.pettyCashEntries.filter((pc) => {
+      if (operatorIdentity && hasAssignedOperators(pc)) {
+        return matchesOperatorAssignment(pc, operatorIdentity);
+      }
       if (operatorIdentity && matchesSingleOperatorField(pc, operatorIdentity)) return true;
       const borrower = normalizeKey(pc.borrowerName);
       if (borrower && allowedBorrowerSet.has(borrower)) return true;
@@ -627,6 +630,9 @@ export function filterOperationsByAllowedClients<T extends ScopableOperationsDat
       allowByAssignment(loan, allowedLoanIds.has(loan.id)),
     );
     pettyCashEntries = data.pettyCashEntries.filter((pc) => {
+      if (operatorIdentity && hasAssignedOperators(pc)) {
+        return matchesOperatorAssignment(pc, operatorIdentity);
+      }
       if (operatorIdentity && matchesSingleOperatorField(pc, operatorIdentity)) return true;
       return Boolean(pc.loanId && allowedLoanIds.has(pc.loanId));
     });
@@ -703,6 +709,9 @@ export function filterOperationsByOperatorAssignments<T extends ScopableOperatio
     return true;
   };
   const allowPettyCash = (pc: PettyCashEntry): boolean => {
+    if (hasAssignedOperators(pc)) {
+      return matchesOperatorAssignment(pc, operatorIdentity);
+    }
     const hasOp = Boolean(String(pc.operatorId ?? '').trim() || String(pc.operatorName ?? '').trim());
     if (hasOp) {
       return matchesSingleOperatorField(pc, operatorIdentity);

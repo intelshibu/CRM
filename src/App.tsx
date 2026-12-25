@@ -630,6 +630,7 @@ function DashboardShell() {
               loans={ops.loans}
               loanExpenses={ops.loanExpenses}
               operators={workspaceOperators}
+              operatorsLoading={operatorsLoading}
               readOnly={!isAdmin}
             />
           )}

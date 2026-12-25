@@ -30,7 +30,14 @@ import type {
 } from '../types/domain';
 import { Modal } from './Modal';
 import type { WorkspaceMember } from '../types/domain';
-import { getOperatorDisplayName } from './OperatorMultiSelect';
+import {
+  AssignOperatorsModal,
+  OperatorBadges,
+  OperatorMultiSelect,
+  getOperatorDisplayName,
+  resolveOperatorSelection,
+  type AssignOperatorsTarget,
+} from './OperatorMultiSelect';
 
 interface ExpensesViewProps {
   uid: string;
@@ -40,7 +47,16 @@ interface ExpensesViewProps {
   loans: Loan[];
   loanExpenses: LoanExpense[];
   operators?: WorkspaceMember[];
+  operatorsLoading?: boolean;
   readOnly?: boolean;
+}
+
+function getEntryOperatorNames(entry: PettyCashEntry): string[] {
+  if (Array.isArray(entry.operatorNames) && entry.operatorNames.length > 0) {
+    return entry.operatorNames.filter((n) => String(n ?? '').trim().length > 0);
+  }
+  const single = String(entry.operatorName ?? '').trim();
+  return single ? [single] : [];
 }
 
 const DAILY_EXPENSE_CATEGORIES = [
@@ -93,6 +109,7 @@ export function ExpensesView({
   loans,
   loanExpenses,
   operators = [],
+  operatorsLoading = false,
   readOnly = false,
 }: ExpensesViewProps) {
   const currency: CurrencyCode = workspace?.currencyCode ?? 'INR';
@@ -107,6 +124,7 @@ export function ExpensesView({
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<PettyCashEntry | null>(null);
+  const [assignTarget, setAssignTarget] = useState<AssignOperatorsTarget | null>(null);
   const [form, setForm] = useState({
     entryDate: today,
     category: DAILY_EXPENSE_CATEGORIES[0] as string,
@@ -116,13 +134,22 @@ export function ExpensesView({
     voucherNo: '',
     bankAccountId: '',
     loanId: '',
-    operatorId: '',
-    operatorName: '',
+    operatorIds: [] as string[],
+    operatorNames: [] as string[],
     remarks: '',
   });
-  const [operatorMode, setOperatorMode] = useState<'none' | 'member' | 'manual'>('none');
+  const [customOperatorInput, setCustomOperatorInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const workspaceOperatorNameSet = useMemo(
+    () => new Set(operators.map((op) => getOperatorDisplayName(op).toLowerCase())),
+    [operators],
+  );
+  const customOperatorNames = useMemo(
+    () => form.operatorNames.filter((n) => !workspaceOperatorNameSet.has(n.trim().toLowerCase())),
+    [form.operatorNames, workspaceOperatorNameSet],
+  );
 
   const activeBankAccounts = useMemo(
     () => bankAccounts.filter((b) => b.status === 'Active'),
@@ -209,7 +236,8 @@ export function ExpensesView({
           e.remarks.toLowerCase().includes(q) ||
           (e.borrowerName || '').toLowerCase().includes(q) ||
           (e.bankAccountName || '').toLowerCase().includes(q) ||
-          (e.operatorName || '').toLowerCase().includes(q)
+          (e.operatorName || '').toLowerCase().includes(q) ||
+          getEntryOperatorNames(e).some((n) => n.toLowerCase().includes(q))
         );
       })
       .sort((a, b) => {
@@ -242,6 +270,7 @@ export function ExpensesView({
   const openCreateModal = () => {
     setEditingEntry(null);
     setFormError(null);
+    setCustomOperatorInput('');
     setForm({
       entryDate: todayIsoDate(),
       category: DAILY_EXPENSE_CATEGORIES[0],
@@ -251,27 +280,24 @@ export function ExpensesView({
       voucherNo: suggestNextDailyExpenseVoucherNo(dailyExpenses),
       bankAccountId: '',
       loanId: '',
-      operatorId: '',
-      operatorName: '',
+      operatorIds: [],
+      operatorNames: [],
       remarks: '',
     });
-    setOperatorMode('none');
     setModalOpen(true);
   };
 
   const openEditModal = (entry: PettyCashEntry) => {
     setEditingEntry(entry);
     setFormError(null);
-    const savedOpId = (entry.operatorId || '').trim();
-    const savedOpName = (entry.operatorName || '').trim();
-    const matchedOp = savedOpId ? operators.find((op) => op.id === savedOpId) : undefined;
-    if (matchedOp) {
-      setOperatorMode('member');
-    } else if (savedOpName) {
-      setOperatorMode('manual');
-    } else {
-      setOperatorMode('none');
-    }
+    setCustomOperatorInput('');
+    const existingIds =
+      Array.isArray(entry.operatorIds) && entry.operatorIds.length > 0
+        ? entry.operatorIds
+        : entry.operatorId
+          ? [entry.operatorId]
+          : [];
+    const existingNames = getEntryOperatorNames(entry);
     setForm({
       entryDate: entry.entryDate,
       category: entry.category,
@@ -281,11 +307,46 @@ export function ExpensesView({
       voucherNo: entry.voucherNo,
       bankAccountId: entry.bankAccountId || '',
       loanId: entry.loanId || '',
-      operatorId: matchedOp ? matchedOp.id : '',
-      operatorName: matchedOp ? getOperatorDisplayName(matchedOp) : savedOpName,
+      operatorIds: existingIds,
+      operatorNames: existingNames,
       remarks: entry.remarks,
     });
     setModalOpen(true);
+  };
+
+  const handleAddCustomOperator = () => {
+    const trimmed = customOperatorInput
+      .trim()
+      .slice(0, BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength);
+    if (!trimmed) return;
+    const lower = trimmed.toLowerCase();
+    const matchedMember = operators.find(
+      (op) => getOperatorDisplayName(op).toLowerCase() === lower,
+    );
+    if (matchedMember) {
+      const nextIds = Array.from(new Set([...form.operatorIds, matchedMember.id]));
+      const resolved = resolveOperatorSelection(operators, nextIds);
+      const mergedNames = Array.from(new Set([...resolved.operatorNames, ...customOperatorNames]));
+      setForm((prev) => ({
+        ...prev,
+        operatorIds: resolved.operatorIds,
+        operatorNames: mergedNames,
+      }));
+    } else if (!form.operatorNames.some((n) => n.trim().toLowerCase() === lower)) {
+      setForm((prev) => ({
+        ...prev,
+        operatorNames: [...prev.operatorNames, trimmed].slice(0, 50),
+      }));
+    }
+    setCustomOperatorInput('');
+  };
+
+  const handleRemoveCustomOperator = (nameToRemove: string) => {
+    const lower = nameToRemove.trim().toLowerCase();
+    setForm((prev) => ({
+      ...prev,
+      operatorNames: prev.operatorNames.filter((n) => n.trim().toLowerCase() !== lower),
+    }));
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -326,16 +387,31 @@ export function ExpensesView({
     const selectedBank = nextBankId ? bankAccounts.find((b) => b.id === nextBankId) : undefined;
     const bankAccountName = selectedBank ? buildBankAccountLabel(selectedBank) : '';
 
-    const selectedOperator =
-      operatorMode === 'member' && form.operatorId
-        ? operators.find((op) => op.id === form.operatorId)
-        : undefined;
-    const resolvedOperatorId = selectedOperator ? selectedOperator.id : '';
-    const resolvedOperatorName = selectedOperator
-      ? getOperatorDisplayName(selectedOperator)
-      : operatorMode === 'manual'
-        ? form.operatorName.trim()
-        : '';
+    const pendingCustom = customOperatorInput
+      .trim()
+      .slice(0, BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength);
+    const resolvedMemberOps = resolveOperatorSelection(
+      operators,
+      form.operatorIds,
+      form.operatorNames,
+    );
+    const extraCustom = [...customOperatorNames, ...(pendingCustom ? [pendingCustom] : [])]
+      .map((n) => n.trim())
+      .filter(Boolean);
+    const finalOperatorNames: string[] = [];
+    const seenLower = new Set<string>();
+    for (const name of [...resolvedMemberOps.operatorNames, ...extraCustom]) {
+      const lower = name.toLowerCase();
+      if (seenLower.has(lower)) continue;
+      seenLower.add(lower);
+      finalOperatorNames.push(name);
+      if (finalOperatorNames.length >= 50) break;
+    }
+    const finalOperatorIds = resolvedMemberOps.operatorIds;
+    const resolvedOperatorId = finalOperatorIds[0] ?? '';
+    const resolvedOperatorName = finalOperatorNames
+      .join(', ')
+      .slice(0, BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength);
 
     const payload: Omit<PettyCashEntry, 'id' | 'ownerId'> = {
       entryDate: form.entryDate,
@@ -351,6 +427,8 @@ export function ExpensesView({
       borrowerName: selectedLoan ? selectedLoan.borrowerName : '',
       operatorId: resolvedOperatorId,
       operatorName: resolvedOperatorName,
+      operatorIds: finalOperatorIds,
+      operatorNames: finalOperatorNames,
       remarks: form.remarks.trim(),
     };
 
@@ -483,7 +561,7 @@ export function ExpensesView({
       entry.voucherNo || '',
       entry.bankAccountName || '',
       entry.borrowerName || '',
-      entry.operatorName || '',
+      getEntryOperatorNames(entry).join(', '),
       entry.amount.toFixed(2),
       entry.remarks || '',
     ]);
@@ -663,11 +741,27 @@ export function ExpensesView({
                           Loan: {entry.borrowerName}
                         </div>
                       )}
-                      {entry.operatorName && (
-                        <div className="text-[11px] font-medium text-slate-700 mt-0.5">
-                          Operator: {entry.operatorName}
-                        </div>
-                      )}
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] text-slate-400">Operators:</span>
+                        <OperatorBadges
+                          names={getEntryOperatorNames(entry)}
+                          canEdit={!readOnly}
+                          onClick={() =>
+                            setAssignTarget({
+                              collection: 'petty-cash',
+                              id: entry.id,
+                              label: entry.title,
+                              operatorIds:
+                                Array.isArray(entry.operatorIds) && entry.operatorIds.length > 0
+                                  ? entry.operatorIds
+                                  : entry.operatorId
+                                    ? [entry.operatorId]
+                                    : [],
+                              operatorNames: getEntryOperatorNames(entry),
+                            })
+                          }
+                        />
+                      </div>
                       {entry.partyName && (
                         <div className="text-xs text-slate-500">Paid to: {entry.partyName}</div>
                       )}
@@ -820,70 +914,82 @@ export function ExpensesView({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Paid To</label>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Paid To</label>
+            <input
+              type="text"
+              maxLength={BLUEPRINT_LIMITS.PettyCashEntry.partyName.maxLength}
+              value={form.partyName}
+              onChange={(e) => setForm({ ...form, partyName: e.target.value })}
+              placeholder="Shop / Person / Vendor name"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <OperatorMultiSelect
+              label="Operators (Recorded For — Multi-Select)"
+              operators={operators}
+              selectedIds={form.operatorIds}
+              onChange={(ids, names) => {
+                const mergedNames = Array.from(new Set([...names, ...customOperatorNames]));
+                setForm((prev) => ({
+                  ...prev,
+                  operatorIds: ids,
+                  operatorNames: mergedNames,
+                }));
+              }}
+              loading={operatorsLoading}
+              disabled={saving}
+              helperText="Select one or more operators for this expense. Leave empty for General Office."
+            />
+
+            <div className="flex items-center gap-2">
               <input
                 type="text"
-                maxLength={BLUEPRINT_LIMITS.PettyCashEntry.partyName.maxLength}
-                value={form.partyName}
-                onChange={(e) => setForm({ ...form, partyName: e.target.value })}
-                placeholder="Shop / Person / Vendor name"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Operator Name (Recorded For)
-              </label>
-              <select
-                value={
-                  operatorMode === 'manual'
-                    ? '__manual__'
-                    : operatorMode === 'member'
-                      ? form.operatorId
-                      : ''
-                }
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (!val) {
-                    setOperatorMode('none');
-                    setForm({ ...form, operatorId: '', operatorName: '' });
-                  } else if (val === '__manual__') {
-                    setOperatorMode('manual');
-                    setForm({ ...form, operatorId: '', operatorName: '' });
-                  } else {
-                    const op = operators.find((m) => m.id === val);
-                    setOperatorMode('member');
-                    setForm({
-                      ...form,
-                      operatorId: val,
-                      operatorName: op ? getOperatorDisplayName(op) : '',
-                    });
+                maxLength={BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength}
+                value={customOperatorInput}
+                onChange={(e) => setCustomOperatorInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCustomOperator();
                   }
                 }}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                placeholder="Or add a custom operator name..."
+                className="flex-1 min-w-0 px-3 py-1.5 text-xs border border-slate-300 rounded-md"
+              />
+              <button
+                type="button"
+                disabled={saving || !customOperatorInput.trim()}
+                onClick={handleAddCustomOperator}
+                className="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 border border-slate-300 rounded-md cursor-pointer shrink-0"
               >
-                <option value="">None / General Office</option>
-                {operators.map((op) => (
-                  <option key={op.id} value={op.id}>
-                    {getOperatorDisplayName(op)}
-                  </option>
-                ))}
-                <option value="__manual__">+ Enter Custom Operator Name</option>
-              </select>
-              {operatorMode === 'manual' && (
-                <input
-                  type="text"
-                  maxLength={BLUEPRINT_LIMITS.PettyCashEntry.operatorName.maxLength}
-                  value={form.operatorName}
-                  onChange={(e) => setForm({ ...form, operatorName: e.target.value })}
-                  placeholder="Type operator name"
-                  className="mt-2 w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-                />
-              )}
+                Add
+              </button>
             </div>
+
+            {customOperatorNames.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {customOperatorNames.map((name) => (
+                  <span
+                    key={name}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-[11px] font-medium text-slate-700"
+                  >
+                    <span>{name}</span>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleRemoveCustomOperator(name)}
+                      className="text-slate-400 hover:text-red-600 cursor-pointer"
+                      title={`Remove "${name}"`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -960,6 +1066,13 @@ export function ExpensesView({
           </div>
         </form>
       </Modal>
+
+      <AssignOperatorsModal
+        target={assignTarget}
+        operators={operators}
+        loading={operatorsLoading}
+        onClose={() => setAssignTarget(null)}
+      />
     </div>
   );
 }

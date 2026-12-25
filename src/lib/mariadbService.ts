@@ -229,7 +229,8 @@ export async function updateRecordOperatorsMaria(
     | 'gst-payments'
     | 'project-expenses'
     | 'invoices'
-    | 'loans',
+    | 'loans'
+    | 'petty-cash',
   id: string,
   operatorIds: string[],
   operatorNames: string[],

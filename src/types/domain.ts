@@ -280,6 +280,8 @@ export interface PettyCashEntry {
   borrowerName?: string;
   operatorId?: string;
   operatorName?: string;
+  operatorIds?: string[];
+  operatorNames?: string[];
   remarks: string;
 }
 
