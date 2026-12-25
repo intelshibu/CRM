@@ -516,6 +516,7 @@ export function exportLoanExpensesExcel(
       `Loan Amount (${currency})`,
       'Client Name',
       'Payment Type',
+      'Expense Title / Particulars',
       'Payment Mode',
       'Remarks',
       `Amount Spent (${currency})`,
@@ -527,12 +528,13 @@ export function exportLoanExpensesExcel(
       loanById.get(e.loanId)?.loanAmount ?? 0,
       e.clientName,
       e.expenseType,
+      e.title || e.expenseType || '-',
       e.paymentMode,
       e.remarks || '',
       e.amount,
       runningBalances.get(e.id) ?? 0,
     ]),
-    ['TOTAL', `${sortedExpenses.length} Entries`, '', '', '', '', '', totalSpent, ''],
+    ['TOTAL', `${sortedExpenses.length} Entries`, '', '', '', '', '', '', totalSpent, ''],
   ];
 
   // Sheet 2: Summary by Loan

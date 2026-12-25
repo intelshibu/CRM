@@ -1137,6 +1137,7 @@ export async function exportLoanExpensesPdf(
         'Borrower',
         'Client Name',
         'Payment Type',
+        'Expense Title / Particulars',
         'Mode',
         'Remarks',
         'Amount Spent',
@@ -1145,13 +1146,14 @@ export async function exportLoanExpensesPdf(
     ],
     body:
       sortedExpenses.length === 0
-        ? [['No loan expense entries match the selected scope.', '', '', '', '', '', '', '']]
+        ? [['No loan expense entries match the selected scope.', '', '', '', '', '', '', '', '']]
         : [
             ...sortedExpenses.map((e) => [
               e.expenseDate,
               e.borrowerName,
               e.clientName,
               e.expenseType,
+              e.title || e.expenseType || '-',
               e.paymentMode,
               e.remarks || '-',
               formatPdfCurrency(e.amount, currency),
@@ -1164,17 +1166,18 @@ export async function exportLoanExpensesPdf(
               '',
               '',
               '',
+              '',
               formatPdfCurrency(scopedSpent, currency),
               '',
             ],
           ],
-    styles: { fontSize: 6.9, cellPadding: 4 },
-    headStyles: { fontSize: 6.9 },
+    styles: { fontSize: 6.6, cellPadding: 3.6 },
+    headStyles: { fontSize: 6.6 },
     columnStyles: {
       0: { halign: 'center' },
-      4: { halign: 'center' },
-      6: { halign: 'right' },
+      5: { halign: 'center' },
       7: { halign: 'right' },
+      8: { halign: 'right' },
     },
   });
 
